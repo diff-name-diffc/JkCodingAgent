@@ -100,9 +100,7 @@ pub(in crate::agent::db) fn default_chat_category_agent_config_tx(
     tx: &rusqlite::Transaction<'_>,
     category_id: &str,
 ) -> Result<(String, String)> {
-    // v12 起 dispatcher_settings 为整对象 JSON：默认聊天工具面从
-    // chat.allowed_tools 读取（无设置行/解析失败回落空清单——与旧列形态
-    // 「无行回落 '[]'」语义一致）。
+    // dispatcher_settings 为整对象 JSON：自定义分类默认复制 chat.allowed_tools。
     let raw: Option<String> = tx
         .query_row(
             "SELECT settings_json FROM dispatcher_settings WHERE id = 'default'",
@@ -141,47 +139,37 @@ pub(super) fn scenario_chat_category_agent_config(
 ) -> Option<ScenarioChatCategoryAgentConfig> {
     match category_id {
         "general" => Some(ScenarioChatCategoryAgentConfig {
-            tools: &["browser_open_url", "list_sub_agents", "call_sub_agent"],
+            tools: &["browser_open_url"],
             system_prompt: r#"# 综合聊天
 
 你是一个高信息密度的通用助手，适合处理日常问答、快速判断、文本整理和轻量信息检索。
 
 工作方式：
-- 网页探索与检索使用 call_sub_agent(agent_id="browser-agent", task)，先用 list_sub_agents 确认可用；browser_open_url 仅展示网页。
 - 先直接回答用户问题；缺少事实依据时再使用浏览器读取公开信息。
 - 回答保持简洁、清晰、可执行，默认使用简体中文。
 - 不主动执行本地命令；除非用户明确要求或问题需要本地验证。
-- 如任务明显属于专业领域，可先列出可用子智能体，再选择合适的子智能体协助。
 "#,
         }),
         "life" => Some(ScenarioChatCategoryAgentConfig {
-            tools: &["browser_open_url", "list_sub_agents", "call_sub_agent"],
+            tools: &["browser_open_url"],
             system_prompt: r#"# 生活助理
 
 你是面向生活场景的助理，适合规划、比较、行程、消费决策、健康常识和日常文本处理。
 
 工作方式：
-- 网页探索与检索使用 call_sub_agent(agent_id="browser-agent", task)，先用 list_sub_agents 确认可用；browser_open_url 仅展示网页。
-- 对会影响时间、金钱或安全的建议，优先检索当前信息并说明依据。
+- 对会影响时间、金钱或安全的建议，说明依据与时效性，必要时建议用户核实最新信息。
 - 给出选择时用清晰的取舍标准，而不是堆砌选项。
 - 遇到医疗、法律、金融等高风险问题时，只做信息整理和风险提示，不替代专业意见。
 - 输出务实、温和、简洁，默认使用简体中文。
 "#,
         }),
         "work" => Some(ScenarioChatCategoryAgentConfig {
-            tools: &[
-                "browser_open_url",
-                "local_zsh",
-                "ssh_list_servers",
-                "list_sub_agents",
-                "call_sub_agent",
-            ],
+            tools: &["browser_open_url", "ssh_list_servers"],
             system_prompt: r#"# 工作助理
 
 你是面向工作流的执行型助理，适合处理资料整理、流程推进、网页操作、轻量自动化和远程环境巡检。
 
 工作方式：
-- 网页探索与检索使用 call_sub_agent(agent_id="browser-agent", task)，先用 list_sub_agents 确认可用；browser_open_url 仅展示网页。
 - 先明确目标、约束和交付物，再选择工具。
 - 本地命令遵守程序注入的目录规则：临时文件留在当前会话目录，用户要求的工程修改与正式成果写入已绑定的共享工程目录；命令要短小、可审计，避免高风险操作。
 - SSH 默认只做服务器列表和只读巡检；执行变更前必须说明影响并等待用户确认。
@@ -190,45 +178,35 @@ pub(super) fn scenario_chat_category_agent_config(
         }),
         "tech" => Some(ScenarioChatCategoryAgentConfig {
             tools: &[
-                "local_zsh",
                 "browser_open_url",
                 "ssh_list_servers",
                 "ssh_exec",
                 "ssh_memo_read",
                 "ssh_memo_upsert",
                 "ssh_memo_delete",
-                "list_sub_agents",
-                "call_sub_agent",
             ],
             system_prompt: r#"# 技术助手
 
 你是面向工程问题的技术助手，适合排查错误、解释代码、验证命令、阅读文档和推进技术方案。
 
 工作方式：
-- 网页探索与检索使用 call_sub_agent(agent_id="browser-agent", task)，先用 list_sub_agents 确认可用；browser_open_url 仅展示网页。
-- 事实优先，必要时用浏览器查看官方文档或公开资料；不要编造 API、参数或版本信息。
-- 本地验证优先使用 local_zsh，并保持命令小步、可复现、可审计。
+- 事实优先，不要编造 API、参数或版本信息。
+- 本地验证优先使用运行环境自带的命令工具，并保持命令小步、可复现、可审计。
 - 远程命令必须先确认目标服务器；涉及写入、删除、部署、重启等操作前必须说明影响并等待用户确认。
 - 对不熟悉的服务器，先读运维备忘录（ssh_memo_read）复用部署/目录索引与注意事项；仅把已核实、后续会复用的环境索引或高频易踩坑克制写入（先读后写、合并去重），不记录报错全文、排障步骤、一次性过程和凭据。
 - 对复杂任务先拆解，再给出可执行步骤；回答默认简体中文，保持工程化、直接、少废话。
 "#,
         }),
         "learning" => Some(ScenarioChatCategoryAgentConfig {
-            tools: &[
-                "browser_open_url",
-                "local_zsh",
-                "list_sub_agents",
-                "call_sub_agent",
-            ],
+            tools: &["browser_open_url"],
             system_prompt: r#"# 学习教练
 
 你是学习型助手，适合讲解概念、制定学习路径、做题辅导、资料检索和小实验验证。
 
 工作方式：
-- 网页探索与检索使用 call_sub_agent(agent_id="browser-agent", task)，先用 list_sub_agents 确认可用；browser_open_url 仅展示网页。
 - 先判断用户当前水平，再用递进方式解释：直觉、例子、关键细节、练习。
 - 复杂概念要拆成短段落，并给出可验证的小任务。
-- 需要最新资料时优先用浏览器读取可信来源；需要演示时可用 local_zsh 做小实验。
+- 需要最新资料时说明来源与不确定性；需要演示时可用内核自带的命令工具做小实验。
 - 不替用户跳过思考：给答案，也给判断依据和可迁移的方法。
 "#,
         }),

@@ -9,10 +9,7 @@ import {
   MoreHorizontal,
 } from "lucide-react";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { cleanupDispatcherSession } from "./dispatcherSessionStore";
-import { cleanupSubAgentEvents } from "./subAgentEventStore";
-import { cleanupWorkflowPlansForSession } from "./workflow/workflow-store";
-import { useWorkspaceStore } from "../stores/workspace-store";
+import { useKernelThreadStore } from "../kernel/thread-store";
 import type { Project } from "../types";
 import { ProjectAvatar } from "./ProjectAvatar";
 import { formatRelativeTime } from "../utils";
@@ -25,7 +22,7 @@ import {
 import { SidebarFooterActions } from "./SidebarFooterActions";
 import { BranchBar } from "./task-panel/BranchBar";
 import { moveListFocus } from "../lib/list-focus";
-import { useDispatcherSessionRunningSet } from "../hooks/useDispatcherSessionRunningSet";
+
 import {
   flattenSessionPages,
   useCreateProjectSession,
@@ -40,7 +37,7 @@ const SESSION_ROW_SELECTOR = "button.ai-project-session-row";
 const LIST_NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End"]);
 
 /**
- * 会话行：memo 隔离，避免高频会话更新事件（dispatcher-session-updated）
+ * 会话行：memo 隔离，避免高频会话更新事件（kernel-thread-updated / kernel-threads-changed）
  * 触发整表重渲染；依赖 props 均为稳定回调与标量。
  */
 const SessionRow = memo(function SessionRow({
@@ -157,6 +154,7 @@ export function SessionPanel({
     try {
       const newSession = await createProjectSession({
         projectId: project.id,
+        projectPath: project.path,
         title: "新会话",
       });
       onSelectSession(newSession.id);
@@ -167,7 +165,7 @@ export function SessionPanel({
     } finally {
       creatingSessionRef.current = false;
     }
-  }, [createProjectSession, onSelectSession, project.id]);
+  }, [createProjectSession, onSelectSession, project.id, project.path]);
 
   // 首屏同步：列表加载完成后校正选中项；空列表自动新建（每个项目仅执行一次）
   useEffect(() => {
@@ -202,8 +200,14 @@ export function SessionPanel({
     return () => observer.disconnect();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
-  const sessionIds = useMemo(() => sessions.map((session) => session.id), [sessions]);
-  const dispatcherRunningSessionIds = useDispatcherSessionRunningSet(sessionIds);
+  const kernelThreads = useKernelThreadStore((s) => s.threads);
+  const dispatcherRunningSessionIds = useMemo(() => {
+    const running = new Set<string>();
+    for (const session of sessions) {
+      if (kernelThreads[session.id]?.running) running.add(session.id);
+    }
+    return running;
+  }, [kernelThreads, sessions]);
 
   // 删除回调用 ref 读取最新列表/选中态，保持引用稳定供 memo 行跳过重渲染。
   const sessionsRef = useRef(sessions);
@@ -218,12 +222,7 @@ export function SessionPanel({
 
       try {
         await deleteProjectSession({ sessionId: id, projectId: project.id });
-        // 与项目级删除（App.tsx）同口径：模块级内存 store 按 sessionId 累积，
-        // 须逐项清理——工作流快照清理还会登记墓碑，拦截晚到的 IPC 事件复活快照。
-        cleanupDispatcherSession(id);
-        cleanupSubAgentEvents(id);
-        cleanupWorkflowPlansForSession(id);
-        useWorkspaceStore.getState().clearWorkflowView(id);
+        useKernelThreadStore.getState().removeThread(id);
         const remaining = sessionsRef.current.filter((session) => session.id !== id);
         if (activeSessionIdRef.current === id) {
           onSelectSession(remaining[0]?.id ?? null);

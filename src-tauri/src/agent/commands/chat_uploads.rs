@@ -5,10 +5,8 @@
 //! 会话不存在或非普通聊天会话时 fail-closed，不在删除竞态中复活目录。
 
 use super::*;
-use crate::agent::rig_ext::chat_workspace::ChatWorkspace;
-use crate::agent::rig_ext::r#loop::resources::{
-    AcquireError, Claim, Resource, ResourceArbiter, ResourceLease,
-};
+use crate::agent::chat_workspace::ChatWorkspace;
+use crate::shared::resources::{AcquireError, Claim, Resource, ResourceArbiter, ResourceLease};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -91,11 +89,11 @@ async fn chat_upload_file_impl(
     tokio::task::spawn_blocking(move || {
         // 租约护住整个写入；目录创建放在确认会话仍存在之后。
         let _lease_guard: ResourceLease = lease;
-        let session = db
-            .get_dispatcher_session(&workspace_id)
+        let binding = db
+            .get_kernel_thread_binding(&workspace_id)
             .map_err(|error| format_anyhow_error(&error))?
             .ok_or_else(|| "会话不存在或已删除，无法上传文件".to_string())?;
-        if session.kind != DispatcherSessionKind::Chat {
+        if binding.kind != "chat" {
             return Err("仅普通聊天会话支持上传文件到会话临时目录".to_string());
         }
         std::fs::create_dir_all(&session_root)
@@ -171,24 +169,43 @@ mod tests {
         base64::engine::general_purpose::STANDARD.encode(bytes)
     }
 
+    fn bind_thread(db: &DispatcherDb, id: &str, kind: &str, project_id: &str) -> String {
+        db.upsert_kernel_thread_binding(&crate::agent::db::KernelThreadBinding {
+            thread_id: id.to_string(),
+            kind: kind.to_string(),
+            category_id: if kind == "chat" {
+                "tech".to_string()
+            } else {
+                String::new()
+            },
+            project_id: project_id.to_string(),
+            custom_title: None,
+            cwd: String::new(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+        })
+        .unwrap();
+        id.to_string()
+    }
+
     #[tokio::test]
     async fn uploads_into_session_directory_and_reports_canonical_path() {
         let guard = TempDirGuard::new("chat-upload-basic");
         let app_root = guard.path().join("app");
         let db = DispatcherDb::new(guard.path().join("test.sqlite3")).unwrap();
-        let session = db.create_chat_session("first", None).unwrap();
+        let session_id = bind_thread(&db, "chat-1", "chat", "");
 
         let result = chat_upload_file_impl(
             db.clone(),
             app_root.clone(),
-            session.id.clone(),
+            session_id.clone(),
             "report.pdf".to_string(),
             encoded(b"%PDF-1.4 hello"),
         )
         .await
         .unwrap();
 
-        let expected_dir = ChatWorkspace::session_directory(&app_root, &session.id)
+        let expected_dir = ChatWorkspace::session_directory(&app_root, &session_id)
             .canonicalize()
             .unwrap();
         assert_eq!(Path::new(&result.path), expected_dir.join("report.pdf"));
@@ -213,11 +230,11 @@ mod tests {
         .unwrap_err();
         assert!(missing.contains("会话不存在"), "{missing}");
 
-        let project = db.create_project_session("proj-1", "项目会话").unwrap();
+        let project_id = bind_thread(&db, "proj-s1", "project", "proj-1");
         let wrong_kind = chat_upload_file_impl(
             db.clone(),
             app_root.clone(),
-            project.id.clone(),
+            project_id.clone(),
             "a.txt".to_string(),
             encoded(b"x"),
         )
@@ -225,7 +242,7 @@ mod tests {
         .unwrap_err();
         assert!(wrong_kind.contains("仅普通聊天"), "{wrong_kind}");
         // 非普通聊天会话不得留下会话临时目录。
-        assert!(!ChatWorkspace::session_directory(&app_root, &project.id).exists());
+        assert!(!ChatWorkspace::session_directory(&app_root, &project_id).exists());
     }
 
     #[tokio::test]
@@ -233,20 +250,20 @@ mod tests {
         let guard = TempDirGuard::new("chat-upload-oversize");
         let app_root = guard.path().join("app");
         let db = DispatcherDb::new(guard.path().join("test.sqlite3")).unwrap();
-        let session = db.create_chat_session("first", None).unwrap();
+        let session_id = bind_thread(&db, "chat-oversize", "chat", "");
 
         let payload = vec![0u8; MAX_UPLOAD_BYTES + 1];
         let error = chat_upload_file_impl(
             db,
             app_root.clone(),
-            session.id.clone(),
+            session_id.clone(),
             "big.bin".to_string(),
             encoded(&payload),
         )
         .await
         .unwrap_err();
         assert!(error.contains("大小上限"), "{error}");
-        assert!(!ChatWorkspace::session_directory(&app_root, &session.id).exists());
+        assert!(!ChatWorkspace::session_directory(&app_root, &session_id).exists());
     }
 
     // 真实时钟：spawn_blocking 的落盘线程不参与 paused 时钟的自动推进，
@@ -256,8 +273,8 @@ mod tests {
         let guard = TempDirGuard::new("chat-upload-lease");
         let app_root = guard.path().join("app");
         let db = DispatcherDb::new(guard.path().join("test.sqlite3")).unwrap();
-        let session = db.create_chat_session("first", None).unwrap();
-        let session_root = ChatWorkspace::session_directory(&app_root, &session.id);
+        let session_id = bind_thread(&db, "chat-lease", "chat", "");
+        let session_root = ChatWorkspace::session_directory(&app_root, &session_id);
         std::fs::create_dir_all(&session_root).unwrap();
         let canonical = session_root.canonicalize().unwrap();
 
@@ -277,7 +294,7 @@ mod tests {
         let mut upload = tokio::spawn(chat_upload_file_impl(
             db,
             app_root,
-            session.id.clone(),
+            session_id.clone(),
             "report.pdf".to_string(),
             encoded(b"data"),
         ));

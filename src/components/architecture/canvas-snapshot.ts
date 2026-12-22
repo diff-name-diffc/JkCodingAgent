@@ -17,7 +17,8 @@ import type {
   ExcalidrawElement,
   ExcalidrawTextElement,
 } from "@excalidraw/excalidraw/element/types";
-import { ARCH_KIND_KEY } from "./program/exc-factory";
+/** 画布元素 customData 中架构形状类别的键。 */
+const ARCH_KIND_KEY = "archKind";
 
 export const MAX_SNAPSHOT_SHAPES = 150;
 const MAX_SNAPSHOT_TEXT_CHARS = 60;

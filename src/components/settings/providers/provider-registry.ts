@@ -19,13 +19,7 @@ import type {
 export type SharedPurposeKind = "vision" | "image" | "imageEdit" | "asr" | "tts" | "embedding";
 
 export type PurposeKind =
-  | SharedPurposeKind
-  | "projectChat"
-  | "projectSummary"
-  | "projectVerifier"
-  | "chatChat"
-  | "chatSummary"
-  | "review";
+  SharedPurposeKind | "projectChat" | "projectSummary" | "chatChat" | "chatSummary" | "review";
 
 export type PurposeDef = {
   kind: PurposeKind;
@@ -90,14 +84,7 @@ export const PURPOSE_DEFS: PurposeDef[] = [
   {
     kind: "projectSummary",
     title: "项目摘要模型",
-    description: "项目会话中工具结果、子任务输出和会话标题的摘要；留空时使用默认模型。",
-    testKind: "summary",
-    isModelListFetchable: true,
-  },
-  {
-    kind: "projectVerifier",
-    title: "项目验收模型",
-    description: "工作流运行收尾的验收评审模型；留空时回退项目摘要模型。",
+    description: "Python 代码块运行结果的教学解释模型（Python Runner 使用）。",
     testKind: "summary",
     isModelListFetchable: true,
   },
@@ -111,7 +98,7 @@ export const PURPOSE_DEFS: PurposeDef[] = [
   {
     kind: "chatSummary",
     title: "聊天摘要模型",
-    description: "聊天会话中工具结果、子任务输出和会话标题的摘要；留空时使用默认模型。",
+    description: "普通聊天摘要模型配置。",
     testKind: "summary",
     isModelListFetchable: true,
   },
@@ -144,8 +131,6 @@ export function getPurposeConfigs(
       return settings.project.chatModelConfigs;
     case "projectSummary":
       return settings.project.summaryModelConfigs;
-    case "projectVerifier":
-      return settings.project.verifierModelConfigs ?? [];
     case "chatChat":
       return settings.chat.chatModelConfigs;
     case "chatSummary":
@@ -159,7 +144,7 @@ export function getPurposeConfigs(
 
 function setContextConfigs(
   context: AhaContextConfig,
-  field: "chatModelConfigs" | "summaryModelConfigs" | "verifierModelConfigs",
+  field: "chatModelConfigs" | "summaryModelConfigs",
   configs: DispatcherModelConfig[],
 ): AhaContextConfig {
   return { ...context, [field]: configs };
@@ -180,11 +165,6 @@ function setPurposeConfigs(
       return {
         ...settings,
         project: setContextConfigs(settings.project, "summaryModelConfigs", configs),
-      };
-    case "projectVerifier":
-      return {
-        ...settings,
-        project: setContextConfigs(settings.project, "verifierModelConfigs", configs),
       };
     case "chatChat":
       return { ...settings, chat: setContextConfigs(settings.chat, "chatModelConfigs", configs) };

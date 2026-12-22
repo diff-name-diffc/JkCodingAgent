@@ -5,7 +5,8 @@
 //! - 项目级覆盖：`<repo>/.jkcodingagent/mcp.json`，随仓库走；同名服务器项目覆盖全局。
 //!
 //! 运行时入口是 `registry::McpRegistry`：按作用域缓存服务器健康状态与工具清单，
-//! 工具经 `agent/rig_ext/tools/mcp.rs` 的桥接进入 rig 工具面。
+//! 供状态展示与设置页工具勾选使用；外部 MCP 服务器的连接与工具调用由
+//! `tnbs-agent` 内核在回合内自行建立（`turn_config` 注入 `SubmitTurn.mcp_servers`）。
 
 pub(crate) mod commands;
 pub(crate) mod project_file;
@@ -18,7 +19,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 pub(crate) use project_file::ensure_project_mcp_file;
 pub(crate) use registry::McpRegistry;
@@ -163,16 +163,6 @@ pub struct McpStatus {
     pub config_error: Option<String>,
 }
 
-/// 通过校验并解析出传输配置的单个工具。
-#[derive(Debug, Clone)]
-pub struct ResolvedMcpTool {
-    pub canonical_name: String,
-    pub original_name: String,
-    pub server_name: String,
-    pub description: String,
-    pub parameters: Value,
-}
-
 /// 已解析的服务器传输配置。
 #[derive(Debug, Clone)]
 pub enum ResolvedMcpTransport {
@@ -200,49 +190,24 @@ pub(crate) struct ResolvedMcpServerConfig {
     pub(crate) startup_timeout: Duration,
 }
 
-/// 一个作用域的检查快照：状态 + 已解析工具/配置（执行期复用，避免重新连接）。
+/// 通过校验并解析出的单个工具条目（供状态展示工具名与规范名）。
+#[derive(Debug, Clone)]
+pub struct ResolvedMcpTool {
+    pub canonical_name: String,
+    pub original_name: String,
+    pub description: String,
+}
+
+/// 一个作用域的检查快照：目前宿主只消费其中的聚合状态 `status`。
 #[derive(Debug, Clone)]
 pub struct McpSnapshot {
     pub status: McpStatus,
-    tools_by_name: HashMap<String, ResolvedMcpTool>,
-    server_configs: HashMap<String, ResolvedMcpServerConfig>,
 }
 
 impl McpSnapshot {
-    pub(crate) fn new(
-        status: McpStatus,
-        tools_by_name: HashMap<String, ResolvedMcpTool>,
-        server_configs: HashMap<String, ResolvedMcpServerConfig>,
-    ) -> Self {
-        Self {
-            status,
-            tools_by_name,
-            server_configs,
-        }
+    pub(crate) fn new(status: McpStatus) -> Self {
+        Self { status }
     }
-
-    pub fn tools(&self) -> impl Iterator<Item = &ResolvedMcpTool> {
-        self.tools_by_name.values()
-    }
-
-    pub fn tool_by_name(&self, name: &str) -> Option<&ResolvedMcpTool> {
-        self.tools_by_name.get(name)
-    }
-
-    pub(crate) fn server_config(&self, name: &str) -> Option<&ResolvedMcpServerConfig> {
-        self.server_configs.get(name)
-    }
-}
-
-/// 把快照内的工具整理为排序后的定义列表（供工具注册表桥接）。
-pub fn tool_definitions_from_snapshot(snapshot: Option<&McpSnapshot>) -> Vec<ResolvedMcpTool> {
-    let Some(snapshot) = snapshot else {
-        return Vec::new();
-    };
-
-    let mut tools = snapshot.tools().cloned().collect::<Vec<_>>();
-    tools.sort_by(|left, right| left.canonical_name.cmp(&right.canonical_name));
-    tools
 }
 
 #[cfg(test)]
@@ -251,9 +216,8 @@ mod tests {
 
     #[test]
     fn project_scope_canonicalizes_to_a_single_cache_key() {
-        // macOS 的 temp_dir 本身经符号链接（/tmp → /private/tmp）：
-        // 不同写法必须归一到同一作用域键。
-        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let dir = crate::test_util::TempDirGuard::new("mcp-scope-canon");
+        let temp = dir.path().canonicalize().unwrap();
         let via_dot = temp.join(".");
         let scope = McpScope::project(&via_dot).unwrap();
         assert_eq!(scope, McpScope::Project(temp));

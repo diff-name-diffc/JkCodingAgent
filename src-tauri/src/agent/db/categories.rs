@@ -34,8 +34,6 @@ pub struct ChatCategoryAgentConfig {
     pub allowed_tools: Vec<String>,
     pub system_prompt: String,
     #[serde(default)]
-    pub sub_agent_ids: Vec<String>,
-    #[serde(default)]
     pub project_directories: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -45,10 +43,10 @@ impl DispatcherDb {
     pub fn list_chat_categories(&self) -> Result<Vec<ChatCategory>> {
         let conn = self.conn()?;
         let mut stmt = conn.prepare(
-            "SELECT c.id, c.name, c.icon, c.color, c.sort_order, COUNT(s.id), c.created_at, c.updated_at
+            "SELECT c.id, c.name, c.icon, c.color, c.sort_order, COUNT(t.thread_id), c.created_at, c.updated_at
              FROM chat_categories c
-             LEFT JOIN dispatcher_sessions s
-                    ON s.category = c.id AND s.kind = 'chat'
+             LEFT JOIN kernel_threads t
+                    ON t.category_id = c.id AND t.kind = 'chat'
              GROUP BY c.id, c.name, c.icon, c.color, c.sort_order, c.created_at, c.updated_at
              ORDER BY c.sort_order ASC, c.created_at ASC",
         )?;
@@ -115,9 +113,9 @@ impl DispatcherDb {
             .unwrap_or(default_system_prompt);
         tx.execute(
             "INSERT INTO chat_category_agent_configs
-             (category_id, allowed_tools_json, system_prompt, sub_agent_ids_json, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![id, allowed_tools_json, system_prompt, "[]", now, now],
+             (category_id, allowed_tools_json, system_prompt, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, allowed_tools_json, system_prompt, now, now],
         )
         .context("insert chat category agent config")?;
         tx.commit().context("commit create chat category")?;
@@ -182,10 +180,10 @@ impl DispatcherDb {
     fn get_chat_category(&self, category_id: &str) -> Result<Option<ChatCategory>> {
         let conn = self.conn()?;
         conn.query_row(
-            "SELECT c.id, c.name, c.icon, c.color, c.sort_order, COUNT(s.id), c.created_at, c.updated_at
+            "SELECT c.id, c.name, c.icon, c.color, c.sort_order, COUNT(t.thread_id), c.created_at, c.updated_at
              FROM chat_categories c
-             LEFT JOIN dispatcher_sessions s
-                    ON s.category = c.id AND s.kind = 'chat'
+             LEFT JOIN kernel_threads t
+                    ON t.category_id = c.id AND t.kind = 'chat'
              WHERE c.id = ?1
              GROUP BY c.id, c.name, c.icon, c.color, c.sort_order, c.created_at, c.updated_at",
             params![category_id],
@@ -225,10 +223,10 @@ impl DispatcherDb {
         }
         let now_val = now();
         tx.execute(
-            "UPDATE dispatcher_sessions SET category = '', updated_at = ?2 WHERE category = ?1",
+            "UPDATE kernel_threads SET category_id = '', updated_at = ?2 WHERE category_id = ?1",
             params![category_id, now_val],
         )
-        .context("reassign uncategorized dispatcher sessions")?;
+        .context("reassign uncategorized kernel threads")?;
         tx.execute(
             "DELETE FROM chat_categories WHERE id = ?1",
             params![category_id],

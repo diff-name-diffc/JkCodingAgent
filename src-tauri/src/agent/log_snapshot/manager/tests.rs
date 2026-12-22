@@ -3,7 +3,7 @@ use crate::agent::log_snapshot::model::LogSource;
 use crate::agent::log_snapshot::query::{MatchMode, OutputMode, SearchEngine};
 use crate::agent::log_snapshot::store::SnapshotStore;
 use crate::agent::log_snapshot::update::UpdateContext;
-use crate::agent::rig_ext::review::RigReviewContext;
+use crate::agent::review_gate::ToolReviewContext;
 use crate::ssh_tool::SshSessionManager;
 
 struct Fixture {
@@ -37,9 +37,7 @@ impl Fixture {
             session_root: session_root.clone(),
             extra_allowed_dirs: Vec::new(),
             ssh_manager: SshSessionManager::new(pool.clone()),
-            review_context: RigReviewContext::unconfigured(),
-            app_handle: None,
-            invocation: None,
+            review_context: ToolReviewContext::disabled(),
         };
         let store = SnapshotStore::new(session_root, "session-one".into());
         Self {
@@ -100,37 +98,6 @@ impl Fixture {
             cursor: None,
         }
     }
-}
-
-#[tokio::test]
-async fn update_consumes_explicit_deferred_invocation() {
-    use crate::agent::rig_ext::r#loop::invocation::{DeferredExecution, ToolInvocationContext};
-    use crate::agent::rig_ext::r#loop::resources::{Claim, Resource};
-
-    let mut fixture = Fixture::new();
-    let (_cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
-    fixture.context.invocation = Some(ToolInvocationContext {
-        workspace_id: "session-one".into(),
-        agent_run_id: "run".into(),
-        task_id: "task".into(),
-        tool_call_id: "call".into(),
-        root_request_message_id: "request".into(),
-        cancel_rx,
-        prepared_arguments: None,
-        execution_guard: None,
-        deferred_execution: Some(std::sync::Arc::new(DeferredExecution::new(
-            vec![Claim {
-                resource: Resource::Session("log-update-deferred-test".into()),
-                write: true,
-            }],
-            None,
-        ))),
-    });
-    let status = fixture
-        .update_ready(fixture.options().sources.clone())
-        .await;
-    assert_eq!(status.current.as_ref().unwrap().generation, 1);
-    assert_eq!(status.current.as_ref().unwrap().files.len(), 1);
 }
 
 #[tokio::test]
@@ -302,7 +269,7 @@ async fn byte_read_aligns_next_offset_to_utf8_boundary() {
         .unwrap();
     let text = read.text.unwrap();
     assert!(!text.contains('\u{fffd}'), "文本不应含替换符：{text:?}");
-    let bytes = text.as_bytes().len();
+    let bytes = text.len();
     assert_eq!(bytes, 1023, "1025 窗口应回退到最近的字符边界");
     assert_eq!(read.next_byte_offset, Some(1023));
 }

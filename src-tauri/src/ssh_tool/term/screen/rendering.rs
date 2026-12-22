@@ -1,6 +1,6 @@
 //! 屏幕/历史的文本表示：ANSI 输出只重建 avt 确认的字符与 SGR 样式。
 
-use avt::{Color, Line, Pen, Vt};
+use avt::{Color, Pen, Row, Terminal};
 
 use super::{NEW_LINES_MAX_CHARS, NEW_LINES_MAX_ROWS};
 
@@ -14,12 +14,13 @@ pub(crate) struct HistoryPage {
     pub(crate) truncated: bool,
 }
 
-pub(super) fn history(vt: &Vt, offset: usize, limit: usize, ansi: bool) -> HistoryPage {
+pub(super) fn history(vt: &Terminal, offset: usize, limit: usize, ansi: bool) -> HistoryPage {
     let (_, rows) = vt.size();
-    let available_lines = vt.lines().count().saturating_sub(rows);
+    let all: Vec<&Row> = vt.screen().all_rows().collect();
+    let available_lines = all.len().saturating_sub(rows);
     let end = available_lines.saturating_sub(offset);
     let start = end.saturating_sub(limit.clamp(1, NEW_LINES_MAX_ROWS));
-    let candidates: Vec<_> = vt.lines().skip(start).take(end - start).collect();
+    let candidates: Vec<&Row> = all[start..end].to_vec();
     history_page(
         candidates
             .into_iter()
@@ -48,32 +49,38 @@ pub(crate) fn captured_history(
                 .count()
                 .saturating_mul(2)
                 .clamp(1, NEW_LINES_MAX_CHARS);
-            let mut vt = Vt::builder().size(cols, 2).scrollback_limit(0).build();
-            vt.feed_str(&sgr(pen));
+            let mut vt = Terminal::with_scrollback(cols, 2, Some(0)).expect("valid size");
+            vt.feed(sgr(pen).as_str());
             let mut clipped_line = None;
             for ch in raw.chars() {
                 vt.feed(ch);
                 if clipped_line.is_none() && vt.cursor().row > 0 {
                     clipped_line =
-                        Some(render_history_line(vt.view().next().expect("第一行存在"), ansi).0);
+                        Some(render_history_line(vt.screen().row(0).expect("第一行存在"), ansi).0);
                     // 保存前缀后继续消费尾部样式；关闭自动折行，避免超长行产生回滚分配。
-                    vt.feed_str("\x1b[2;1H\x1b[?7l");
+                    vt.feed("\x1b[2;1H\x1b[?7l");
                 }
             }
             let rendered = clipped_line.map(|line| (line, true)).unwrap_or_else(|| {
-                render_history_line(vt.view().next().expect("第一行存在"), ansi)
+                render_history_line(vt.screen().row(0).expect("第一行存在"), ansi)
             });
             // avt 未公开当前 Pen：在独立第二行写入哨兵，从其单元格取得已解析样式。
             // 下一行仅注入 sgr(Pen)，不沿用任何原始终端控制序列。
-            vt.feed_str("\x1b[2;1H ");
-            pen = *vt.view().nth(1).expect("第二行存在").cells()[0].pen();
+            vt.feed("\x1b[2;1H ");
+            pen = *vt
+                .screen()
+                .visible_rows()
+                .nth(1)
+                .expect("第二行存在")
+                .cells()[0]
+                .pen();
             rendered
         })
         .collect();
     history_page(rendered.into_iter(), available_lines, offset, "tmux")
 }
 
-fn render_history_line(line: &Line, ansi: bool) -> (String, bool) {
+fn render_history_line(line: &Row, ansi: bool) -> (String, bool) {
     if ansi {
         render_ansi_line(line, NEW_LINES_MAX_CHARS - 1)
     } else {
@@ -115,16 +122,16 @@ fn history_page(
     }
 }
 
-pub(super) fn ansi_line(line: &Line) -> String {
+pub(super) fn ansi_line(line: &Row) -> String {
     render_ansi_line(line, usize::MAX).0
 }
 
-fn render_ansi_line(line: &Line, max_bytes: usize) -> (String, bool) {
+fn render_ansi_line(line: &Row, max_bytes: usize) -> (String, bool) {
     // 保留有背景/属性的行尾空格；只去掉真正没有视觉信息的默认 padding。
     let end = line
         .cells()
         .iter()
-        .rposition(|cell| !cell.is_default())
+        .rposition(|cell| !(cell.char() == ' ' && cell.width() == 1 && cell.pen().is_default()))
         .map_or(0, |index| index + 1);
     let mut out = String::from("\x1b[0m");
     let mut pen = Pen::default();

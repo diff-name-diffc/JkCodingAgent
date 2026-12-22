@@ -54,6 +54,7 @@ impl Session {
             .await
     }
 
+    #[cfg(test)]
     pub(super) async fn enter_exploration(
         self: &Arc<Self>,
         tool_call_id: String,

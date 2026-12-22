@@ -6,7 +6,9 @@ use rusqlite::{params, Connection, Transaction};
 use serde_json::Value;
 
 use super::{categories::scenario_chat_category_agent_config, v16_prompts};
-use crate::agent::sub_agent::config::{BROWSER_AGENT_ID, BROWSER_AGENT_SYSTEM_PROMPT};
+
+const BROWSER_AGENT_ID: &str = "browser-agent";
+const BROWSER_AGENT_SYSTEM_PROMPT: &str = "";
 
 const RETIRED_TOOLS: [&str; 7] = [
     "browser_click",
@@ -226,7 +228,3 @@ fn migrate_settings(tx: &Transaction<'_>) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "migration_v17_tests.rs"]
-mod tests;

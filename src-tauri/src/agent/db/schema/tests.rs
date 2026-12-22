@@ -87,60 +87,37 @@ fn fresh_database_creates_baseline_and_seeds() {
         .unwrap();
     assert_eq!(configs, 5, "内置分类应带场景级提示词配置");
 
-    let browser_agent: i64 = conn
+    let kernel_threads_cols: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM sub_agents s
-             JOIN global_sub_agents g ON g.sub_agent_id = s.id",
+            "SELECT COUNT(*) FROM pragma_table_info('kernel_threads') WHERE name = 'category_id'",
             [],
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(browser_agent, 1, "浏览器子智能体应种子并全局启用");
+    assert_eq!(
+        kernel_threads_cols, 1,
+        "baseline must contain kernel_threads"
+    );
 
-    for (table, column) in [
-        ("dispatcher_tool_runs", "parent_run_id"),
-        ("dispatcher_tool_runs", "origin"),
-        ("dispatcher_tool_runs", "step_id"),
-        ("dispatcher_tool_runs", "sequence"),
-        ("dispatcher_tool_artifacts", "tool_run_id"),
-        ("chat_category_agent_configs", "project_directories_json"),
+    for legacy in [
+        "dispatcher_sessions",
+        "dispatcher_messages",
+        "dispatcher_tool_runs",
+        "workflow_plans",
+        "sub_agents",
     ] {
-        let sql = format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1");
         let exists: i64 = conn
-            .query_row(&sql, rusqlite::params![column], |row| row.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                rusqlite::params![legacy],
+                |row| row.get(0),
+            )
             .unwrap();
-        assert_eq!(exists, 1, "baseline must contain {table}.{column}");
+        assert_eq!(
+            exists, 0,
+            "v20 baseline must not contain legacy table {legacy}"
+        );
     }
-    let delivery_index: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index'
-               AND name = 'idx_tool_completions_delivery'
-               AND tbl_name = 'dispatcher_tool_completions'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(delivery_index, 1, "baseline must contain the v9 投递索引");
-    let parent_fk: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM pragma_foreign_key_list('dispatcher_tool_runs')
-             WHERE \"from\" = 'parent_run_id' AND \"table\" = 'dispatcher_tool_runs'
-               AND on_delete = 'CASCADE'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(parent_fk, 1);
-    let artifact_fk: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM pragma_foreign_key_list('dispatcher_tool_artifacts')
-             WHERE \"from\" = 'tool_run_id' AND \"table\" = 'dispatcher_tool_runs'
-               AND on_delete = 'CASCADE'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(artifact_fk, 1);
 
     drop(conn);
     drop(db);
@@ -153,7 +130,9 @@ fn v17_upgrade_preserves_category_settings_and_defaults_directories_to_empty() {
         let db = DispatcherDb::new(path.clone()).unwrap();
         let conn = db.conn().unwrap();
         conn.execute_batch(
-            "ALTER TABLE chat_category_agent_configs DROP COLUMN project_directories_json;
+            "CREATE TABLE IF NOT EXISTS sub_agents (id TEXT PRIMARY KEY, config_json TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1);
+             CREATE TABLE IF NOT EXISTS workflow_plans (id TEXT PRIMARY KEY, definition_json TEXT NOT NULL);
+             ALTER TABLE chat_category_agent_configs DROP COLUMN project_directories_json;
              UPDATE chat_category_agent_configs SET system_prompt = '用户定制提示词' WHERE category_id = 'tech';
              PRAGMA user_version = 17;",
         )
@@ -182,6 +161,11 @@ fn v18_migration_retries_without_overwriting_directories() {
     let (path, _dir) = temp_db("v18-retry");
     let db = DispatcherDb::new(path).unwrap();
     let mut conn = db.conn().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sub_agents (id TEXT PRIMARY KEY, config_json TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1);
+         CREATE TABLE IF NOT EXISTS workflow_plans (id TEXT PRIMARY KEY, definition_json TEXT NOT NULL);",
+    )
+    .unwrap();
     conn.execute(
         "UPDATE chat_category_agent_configs SET project_directories_json = '[\"/retained\"]'
          WHERE category_id = 'tech'",
@@ -208,6 +192,11 @@ fn v18_migration_syncs_only_untouched_default_prompt() {
     let (path, _dir) = temp_db("v18-prompt-sync");
     let db = DispatcherDb::new(path).unwrap();
     let mut conn = db.conn().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sub_agents (id TEXT PRIMARY KEY, config_json TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1);
+         CREATE TABLE IF NOT EXISTS workflow_plans (id TEXT PRIMARY KEY, definition_json TEXT NOT NULL);",
+    )
+    .unwrap();
     conn.execute(
         "UPDATE chat_category_agent_configs SET system_prompt = ?1 WHERE category_id = 'tech'",
         rusqlite::params![super::migration_v18::V17_DEFAULT_PLAIN_CHAT_SYSTEM_PROMPT],
@@ -253,7 +242,7 @@ fn current_schema_without_project_directories_is_rejected() {
             .unwrap();
     }
     let error = DispatcherDb::new(path).unwrap_err();
-    assert!(error.to_string().contains("v18"), "{error:#}");
+    assert!(error.to_string().contains("v20"), "{error:#}");
 }
 
 /// 同版本库重复打开走 fast path：不重复建表/种子，版本号不变。

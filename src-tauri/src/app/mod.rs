@@ -1,7 +1,7 @@
 use crate::agent::DispatcherState;
 use crate::{
-    agent, architecture_canvas, browser, chat_images, mcp, platform, project, python_runner, scm,
-    shared::TaskManager, ssh_tool, task_runtime, workspace,
+    agent, architecture_canvas, browser, chat_images, kernel, mcp, platform, project,
+    python_runner, scm, shared::TaskManager, ssh_tool, task_runtime, workspace,
 };
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
@@ -14,9 +14,9 @@ fn build_task_manager() -> TaskManager {
 pub fn run() {
     tauri::Builder::default()
         .setup(move |app| {
-            // G11-02：DispatcherState 构造移出主线程同步路径——DB 打开/迁移、
-            // 中断运行恢复、子智能体配置加载等阻塞 I/O 全部在 spawn_blocking
-            // 中进行，这里只等待异步构造结果。失败时给出可读错误对话框并退出，
+            // DispatcherState 构造移出主线程同步路径：DB 打开/迁移等阻塞 I/O
+            // 全部在 spawn_blocking 中进行，这里只等待异步构造结果。
+            // 失败时给出可读错误对话框并退出，
             // 而不是裸 panic 导致无法启动且无任何提示。
             let dispatcher_state = tauri::async_runtime::block_on(DispatcherState::new());
             let dispatcher_state = match dispatcher_state {
@@ -31,12 +31,35 @@ pub fn run() {
                     return Err("初始化智能体核心状态失败".into());
                 }
             };
-            // SSH 管理器由 DispatcherState 内部基于共享 DB 连接池创建，
-            // 这里把同一实例注册给 Tauri 命令层（Clone 共享底层 Arc 与连接池）。
+            let resource_dir = app.path().resource_dir().ok();
+            let kernel_manager = tauri::async_runtime::block_on(kernel::KernelManager::new(
+                &dispatcher_state,
+                resource_dir,
+                app.handle().clone(),
+            ));
+            let kernel_manager = match kernel_manager {
+                Ok(km) => km,
+                Err(error) => {
+                    let message = format!("初始化 tnbs-agent 内核宿主失败：{error:#}");
+                    eprintln!("{message}");
+                    app.dialog()
+                        .message(message)
+                        .title("JKCodingAgent 启动失败")
+                        .blocking_show();
+                    return Err("初始化 tnbs-agent 内核宿主失败".into());
+                }
+            };
+            // 后台异步预拉起 tnbs-agent serve，不阻塞窗口首帧展示
+            let km_bg = kernel_manager.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(err) = km_bg.process().ensure_started().await {
+                    eprintln!("[kernel] 后台预启动 tnbs-agent 失败（首次会话将按需重试）：{err:#}");
+                }
+            });
+
             app.manage(dispatcher_state.ssh_manager());
-            // MCP 注册表由 DispatcherState 内部基于共享 DB 构造，
-            // 这里把同一实例注册给 Tauri 命令层（Clone 共享底层缓存与连接池）。
             app.manage(dispatcher_state.mcp_registry());
+            app.manage(kernel_manager);
             app.manage(dispatcher_state);
 
             // 后台预热 login shell 环境，避免第一次启动任务时阻塞
@@ -59,7 +82,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::new().build())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             task_runtime::pty::send_input,
@@ -71,7 +93,6 @@ pub fn run() {
             browser::commands::browser_list_chrome_profile_candidates,
             browser::commands::browser_stop,
             browser::commands::browser_preview_set,
-            browser::commands::browser_cancel_exploration,
             python_runner::commands::python_runner_list_results,
             python_runner::commands::python_runner_start,
             python_runner::commands::python_runner_stop,
@@ -82,7 +103,6 @@ pub fn run() {
             browser::commands::browser_reload,
             browser::commands::browser_get_status,
             chat_images::save_chat_image,
-            chat_images::chat_images_validate,
             workspace::fs::read_dir_entries,
             workspace::fs::read_file_content,
             workspace::fs::read_image_preview,
@@ -123,32 +143,14 @@ pub fn run() {
             project::storage::load_projects,
             project::storage::save_projects,
             project::storage::project_delete,
-            agent::commands::run_commands::dispatcher_send_project_agent_message,
-            agent::commands::run_commands::dispatcher_send_chat_agent_message,
-            agent::commands::architecture_commands::dispatcher_send_architecture_agent_message,
-            agent::commands::architecture_commands::architecture_run_complete,
-            agent::commands::architecture_commands::architecture_run_claim,
             architecture_canvas::architecture_canvas_list,
             architecture_canvas::architecture_canvas_load,
             architecture_canvas::architecture_canvas_save,
             architecture_canvas::architecture_canvas_delete,
             architecture_canvas::architecture_canvas_rename,
             architecture_canvas::architecture_canvas_reveal_path,
-            agent::commands::confirm_commands::tool_confirm_resolve,
-            agent::commands::message_commands::dispatcher_list_messages,
-            agent::commands::message_commands::dispatcher_get_tool_run_tree,
-            agent::commands::message_commands::dispatcher_get_session_token_usage,
-            agent::commands::message_commands::dispatcher_clear_messages,
-            agent::commands::message_commands::dispatcher_truncate_messages_from,
-            agent::commands::message_commands::dispatcher_get_tool_artifact,
             agent::commands::chat_uploads::chat_upload_file,
             agent::commands::chat_workspace_commands::chat_workspace_overview,
-            agent::commands::session_commands::chat_list_sessions,
-            agent::commands::session_commands::session_create,
-            agent::commands::session_commands::session_delete,
-            agent::commands::session_commands::chat_set_session_category,
-            agent::commands::session_commands::project_list_sessions,
-            agent::commands::session_commands::session_search_keywords,
             agent::commands::category_commands::chat_list_categories,
             agent::commands::category_commands::chat_create_category,
             agent::commands::category_commands::chat_update_category,
@@ -160,29 +162,34 @@ pub fn run() {
             agent::commands::settings_commands::aha_list_agent_tools,
             agent::commands::model_commands::dispatcher_fetch_models,
             agent::commands::model_commands::dispatcher_test_model,
-            agent::commands::run_commands::dispatcher_stop_run,
-            agent::commands::run_commands::dispatcher_active_runs,
-            agent::commands::run_commands::dispatcher_runtime_snapshot,
-            agent::sub_agent::commands::sub_agent_list,
-            agent::sub_agent::commands::sub_agent_create,
-            agent::sub_agent::commands::sub_agent_update,
-            agent::sub_agent::commands::sub_agent_delete,
-            agent::sub_agent::commands::sub_agent_seed_browser,
-            agent::sub_agent::commands::sub_agent_list_tools,
-            agent::sub_agent::commands::sub_agent_set_global_enabled,
-            agent::sub_agent::commands::sub_agent_get_run_trace,
-            agent::workflow::commands::workflow_plan_get,
-            agent::workflow::commands::workflow_plan_latest_for_session,
-            agent::workflow::commands::workflow_plan_list_for_session,
-            agent::workflow::commands::workflow_plan_update,
-            agent::workflow::commands::workflow_harness_catalog_get,
-            agent::workflow::commands::workflow_run_get,
-            agent::workflow::commands::workflow_run_reverify,
-            agent::workflow::commands::workflow_run_start,
-            agent::workflow::commands::workflow_run_cancel,
-            agent::workflow::commands::workflow_run_resume,
+            kernel::commands::kernel_status,
+            kernel::commands::kernel_restart,
+            kernel::commands::kernel_create_thread,
+            kernel::commands::kernel_list_threads,
+            kernel::commands::kernel_search_threads,
+            kernel::commands::kernel_get_thread,
+            kernel::commands::kernel_delete_thread,
+            kernel::commands::kernel_set_thread_category,
+            kernel::commands::kernel_get_context_report,
+            kernel::commands::kernel_read_attachment,
+            kernel::commands::kernel_cancel_turn,
+            kernel::commands::kernel_steer_turn,
+            kernel::commands::kernel_get_thread_inputs,
+            kernel::commands::kernel_cancel_pending_input,
+            kernel::commands::kernel_get_pending_user_input,
+            kernel::commands::kernel_resolve_user_input,
+            kernel::commands_stream::kernel_submit_turn,
+            kernel::commands_stream::kernel_continue_turn,
+            kernel::commands_stream::kernel_compact_thread,
+            kernel::commands_stream::kernel_watch_thread,
+            kernel::commands_stream::kernel_check_mcp_servers,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app_handle, _event| {});
+        .run(|app_handle, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                let km = app_handle.state::<kernel::KernelManager>().inner().clone();
+                tauri::async_runtime::block_on(km.process().stop());
+            }
+        });
 }

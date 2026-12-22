@@ -218,8 +218,22 @@ async fn cleanup_closes_process_removes_artifacts_and_holds_slot_until_database_
         last_opened_at: 0,
     }])
     .unwrap();
-    let record = db.create_project_session("p", "session").unwrap();
-    let other = db.create_project_session("p", "other").unwrap();
+    let bind = |id: &str| {
+        db.upsert_kernel_thread_binding(&crate::agent::db::KernelThreadBinding {
+            thread_id: id.to_string(),
+            kind: "project".to_string(),
+            category_id: String::new(),
+            project_id: "p".to_string(),
+            custom_title: None,
+            cwd: String::new(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+        })
+        .unwrap();
+        id.to_string()
+    };
+    let record_id = bind("session-1");
+    let other_id = bind("session-2");
     let chrome = temp.path().join("chrome");
     std::fs::create_dir_all(chrome.join("Default")).unwrap();
     std::fs::write(chrome.join("Local State"), "{}").unwrap();
@@ -227,11 +241,11 @@ async fn cleanup_closes_process_removes_artifacts_and_holds_slot_until_database_
     let imported = super::profile::import_chrome_profile_blocking(
         workspace.clone(),
         chrome.clone(),
-        &record.id,
+        &record_id,
     )
     .unwrap();
     let untouched =
-        super::profile::import_chrome_profile_blocking(workspace, chrome, &other.id).unwrap();
+        super::profile::import_chrome_profile_blocking(workspace, chrome, &other_id).unwrap();
     let root = std::path::PathBuf::from(imported.target_path)
         .parent()
         .unwrap()
@@ -240,9 +254,9 @@ async fn cleanup_closes_process_removes_artifacts_and_holds_slot_until_database_
     std::fs::write(root.join("profile/runs/task/report.txt"), "artifact").unwrap();
     let (_fixture, process) = fake_process(sink());
     let manager = super::BrowserManager::default();
-    let session = manager.session(&record.id).await;
+    let session = manager.session(&record_id).await;
     *session.process.lock() = Some(process.clone());
-    let cleanup = manager.remove_session(&db, &record.id).await.unwrap();
+    let cleanup = manager.remove_session(&db, &record_id).await.unwrap();
     assert!(!process.is_alive());
     assert!(!root.exists());
     assert!(std::path::Path::new(&untouched.target_path).exists());
@@ -252,12 +266,10 @@ async fn cleanup_closes_process_removes_artifacts_and_holds_slot_until_database_
         .err()
         .unwrap()
         .contains("清理"));
-    assert!(manager.sessions.lock().contains_key(&record.id));
-    // 清空消息保留会话；清理租约结束后用户能够重新打开全新浏览器。
-    db.clear_messages(&record.id).unwrap();
+    assert!(manager.sessions.lock().contains_key(&record_id));
     drop(cleanup);
-    assert!(!manager.sessions.lock().contains_key(&record.id));
-    assert!(!Arc::ptr_eq(&manager.session(&record.id).await, &session));
+    assert!(!manager.sessions.lock().contains_key(&record_id));
+    assert!(!Arc::ptr_eq(&manager.session(&record_id).await, &session));
 }
 
 #[tokio::test]

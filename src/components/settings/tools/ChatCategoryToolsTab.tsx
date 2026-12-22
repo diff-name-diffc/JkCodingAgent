@@ -1,9 +1,7 @@
 import { RefreshCw, RotateCcw } from "lucide-react";
 import type { ChatCategoryAgentConfig } from "../../../types";
 import { ToolsTab } from "./ToolsTab";
-import { SubAgentPicker } from "../sub-agents/SubAgentPicker";
 import { DEFAULT_CHAT_CATEGORY_SYSTEM_PROMPT } from "../use-aha-settings";
-import { ChatCategoryDirectoriesSection } from "./ChatCategoryDirectoriesSection";
 
 type CategoryConfigPatch =
   | Partial<ChatCategoryAgentConfig>
@@ -76,22 +74,6 @@ export function ChatCategoryToolsTab({
         </div>
       </section>
 
-      <ChatCategoryDirectoriesSection
-        key={activeConfig.categoryId}
-        categoryName={activeConfig.categoryName}
-        directories={activeConfig.projectDirectories}
-        onAdd={(directories) =>
-          onChange(activeConfig.categoryId, (config) => ({
-            projectDirectories: [...new Set([...config.projectDirectories, ...directories])],
-          }))
-        }
-        onRemove={(directory) =>
-          onChange(activeConfig.categoryId, (config) => ({
-            projectDirectories: config.projectDirectories.filter((path) => path !== directory),
-          }))
-        }
-      />
-
       <section className="ai-aha-section">
         <div className="ai-aha-section-title">{activeConfig.categoryName} · 系统提示词</div>
         <div className="ai-aha-section-description">
@@ -130,10 +112,6 @@ export function ChatCategoryToolsTab({
         context="chat"
         allowedTools={activeConfig.allowedTools}
         onChange={(next) => onChange(activeConfig.categoryId, { allowedTools: next })}
-      />
-      <SubAgentPicker
-        enabledIds={activeConfig.subAgentIds}
-        onChange={(next) => onChange(activeConfig.categoryId, { subAgentIds: next })}
       />
     </>
   );

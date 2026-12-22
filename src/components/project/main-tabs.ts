@@ -1,7 +1,6 @@
 /**
- * 主区编辑pane标签纯 reducer（UI-09 建立，UI-13/18 扩展）：文件、Git diff、
- * 工作流与浏览器预览统一为同一标签体系，关闭/回退语义集中在此便于单测。
- * 组件侧（useProjectPanels）只做状态持有与副作用编排。
+ * 主区编辑 pane 标签纯 reducer：文件、Git diff 与浏览器预览统一为同一标签体系，
+ * 关闭/回退语义集中在此便于单测。组件侧（useProjectPanels）只做状态持有与副作用编排。
  */
 
 /** Git diff 标签判别（文件/提交/提交内文件三种）。 */
@@ -9,13 +8,6 @@ export type OpenDiff =
   | { kind: "file"; filePath: string; staged: boolean; label: string }
   | { kind: "commit"; hash: string; message: string }
   | { kind: "commit-file"; hash: string; filePath: string; label: string };
-
-/** 工作流详情态的一级视图：canvas=工作流画布；result=执行结果（结论 md + 文件清单）。 */
-export type WorkflowPanelView = "canvas" | "result";
-
-/** 详情态初始一级视图的缺省值——openWorkflowTab / openWorkflowPanel / handleOpenWorkflowTab
- * 等各层签名的默认值共用此常量，避免 "canvas" 字面量多处散落漂移。 */
-export const DEFAULT_WORKFLOW_PANEL_VIEW: WorkflowPanelView = "canvas";
 
 export type EditorTab =
   | {
@@ -28,18 +20,7 @@ export type EditorTab =
       root?: string;
     }
   | { id: string; kind: "diff"; diff: OpenDiff }
-  /** 工作流工作视图（UI-13）：每会话单例标签，两级视图——planId 为 null 是
-   * 会话工作流列表态，非 null 是该工作流详情态；标签 id 稳定于 sessionId。详情态内
-   * 的初始一级视图由 view 指定（默认画布；列表行「结果」入口直达结果视图）。 */
-  | {
-      id: string;
-      kind: "workflow";
-      sessionId: string;
-      planId: string | null;
-      view?: WorkflowPanelView;
-    }
-  /** 浏览器预览（UI-18）：工作区单例，内容跟随活动会话（与旧右面板语义一致；
-   * 每会话 id 会在切会话后留下无法渲染的死壳标签）。 */
+  /** 浏览器预览：工作区单例，内容跟随活动会话（与旧右面板语义一致）。 */
   | { id: string; kind: "browser"; title: string };
 
 /** 浏览器标签固定 id（工作区单例）。 */
@@ -61,10 +42,6 @@ export function diffTabId(diff: OpenDiff): string {
   if (diff.kind === "file") return `diff:file:${diff.filePath}:${diff.staged ? 1 : 0}`;
   if (diff.kind === "commit-file") return `diff:commit-file:${diff.hash}:${diff.filePath}`;
   return `diff:commit:${diff.hash}`;
-}
-
-export function workflowTabId(sessionId: string): string {
-  return `workflow:${sessionId}`;
 }
 
 /** 打开/激活文件标签（已存在则仅激活）。root 为该文件的授权根（可选）。 */
@@ -113,43 +90,6 @@ export function openBrowserTab(state: EditorTabsState, title = "浏览器"): Edi
 export function selectTab(state: EditorTabsState, tabId: string): EditorTabsState {
   if (!state.tabs.some((tab) => tab.id === tabId)) return state;
   return { ...state, activeTabId: tabId };
-}
-
-/**
- * 打开/激活工作流标签（UI-13）：每会话至多一个工作流标签，两级视图——`planId`
- * 传 null 进入会话工作流列表态，传具体 id 切入该工作流详情态（同会话切换仅更新标签
- * 的 planId 与 view，不新建标签；详情面板按 planId 全量重建获得干净状态）。
- * `view` 是详情态的初始一级视图（列表行「结果」入口传 "result" 直达）。
- * 同会话同 planId 同 view 且已激活时幂等返回，避免意图同步 effect 反复触发
- * 无谓渲染。
- */
-export function openWorkflowTab(
-  state: EditorTabsState,
-  sessionId: string,
-  planId: string | null,
-  view: WorkflowPanelView = DEFAULT_WORKFLOW_PANEL_VIEW,
-): EditorTabsState {
-  const id = workflowTabId(sessionId);
-  const existing = state.tabs.find(
-    (tab): tab is Extract<EditorTab, { kind: "workflow" }> =>
-      tab.id === id && tab.kind === "workflow",
-  );
-  if (existing) {
-    if (state.activeTabId === id && existing.planId === planId && existing.view === view) {
-      return state;
-    }
-    return {
-      tabs: state.tabs.map((tab) =>
-        tab.id === id && tab.kind === "workflow" ? { ...tab, planId, view } : tab,
-      ),
-      activeTabId: id,
-    };
-  }
-  const tabs = [
-    ...state.tabs.filter((tab) => !(tab.kind === "workflow" && tab.sessionId === sessionId)),
-    { id, kind: "workflow" as const, planId, sessionId, view },
-  ];
-  return { tabs, activeTabId: id };
 }
 
 /**

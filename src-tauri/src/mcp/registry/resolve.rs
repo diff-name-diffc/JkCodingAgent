@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rmcp::model::Tool;
-use serde_json::Value;
 
 use crate::mcp::transport::build_header_map;
 use crate::mcp::{McpServerConfig, ResolvedMcpServerConfig, ResolvedMcpTool, ResolvedMcpTransport};
@@ -145,7 +144,7 @@ pub(super) fn normalize_transport_name(value: &str) -> String {
 /// agent 侧（工具面装配、审查豁免）据此前缀识别 MCP 工具，必须与此处同源。
 pub(crate) const MCP_TOOL_NAME_PREFIX: &str = "mcp__";
 
-pub(super) fn resolve_mcp_tool(
+pub(crate) fn resolve_mcp_tool(
     server_name: &str,
     tool: Tool,
     used_names: &mut HashMap<String, usize>,
@@ -167,17 +166,15 @@ pub(super) fn resolve_mcp_tool(
     ResolvedMcpTool {
         canonical_name,
         original_name,
-        server_name: server_name.to_string(),
         description: tool
             .description
             .as_ref()
             .map(|desc| desc.to_string())
             .unwrap_or_else(|| format!("MCP 工具（server={server_name}）")),
-        parameters: Value::Object((*tool.input_schema).clone()),
     }
 }
 
-pub(super) fn sanitize_tool_name(raw: &str) -> String {
+pub(crate) fn sanitize_tool_name(raw: &str) -> String {
     let mut sanitized = String::with_capacity(raw.len());
     for character in raw.chars() {
         if character.is_ascii_alphanumeric() {

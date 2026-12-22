@@ -8,8 +8,8 @@
 import * as React from "react";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import type { ChatCategory, ChatSession } from "../../../types";
-import { useChatCategorySessionsQuery } from "../../../hooks/use-chat-queries";
-import { useDispatcherSessionRunningSet } from "../../../hooks/useDispatcherSessionRunningSet";
+import { useChatSessionsQuery } from "../../../hooks/use-chat-queries";
+import { useKernelThreadStore } from "../../../kernel/thread-store";
 import { useChatFilesStore } from "../../../stores/chat-files-store";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { ChatCategoryContextMenu } from "../../ChatCategoryContextMenu";
@@ -53,7 +53,7 @@ export function SidebarCategoryGroup({
   onMoveSessionToCategory,
   onDeleteSession,
 }: SidebarCategoryGroupProps) {
-  const categorySessionsQuery = useChatCategorySessionsQuery(
+  const categorySessionsQuery = useChatSessionsQuery(
     category?.id ?? "",
     expanded && Boolean(category),
   );
@@ -62,20 +62,27 @@ export function SidebarCategoryGroup({
     for (const session of initialSessions) {
       uniqueSessions.set(session.id, session);
     }
-    for (const page of categorySessionsQuery.data?.pages ?? []) {
-      for (const session of page.items) {
-        uniqueSessions.set(session.id, session);
-      }
+    for (const session of categorySessionsQuery.data ?? []) {
+      uniqueSessions.set(session.id, session);
     }
     return [...uniqueSessions.values()];
-  }, [categorySessionsQuery.data?.pages, initialSessions]);
-  const displayedTotal = categorySessionsQuery.data?.pages[0]?.total ?? total;
-  const runningSessionIds = useDispatcherSessionRunningSet(
-    React.useMemo(() => sessions.map((session) => session.id), [sessions]),
-  );
+  }, [categorySessionsQuery.data, initialSessions]);
+  const displayedTotal = Math.max(total, sessions.length);
+  const kernelThreads = useKernelThreadStore((s) => s.threads);
+  const runningSessionIds = React.useMemo(() => {
+    const running = new Set<string>();
+    for (const session of sessions) {
+      if (kernelThreads[session.id]?.running) running.add(session.id);
+    }
+    return running;
+  }, [kernelThreads, sessions]);
   const loadMoreRef = React.useRef<HTMLLIElement | null>(null);
-  const { fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError } =
-    categorySessionsQuery;
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError } = {
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+  };
+  const fetchNextPage = React.useCallback(async () => {}, []);
 
   React.useEffect(() => {
     const target = loadMoreRef.current;

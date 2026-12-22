@@ -182,9 +182,12 @@ async fn prepare_tmux(
         1 => {
             let mut command = format!("tmux new-session -d -s {name}");
             if let Some(initial_command) = &params.command {
-                // 外层 shell 只把审查后的命令作为一个参数传给 tmux；tmux 内层 shell 执行原文。
+                // 外层 shell 只把审查后的命令作为一个参数传给 tmux；命令结束后保留交互 shell，
+                // 避免短命令在 attach 完成前销毁会话而误报「tmux attach 立即退出」。
                 command.push(' ');
-                command.push_str(&quote_shell_argument(initial_command));
+                command.push_str(&quote_shell_argument(&keepalive_command_arg(
+                    initial_command,
+                )));
                 // 从发送创建请求起就可能已有副作用；任何后续失败都不能建议重跑。
                 *command_session = Some(name.clone());
             }
@@ -216,6 +219,12 @@ fn tmux_install_hint() -> &'static str {
 
 /// tmux 启动命令拼装用的单引号转义：委托 `crate::ssh_tool::shell_single_quote`
 ///（命令执行/目录同步共用的注入面关键函数，同一语义单一实现）。
+fn keepalive_command_arg(initial: &str) -> String {
+    format!(
+        "{initial}; __jk_rc=$?; printf '\\n[命令已结束，退出码 %s；会话保持打开，可继续操作或关闭终端]\\n' \"$__jk_rc\"; exec \"${{SHELL:-/bin/sh}}\" -l"
+    )
+}
+
 fn quote_shell_argument(text: &str) -> String {
     crate::ssh_tool::shell_single_quote(text)
 }
@@ -305,7 +314,7 @@ async fn run_template_until(
 
 #[cfg(test)]
 mod tests {
-    use super::quote_shell_argument;
+    use super::{keepalive_command_arg, quote_shell_argument};
 
     #[test]
     fn reviewed_command_stays_one_outer_shell_argument() {
@@ -313,5 +322,15 @@ mod tests {
             quote_shell_argument("printf '%s' \"$HOME\""),
             "'printf '\\''%s'\\'' \"$HOME\"'"
         );
+    }
+
+    #[test]
+    fn short_command_wrapper_preserves_exit_code_and_shell() {
+        let wrapped = keepalive_command_arg("uname -n");
+        assert!(wrapped.starts_with("uname -n; __jk_rc=$?;"));
+        assert!(wrapped.contains("会话保持打开"));
+        assert!(wrapped.ends_with("exec \"${SHELL:-/bin/sh}\" -l"));
+        let quoted = quote_shell_argument(&wrapped);
+        assert!(quoted.starts_with('\'') && quoted.ends_with('\''));
     }
 }

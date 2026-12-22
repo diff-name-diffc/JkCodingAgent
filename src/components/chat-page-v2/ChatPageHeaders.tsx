@@ -1,4 +1,4 @@
-import { GitBranch, Loader2, MoreHorizontal, Settings, Trash2, Waypoints, X } from "lucide-react";
+import { GitBranch, Loader2, MoreHorizontal, Settings, Trash2, X } from "lucide-react";
 import type { McpStatus } from "../../types";
 import { getMcpConnectionStatus } from "../../hooks/use-mcp-status";
 import { hexWithAlpha } from "../../lib/hex-alpha";
@@ -202,8 +202,6 @@ export function ProjectChatHeader({
   hasMessages,
   mcpStatus,
   mcpChecking,
-  workflowAvailable,
-  onOpenWorkflowPanel,
   onOpenMcpStatus,
   onClearMessages,
   onOpenSettings,
@@ -213,8 +211,6 @@ export function ProjectChatHeader({
   sessionTitle: string | null;
   projectName?: string | null;
   branchName?: string | null;
-  workflowAvailable: boolean;
-  onOpenWorkflowPanel: () => void;
   onClosePanel?: () => void;
 }) {
   const displayTitle = sessionTitle?.trim() || "新会话";
@@ -240,16 +236,6 @@ export function ProjectChatHeader({
         )}
       </div>
       <div className="ai-chat-header-actions">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onOpenWorkflowPanel}
-          disabled={!workflowAvailable}
-          title={workflowAvailable ? "查看最近的工作流" : "当前会话还没有工作流"}
-        >
-          <Waypoints size={13} strokeWidth={2} />
-          工作流
-        </Button>
         <McpStatusButton
           mcpStatus={mcpStatus}
           mcpChecking={mcpChecking}

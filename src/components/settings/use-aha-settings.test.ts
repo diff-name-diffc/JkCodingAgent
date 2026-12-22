@@ -32,7 +32,6 @@ const initialCategory: ChatCategoryAgentConfig = {
   categoryName: "工程",
   allowedTools: [],
   systemPrompt: "原提示词",
-  subAgentIds: [],
   projectDirectories: [],
   createdAt: "2026-10-16T00:00:00Z",
   updatedAt: "2026-10-16T00:00:00Z",
@@ -72,14 +71,10 @@ async function loadStore(
         return Promise.resolve(initialSettings);
       case "aha_get_chat_category_agent_configs":
         return Promise.resolve([initialCategory]);
-      case "sub_agent_list":
-        return Promise.resolve([]);
       case "aha_save_settings_v2":
         return Promise.resolve(args.settings);
       case "aha_save_chat_category_agent_configs":
         return saveCategories(args.configs);
-      case "sub_agent_set_global_enabled":
-        return Promise.resolve(undefined);
       default:
         throw new Error(`未模拟的命令：${command}`);
     }

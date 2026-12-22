@@ -9,7 +9,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Separator } from "../ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { ChatNewCategoryDialog, type ChatCategoryCreateConfig } from "../ChatNewCategoryDialog";
-import { useDispatcherSessionRunningSet } from "../../hooks/useDispatcherSessionRunningSet";
+import { useKernelThreadStore } from "../../kernel/thread-store";
 import {
   groupSessionsByCategory,
   loadExpandedCategories,
@@ -108,9 +108,14 @@ export function Sidebar({
     () => groupSessionsByCategory(sessions, categories),
     [categories, sessions],
   );
-  const visibleRunningSessionIds = useDispatcherSessionRunningSet(
-    React.useMemo(() => sessions.map((session) => session.id), [sessions]),
-  );
+  const kernelThreads = useKernelThreadStore((s) => s.threads);
+  const visibleRunningSessionIds = React.useMemo(() => {
+    const running = new Set<string>();
+    for (const session of sessions) {
+      if (kernelThreads[session.id]?.running) running.add(session.id);
+    }
+    return running;
+  }, [kernelThreads, sessions]);
 
   React.useEffect(() => {
     if (

@@ -9,9 +9,9 @@ pub(crate) use evidence::{
 
 pub(crate) const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 pub(crate) const MAX_SOURCES: usize = 8;
-pub(crate) const DEFAULT_MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024 * 1024;
-pub(crate) const DEFAULT_UPDATE_TIMEOUT_SECS: u64 = 1_800;
+pub const DEFAULT_UPDATE_TIMEOUT_SECS: u64 = 1_800;
 pub(crate) const MAX_UPDATE_TIMEOUT_SECS: u64 = 21_600;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]

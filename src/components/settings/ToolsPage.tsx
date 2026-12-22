@@ -5,11 +5,10 @@ import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { ToolsTab } from "./tools/ToolsTab";
 import { ChatCategoryToolsTab } from "./tools/ChatCategoryToolsTab";
 import { ToolTimeoutsSection } from "./tools/ToolTimeoutsSection";
-import { ToolIterationsSection } from "./tools/ToolIterationsSection";
 
 type ToolsPageTab = "project" | "chat";
 
-/** 「工具」页：工具超时默认 + 工具循环上限（全局）+ 项目智能体可用工具 + 聊天分类工具配置（变更走自动保存管线）。 */
+/** 「工具」页：图片工具超时默认 + 项目业务工具 + 聊天分类工具配置（变更走自动保存管线）。 */
 export function ToolsPage() {
   const store = useAhaSettings();
   const [tab, setTab] = useState<ToolsPageTab>("chat");
@@ -21,7 +20,6 @@ export function ToolsPage() {
   return (
     <div className="ai-set-page">
       <ToolTimeoutsSection />
-      <ToolIterationsSection />
       <Tabs value={tab} onValueChange={(value) => setTab(value as ToolsPageTab)}>
         <TabsList className="ai-set-tabs-list">
           <TabsTrigger value="chat" className="ai-set-subtab">
@@ -36,7 +34,7 @@ export function ToolsPage() {
       {tab === "project" ? (
         <Section
           title="项目运行时能力"
-          description="项目智能体通过受限运行时可代理的只读能力；答复、提交工作流等控制工具始终可用。"
+          description="项目会话可使用的业务工具（SSH、交互终端、日志快照、浏览器与图片）；未勾选时使用默认工具集。"
         >
           <ToolsTab
             context="project"
@@ -52,7 +50,7 @@ export function ToolsPage() {
       ) : (
         <Section
           title="聊天分类工具"
-          description="按聊天分类配置共享工程目录、可用工具与子智能体。"
+          description="按聊天分类配置共享工程目录、可用工具与系统提示词。"
         >
           <ChatCategoryToolsTab
             configs={store.chatCategoryConfigs}

@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde_json::json;
-use tauri::AppHandle;
 use tokio::sync::{watch, RwLock};
 
 mod local;
@@ -24,7 +23,7 @@ use super::model::{
 };
 use super::store::SnapshotStore;
 use crate::agent::command_history::{self, CommandHistoryStatus};
-use crate::agent::rig_ext::review::RigReviewContext;
+use crate::agent::review_gate::ToolReviewContext;
 use crate::agent::ssh_review::command_gate::{authorize_ssh_command, SshCommandGateRequest};
 use crate::ssh_tool::SshSessionManager;
 use local::{copy_local_file, resolve_local_sources};
@@ -38,10 +37,7 @@ pub(crate) struct UpdateContext {
     pub session_root: PathBuf,
     pub extra_allowed_dirs: Vec<PathBuf>,
     pub ssh_manager: SshSessionManager,
-    pub review_context: RigReviewContext,
-    pub app_handle: Option<AppHandle>,
-    /// start_update 会跨 tokio::spawn，必须显式携带延迟执行上下文。
-    pub invocation: Option<crate::agent::rig_ext::r#loop::invocation::ToolInvocationContext>,
+    pub review_context: ToolReviewContext,
 }
 
 pub(crate) struct UpdateJob {
@@ -218,7 +214,7 @@ async fn execute_update_inner(
                 manager: &context.ssh_manager,
                 workspace: &context.session_root,
                 workspace_id: &context.workspace_id,
-                session_title: &context.review_context.session_title,
+                session_title: "",
                 server_id,
                 session_id: &session_id,
                 tool_name: "ssh_log_snapshot_update",
@@ -226,8 +222,8 @@ async fn execute_update_inner(
                 stdin: None,
                 elevate: source.sudo(),
                 args: &review_args,
+                screen_context: None,
                 review_context: &context.review_context,
-                app_handle: context.app_handle.clone(),
                 cancel_rx: Some(reporter.cancel()),
             })
             .await
@@ -257,7 +253,7 @@ async fn execute_update_inner(
         let remaining = job.options.max_total_bytes.saturating_sub(raw_bytes).max(1);
         let source_started_at = Utc::now();
         let source_started = Instant::now();
-        let sync = crate::agent::rig_ext::r#loop::invocation::with_execution_guard(async {
+        let sync = async {
             let outcome = match source {
                 LogSource::LocalFile { path } => {
                     let source_path = PathBuf::from(path);
@@ -291,7 +287,7 @@ async fn execute_update_inner(
                         .execute_stream(
                             context.session_root.clone(),
                             context.workspace_id.clone(),
-                            context.review_context.session_title.clone(),
+                            String::new(),
                             source.server_id().unwrap_or_default().to_string(),
                             session_id.clone(),
                             command.clone(),
@@ -349,12 +345,8 @@ async fn execute_update_inner(
                 }
             };
             Ok::<(u64, SourceEvidence), UpdateFailure>(outcome)
-        });
-        let (bytes, evidence) = if let Some(invocation) = context.invocation.clone() {
-            invocation.scope(sync).await.map_err(tool_failure)??
-        } else {
-            sync.await.map_err(tool_failure)??
         };
+        let (bytes, evidence) = sync.await?;
         blocking({
             let destination = destination.clone();
             move || validate_text_file(&destination)

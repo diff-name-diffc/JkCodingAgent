@@ -206,7 +206,7 @@ fn list_in_dir(dir: &Path) -> Result<Vec<ArchitectureCanvasMeta>, String> {
     }
     index
         .canvases
-        .sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        .sort_by_key(|a| std::cmp::Reverse(a.updated_at));
     Ok(index.canvases)
 }
 

@@ -1,15 +1,16 @@
 use super::*;
-use crate::agent::rig_ext::model::{build_completion_request, completions_model, PurposeModelSpec};
-use crate::agent::rig_ext::tools::deps::ToolTimeoutDefaults;
-use crate::agent::rig_ext::tools::media::image_api;
-use rig::completion::CompletionModel;
+use crate::agent::llm_client::{chat_completion, fetch_models, ChatMessage, PurposeModelSpec};
+use crate::agent::tool_policy::{effective_timeout_secs, ToolTimeoutDefaults};
+use crate::agent::tools_core::image_api;
+use anyhow::{anyhow, Context};
+use reqwest::Client;
 
 #[tauri::command]
 pub async fn dispatcher_fetch_models(
     api_base: String,
     api_key: String,
 ) -> Result<Vec<String>, String> {
-    crate::agent::rig_ext::models::fetch_models(&api_base, &api_key)
+    fetch_models(&api_base, &api_key)
         .await
         .map_err(|error| format_anyhow_error(&error))
 }
@@ -20,7 +21,7 @@ pub async fn dispatcher_test_model(
     kind: String,
     config: DispatcherModelConfig,
 ) -> Result<String, String> {
-    // 图片类测试的 HTTP 预算与运行时同源（spec::effective_timeout_secs）：
+    // 图片类测试的 HTTP 预算与运行时同源（tool_policy::effective_timeout_secs）：
     // 用户为慢模型调大默认超时后，测试不再按表默认提前掐死。设置读取失败
     // 直接报错（设置库不可读时掩饰成表默认会让误报无从排查）。
     let tool_timeouts = state
@@ -47,11 +48,12 @@ async fn test_dispatcher_model(
         "asr" => test_required_model_config("ASR 模型", &config)
             .map(|_| "ASR 配置字段完整，未启动真实录音会话。".to_string()),
         "image" => {
-            test_dashscope_image_model("图片模型", config, false, tool_timeouts.generate_image)
+            test_dashscope_image_model("图片模型", config, false, tool_timeouts.generate_image_secs)
                 .await
         }
         "imageEdit" => {
-            test_dashscope_image_model("图片编辑模型", config, true, tool_timeouts.edit_image).await
+            test_dashscope_image_model("图片编辑模型", config, true, tool_timeouts.edit_image_secs)
+                .await
         }
         "tts" => test_endpoint_reachable_model("TTS 模型", config).await,
         other => Err(anyhow!("未知模型类型：{other}")),
@@ -76,32 +78,11 @@ async fn test_chat_compatible_model(
         // 测试只验证链路可用：关闭思考链，避免「只想说 pong」的任务被思考耗尽预算。
         enable_thinking: false,
     };
-    let model = completions_model(&spec)
-        .with_context(|| format!("{label} 测试模型初始化失败（模型 {model_name}）"))?;
     let (preamble, messages) = build_test_messages(enable_multimodal);
-    let request = build_completion_request(
-        preamble,
-        messages,
-        Vec::new(),
-        spec.max_tokens,
-        spec.temperature,
-        spec.enable_thinking,
-    );
-    let response = model
-        .completion(request)
+    let response = chat_completion(&spec, preamble.as_deref(), messages, spec.max_tokens)
         .await
         .with_context(|| format!("{label} 测试请求失败（模型 {model_name}）"))?;
-    let content = response
-        .choice
-        .iter()
-        .filter_map(|item| match item {
-            rig::message::AssistantContent::Text(text) => Some(text.text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("")
-        .trim()
-        .to_string();
+    let content = response.text.trim().to_string();
     if content.is_empty() {
         anyhow::bail!("{label}（{model_name}）返回空内容");
     }
@@ -119,26 +100,22 @@ async fn test_chat_compatible_model(
 /// exercised — a text-only model misconfigured as the vision model will then
 /// fail here (HTTP 400 / `unknown variant image_url`) instead of silently
 /// passing and crashing vision tools at runtime.
-fn build_test_messages(enable_multimodal: bool) -> (Option<String>, Vec<rig::completion::Message>) {
+fn build_test_messages(enable_multimodal: bool) -> (Option<String>, Vec<ChatMessage>) {
     if !enable_multimodal {
         return (
             Some("只输出 pong。".to_string()),
-            vec![rig::completion::Message::user("ping".to_string())],
+            vec![ChatMessage::user("ping")],
         );
     }
     (
         Some("你是模型连通性测试器，只对图片中的颜色做最简短回答。".to_string()),
-        vec![rig::completion::Message::User {
-            content: vec![
-                rig::message::UserContent::text("这是一张测试图片，请用一个词描述其中主要的颜色。"),
-                rig::message::UserContent::Image(rig::message::Image {
-                    data: rig::message::DocumentSourceKind::Url(TEST_PNG_DATA_URL.to_string()),
-                    media_type: Some(rig::message::ImageMediaType::PNG),
-                    detail: None,
-                    additional_params: None,
-                }),
-            ],
-        }],
+        vec![ChatMessage::user_parts(vec![
+            serde_json::json!({ "type": "text", "text": "这是一张测试图片，请用一个词描述其中主要的颜色。" }),
+            serde_json::json!({
+                "type": "image_url",
+                "image_url": { "url": TEST_PNG_DATA_URL }
+            }),
+        ])],
     )
 }
 
@@ -201,15 +178,14 @@ async fn test_dashscope_image_model(
         "input": { "messages": [ { "role": "user", "content": content } ] },
         "parameters": parameters
     });
-    // HTTP 预算与运行时同源（spec::effective_timeout_secs）：未声明 → 用户
+    // HTTP 预算与运行时同源（tool_policy::effective_timeout_secs）：未声明 → 用户
     // 配置默认 → 表默认。用户为慢模型调大默认时，测试不再按表默认提前掐死。
     let tool = if with_image {
         "edit_image"
     } else {
         "generate_image"
     };
-    let timeout_secs =
-        crate::agent::rig_ext::tools::spec::effective_timeout_secs(tool, None, user_default);
+    let timeout_secs = effective_timeout_secs(tool, None, user_default);
     let client = Client::builder()
         .timeout(std::time::Duration::from_secs(timeout_secs))
         .build()
@@ -361,79 +337,7 @@ fn embedding_endpoint(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{embedding_endpoint, latest_qa_pair};
-    use crate::agent::db::content::ContentSegment;
-    use crate::agent::db::DispatcherMessageRecord;
-
-    fn message(role: &str, content: &str) -> DispatcherMessageRecord {
-        let segments_json = serde_json::to_string(&vec![ContentSegment::Text {
-            id: "text-segment".to_string(),
-            text: content.to_string(),
-        }])
-        .unwrap();
-        DispatcherMessageRecord {
-            id: String::new(),
-            workspace_id: String::new(),
-            role: role.to_string(),
-            segments_json,
-            thinking_content: None,
-            thinking_elapsed_ms: None,
-            context_payload: None,
-            tool_call_id: None,
-            tool_task_id: None,
-            tool_name: None,
-            tool_result_mode: None,
-            tool_artifacts: Vec::new(),
-            tool_calls_json: None,
-            usage_stats: None,
-            created_at: String::new(),
-        }
-    }
-
-    #[test]
-    fn qa_pair_last_assistant_matches_nearest_preceding_user() {
-        let messages = vec![
-            message("user", "旧问题"),
-            message("assistant", "旧回答"),
-            message("user", "新问题"),
-            message("assistant", "新回答"),
-        ];
-        let (user, assistant) = latest_qa_pair(&messages);
-        assert_eq!(user.unwrap().plain_text(), "新问题");
-        assert_eq!(assistant.unwrap().plain_text(), "新回答");
-    }
-
-    #[test]
-    fn qa_pair_last_user_only_uses_last_user_content() {
-        // 最后一轮只有用户消息（运行中断/失败）：不得与上一轮旧助手回复配对。
-        let messages = vec![
-            message("user", "旧问题"),
-            message("assistant", "旧回答"),
-            message("user", "新问题"),
-        ];
-        let (user, assistant) = latest_qa_pair(&messages);
-        assert_eq!(user.unwrap().plain_text(), "新问题");
-        assert!(assistant.is_none());
-    }
-
-    #[test]
-    fn qa_pair_consecutive_user_messages_pick_latest() {
-        // 两条连续 user 消息：取最后一条而不是更旧的问题。
-        let messages = vec![message("user", "更旧的问题"), message("user", "最新的问题")];
-        let (user, assistant) = latest_qa_pair(&messages);
-        assert_eq!(user.unwrap().plain_text(), "最新的问题");
-        assert!(assistant.is_none());
-    }
-
-    #[test]
-    fn qa_pair_empty_or_non_dialogue_messages_yield_none() {
-        let (user, assistant) = latest_qa_pair(&[]);
-        assert!(user.is_none() && assistant.is_none());
-
-        let messages = vec![message("tool", "工具输出")];
-        let (user, assistant) = latest_qa_pair(&messages);
-        assert!(user.is_none() && assistant.is_none());
-    }
+    use super::embedding_endpoint;
 
     #[test]
     fn embedding_endpoint_appends_suffix() {

@@ -14,7 +14,7 @@
 use std::collections::VecDeque;
 
 use super::responses::TerminalResponses;
-use avt::Vt;
+use avt::{Observation, Observer, Row, Terminal};
 
 mod delta;
 mod rendering;
@@ -158,15 +158,31 @@ impl AltScreenTracker {
     }
 }
 
+/// 收集一次 push/resize 调用期间被回滚上限淘汰的物理行文本。
+#[derive(Default)]
+struct EvictedCollector {
+    lines: Vec<String>,
+}
+
+impl Observer for EvictedCollector {
+    type Output = ();
+
+    fn evicted(&mut self, _: &mut Observation<'_>, row: &Row) {
+        self.lines.push(row.text());
+    }
+
+    fn end(&mut self, _: &mut Observation<'_>) {}
+}
+
 pub(crate) struct NewLinesBatch {
     pub(crate) lines: Vec<String>,
     pub(crate) truncated: bool,
 }
 
-/// 终端屏幕模型：avt `Vt` + 双轨游标。单线程拥有（由 `TermSession` 的锁保护），
+/// 终端屏幕模型：avt `Terminal` + 双轨游标。单线程拥有（由 `TermSession` 的锁保护），
 /// 临界区内纯内存操作。
 pub(crate) struct TermScreen {
-    vt: Vt,
+    vt: Terminal,
     framer: Utf8Framer,
     alt_tracker: AltScreenTracker,
     /// 历史上被裁出回滚上限的行数（行索引 → 绝对行号换算）。
@@ -185,10 +201,8 @@ pub(crate) struct TermScreen {
 
 impl TermScreen {
     pub(crate) fn new(cols: usize, rows: usize) -> Self {
-        let vt = Vt::builder()
-            .size(cols, rows)
-            .scrollback_limit(SCROLLBACK_LIMIT)
-            .build();
+        let vt = Terminal::with_scrollback(cols, rows, Some(SCROLLBACK_LIMIT))
+            .expect("terminal size is positive");
         Self {
             vt,
             framer: Utf8Framer::new(),
@@ -211,9 +225,10 @@ impl TermScreen {
             return;
         }
         let alt_event = self.alt_tracker.push(&s);
-        // 每次查询按出现当刻的光标回答；Vt::feed 不触发 GC，帧尾统一回收。
+        // 每次查询按出现当刻的光标回答；feed_with 按字符调用边界回收淘汰行。
+        let mut collector = EvictedCollector::default();
         for ch in s.chars() {
-            self.vt.feed(ch);
+            self.vt.feed_with(ch, &mut collector);
             if self.response_error.is_none() {
                 let cursor = self.vt.cursor();
                 self.response_error = self
@@ -222,12 +237,7 @@ impl TermScreen {
                     .err();
             }
         }
-        // avt 未导出 Changes 类型名（vt 模块私有）：块作用域内取走 scrollback
-        // 行文本，块尾 changes 整体 drop 后 &mut Vt 借用结束，才能继续借用 self。
-        let scrollback_texts: Vec<String> = {
-            let changes = self.vt.feed_str("");
-            changes.scrollback.map(|line| line.text()).collect()
-        };
+        let scrollback_texts = collector.lines;
         self.ejected_so_far += scrollback_texts.len();
         match alt_event {
             Some(AltScreenEvent::Entered) => {
@@ -266,7 +276,8 @@ impl TermScreen {
         if self.paused {
             let mut current: Vec<String> = self
                 .vt
-                .view()
+                .screen()
+                .visible_rows()
                 .map(|line| line.text().trim_end().to_string())
                 .collect();
             while current.last().is_some_and(String::is_empty) {
@@ -298,7 +309,8 @@ impl TermScreen {
     /// 噪声、对快照无信息量，统一 trim。
     pub(crate) fn snapshot(&self) -> String {
         self.vt
-            .view()
+            .screen()
+            .visible_rows()
             .map(|line| line.text().trim_end().to_string())
             .collect::<Vec<_>>()
             .join("\n")
@@ -307,7 +319,8 @@ impl TermScreen {
     /// 从 avt 单元格样式重建 SGR 快照；不回传 OSC、终端查询等原始控制序列。
     pub(crate) fn snapshot_ansi(&self) -> String {
         self.vt
-            .view()
+            .screen()
+            .visible_rows()
             .map(rendering::ansi_line)
             .collect::<Vec<_>>()
             .join("\n")
@@ -348,7 +361,8 @@ impl TermScreen {
         const MAX_CHARS: usize = 1_200;
         let mut lines: Vec<String> = self
             .vt
-            .view()
+            .screen()
+            .visible_rows()
             .map(|line| line.text().trim_end().to_string())
             .filter(|line| !line.is_empty())
             .collect();
@@ -357,7 +371,8 @@ impl TermScreen {
         let (row, _) = self.cursor();
         let cursor_line = self
             .vt
-            .view()
+            .screen()
+            .visible_rows()
             .nth(row)
             .map(|line| line.text().trim_end().to_string())
             .unwrap_or_default();
@@ -387,10 +402,9 @@ impl TermScreen {
     /// 尺寸同步（与 russh window_change 两侧一致）。reflow 会重排行布局，
     /// 保守重对齐增量游标、丢弃未定稿行。
     pub(crate) fn resize(&mut self, cols: usize, rows: usize) {
-        let ejected = {
-            let changes = self.vt.resize(cols, rows);
-            changes.scrollback.count()
-        };
+        let mut collector = EvictedCollector::default();
+        self.vt.resize_with(cols, rows, &mut collector);
+        let ejected = collector.lines.len();
         self.ejected_so_far += ejected;
         if !self.paused {
             self.realign_to_cursor();
@@ -411,7 +425,7 @@ impl TermScreen {
     /// 回滚上限被裁的行从 `scrollback` 文本补定稿（绝对行号 < cur_abs_row 的
     /// 已定稿过，跳过）。
     ///
-    /// 绝对行号 = 行出现的历史序号（0 起）。探针实证（avt 0.18）：滚动时光标
+    /// 绝对行号 = 行出现的历史序号（0 起）。探针实证（avt 0.21）：滚动时光标
     /// 停在视口最后一行、行进回滚区但 `scrollback` 仅在超出回滚上限被裁时产出，
     /// 因此光标行号须按总行数换算：`abs = ejected + retained - rows + row`。
     fn track_cursor_line(&mut self, scrollback_texts: Vec<String>) {
@@ -433,19 +447,19 @@ impl TermScreen {
         self.cur_abs_row = abs;
     }
 
-    /// 光标行的绝对行号：总行数不变量换算（`vt.line(n)` 为含回滚的总坐标）。
+    /// 光标行的绝对行号：总行数不变量换算（`all_rows()` 为含回滚的总坐标）。
     fn cursor_abs_row(&self) -> usize {
         let (row, _) = self.cursor();
         let (_, rows) = self.vt.size();
-        self.ejected_so_far + self.vt.lines().count() - rows + row
+        self.ejected_so_far + self.vt.screen().all_rows().count() - rows + row
     }
 
-    /// 总坐标行文本。注意 avt 坐标系二义性：`lines()` 迭代是总坐标（回滚+视口），
-    /// 而 `vt.line(n)` 的 n 是视口坐标（`lines[view_offset + n]`，越界 panic）。
+    /// 总坐标行文本。`all_rows()` 迭代是总坐标（回滚 + 视口物理行）。
     fn total_line_text(&self, abs: usize) -> String {
         let idx = abs - self.ejected_so_far;
         self.vt
-            .lines()
+            .screen()
+            .all_rows()
             .nth(idx)
             .map(|line| line.text().trim_end().to_string())
             .unwrap_or_default()

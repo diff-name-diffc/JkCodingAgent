@@ -32,7 +32,7 @@ pub(super) fn prepare_paths(
         })?;
         // 已有目录/文件可能是符号链接；临时运行文件只能解析到会话内。
         let resolve = |path: &Path| {
-            crate::agent::rig_ext::tools::common::resolve_path(
+            crate::shared::path::resolve_path(
                 &workspace.session_root,
                 true,
                 &[],
@@ -201,34 +201,6 @@ pub(super) struct PythonRunEventCtx {
     pub(super) workspace_id: String,
     pub(super) message_id: String,
     pub(super) code_block_index: u32,
-}
-
-pub(super) async fn install_packages(
-    paths: &RunPaths,
-    packages: &[String],
-    stop_rx: &mut watch::Receiver<bool>,
-) -> Result<CommandOutput> {
-    let python = venv_python(&paths.venv).to_string_lossy().to_string();
-    let mut args = vec![
-        "pip".to_string(),
-        "install".to_string(),
-        "--python".to_string(),
-        python,
-    ];
-    args.extend(packages.iter().cloned());
-    let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
-    run_command(
-        "uv",
-        &refs,
-        // 安装目标经 --python 显式指定；cwd 固定在应用托管目录：run_dir 是
-        // 脚本可写目录，uv 会从 cwd 向上发现 pyproject.toml/uv.toml（如
-        // index-url），不能让脚本生成的配置被依赖安装继承。
-        Some(&paths.root),
-        paths.temp_dir.as_deref(),
-        Duration::from_secs(INSTALL_TIMEOUT_SECS),
-        stop_rx,
-    )
-    .await
 }
 
 pub(super) async fn run_command(

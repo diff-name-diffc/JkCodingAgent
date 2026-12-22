@@ -33,6 +33,17 @@ impl DispatcherDb {
         .optional()
         .context("load app_config")
     }
+
+    pub fn set_app_config_json(&self, key: &str, value_json: &str) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO app_config (key, value_json) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+            params![key, value_json],
+        )
+        .context("save app_config")?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

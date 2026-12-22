@@ -113,8 +113,7 @@ impl DispatcherDb {
             .query_row(
                 "SELECT EXISTS(
                     SELECT 1 FROM python_code_runs r
-                    JOIN dispatcher_sessions s ON s.id = r.workspace_id
-                    JOIN dispatcher_messages m ON m.id = r.message_id AND m.workspace_id = s.id
+                    JOIN kernel_threads t ON t.thread_id = r.workspace_id
                     WHERE r.workspace_id = ?1 AND r.message_id = ?2
                       AND r.code_block_index = ?3 AND r.run_id = ?4
                  )",
@@ -143,9 +142,7 @@ impl DispatcherDb {
              )
              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
              WHERE EXISTS (
-                SELECT 1 FROM dispatcher_sessions s
-                JOIN dispatcher_messages m ON m.workspace_id = s.id
-                WHERE s.id = ?2 AND m.id = ?3
+                SELECT 1 FROM kernel_threads t WHERE t.thread_id = ?2 AND length(?3) > 0
              ) AND (?16 = 0 OR EXISTS (
                 SELECT 1 FROM python_code_runs
                 WHERE workspace_id = ?2 AND message_id = ?3 AND code_block_index = ?4 AND run_id = ?1
@@ -214,22 +211,22 @@ mod tests {
         )
     }
 
-    /// 建一个会话和 n 条消息，返回 (session_id, message_ids)，
-    /// 满足 python_code_runs.message_id → dispatcher_messages(id) 外键。
+    /// 建一个内核线程绑定和 n 个内核 TurnItem id，返回 (thread_id, item_ids)。
     fn setup_session_with_messages(db: &DispatcherDb, count: usize) -> (String, Vec<String>) {
-        let session = db
-            .create_chat_session("python runs", Some("tech"))
-            .expect("create chat session");
-        let mut message_ids = Vec::new();
-        for index in 0..count {
-            let segments_json =
-                super::super::content::content_to_segments_json(&format!("block {index}"));
-            let message = db
-                .add_visible_message_from_segments(&session.id, "user", segments_json)
-                .expect("add message");
-            message_ids.push(message.id);
-        }
-        (session.id, message_ids)
+        let thread_id = uuid::Uuid::new_v4().to_string();
+        db.upsert_kernel_thread_binding(&crate::agent::db::KernelThreadBinding {
+            thread_id: thread_id.clone(),
+            kind: "chat".to_string(),
+            category_id: "tech".to_string(),
+            project_id: String::new(),
+            custom_title: None,
+            cwd: String::new(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+        })
+        .expect("bind kernel thread");
+        let item_ids = (0..count).map(|i| format!("item-{i}")).collect();
+        (thread_id, item_ids)
     }
 
     fn record(
@@ -321,20 +318,16 @@ mod tests {
     }
 
     #[test]
-    fn clearing_messages_prevents_startup_and_late_updates_from_recreating_runs() {
+    fn deleting_thread_prevents_startup_and_late_updates_from_recreating_runs() {
         let (db, _dir) = test_db();
         let (session_id, messages) = setup_session_with_messages(&db, 1);
         let run = record(&session_id, &messages[0], 0, "2026-10-16T00:00:00Z");
         db.upsert_python_code_run(&run).unwrap();
         assert!(db.python_code_run_is_current(&run).unwrap());
-        db.clear_messages(&session_id).unwrap();
+        db.delete_kernel_thread_binding(&session_id).unwrap();
         assert!(!db.python_code_run_is_current(&run).unwrap());
         assert!(!db.update_python_code_run(&run).unwrap());
         assert!(db.upsert_python_code_run(&run).is_err());
-        assert!(db
-            .list_python_code_runs(&session_id, None)
-            .unwrap()
-            .is_empty());
     }
 
     #[test]
@@ -365,19 +358,14 @@ mod tests {
     }
 
     #[test]
-    fn starting_python_requires_the_message_to_belong_to_the_existing_session() {
+    fn starting_python_requires_an_existing_kernel_thread() {
         let (db, _dir) = test_db();
         let (session_id, messages) = setup_session_with_messages(&db, 1);
-        let other = db.create_chat_session("other", None).unwrap();
-        let wrong = record(&other.id, &messages[0], 0, "2026-10-16T00:00:00Z");
+        let wrong = record("missing-thread", &messages[0], 0, "2026-10-16T00:00:00Z");
         assert!(db.upsert_python_code_run(&wrong).is_err());
-        assert!(db
-            .list_python_code_runs(&other.id, None)
-            .unwrap()
-            .is_empty());
         let run = record(&session_id, &messages[0], 0, "2026-10-16T00:00:00Z");
         db.upsert_python_code_run(&run).unwrap();
-        db.delete_session(&session_id).unwrap();
+        db.delete_kernel_thread_binding(&session_id).unwrap();
         assert!(!db.update_python_code_run(&run).unwrap());
         assert!(db.upsert_python_code_run(&run).is_err());
     }

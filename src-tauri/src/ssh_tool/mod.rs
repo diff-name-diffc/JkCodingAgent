@@ -226,7 +226,7 @@ impl SshSessionManager {
     /// `cancel_rx` 由工具边界（`ssh_exec_text`）读一次 task-local 后显式传入：
     /// 本层（及以下传输层）只消费取消信号，不反向依赖 agent 循环的 task-local。
     #[allow(clippy::too_many_arguments)]
-    pub async fn execute(
+    pub(crate) async fn execute(
         &self,
         workspace_path: PathBuf,
         workspace_id: String,
@@ -323,6 +323,7 @@ impl SshSessionManager {
     /// 写入 ssh_term_* 工具组的活动审计（open/send/close 的成功执行记录；
     /// 审查拦截场景仍走 `record_review_blocked`）。
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub async fn append_term_activity_audit(
         &self,
         workspace_path: PathBuf,

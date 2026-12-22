@@ -123,16 +123,6 @@ export function terminalDragBounds(
 }
 
 /**
- * 用户点开工作流等编辑区内容时，当前视口能否与会话并排。
- * 不能并排时，打开动作必须让出会话栏，否则标签只写进状态，画面不变。
- */
-export function editorFitsBesideSession(
-  input: Omit<WorkspaceBudgetInput, "dualPaneRequested">,
-): boolean {
-  return resolveWorkspaceBudget({ ...input, dualPaneRequested: true }).dualPane;
-}
-
-/**
  * 计算工作区空间预算。三步降级树（UI-27 移除已无消费者的右面板通道）：
  *   1 终端高度压缩 → 2 导航临时收起 → 3 双栏转单栏。
  * 任何一步都不修改输入偏好；输出即「本帧应渲染的尺寸」。

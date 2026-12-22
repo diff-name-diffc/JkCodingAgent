@@ -65,7 +65,6 @@ describe("bindPurpose：聊天与项目是独立槽位", () => {
     },
     project: { chatModelConfigs: [], summaryModelConfigs: [], allowedTools: [] },
     chat: { chatModelConfigs: [], summaryModelConfigs: [], allowedTools: [] },
-    contextDebug: false,
     review: {
       modelConfig: { url: "", apiKey: "", model: "", active: true },
       systemPrompt: "",
@@ -95,52 +94,5 @@ describe("bindPurpose：聊天与项目是独立槽位", () => {
     const bound = bindPurpose(emptySettings(), "chatChat", entry("e1", "m"));
     expect(bound.chat.chatModelConfigs[0]?.libraryId).toBe("e1");
     expect(bound.chat.chatModelConfigs[0]?.active).toBe(true);
-  });
-});
-
-describe("projectVerifier：验收是项目侧独立槽位", () => {
-  // 验收模型此前复用项目摘要槽位，摘要网关故障时验收退化为「未能验收」且
-  // 无法单独替换。此用例固化验收槽位与摘要槽位互不串写。
-  const emptySettings = (): AhaSettingsV2 => ({
-    shared: {
-      visionModelConfigs: [],
-      imageModelConfigs: [],
-      imageEditModelConfigs: [],
-      asrModelConfigs: [],
-      ttsModelConfigs: [],
-      embeddingModelConfigs: [],
-    },
-    project: { chatModelConfigs: [], summaryModelConfigs: [], allowedTools: [] },
-    chat: { chatModelConfigs: [], summaryModelConfigs: [], allowedTools: [] },
-    contextDebug: false,
-    review: {
-      modelConfig: { url: "", apiKey: "", model: "", active: true },
-      systemPrompt: "",
-    },
-    modelLibrary: [],
-  });
-
-  const entry = (id: string, model: string) => ({
-    id,
-    url: "https://api.example.com/v1",
-    apiKey: "sk-test",
-    model,
-  });
-
-  it("绑定 projectVerifier 不影响 projectSummary，反之亦然", () => {
-    const bound = bindPurpose(emptySettings(), "projectVerifier", entry("e1", "verifier-model"));
-    expect(getPurposeBinding(bound, "projectVerifier")?.model).toBe("verifier-model");
-    expect(getPurposeBinding(bound, "projectSummary")).toBeNull();
-    expect(getPurposeBinding(bound, "chatChat")).toBeNull();
-
-    const swapped = bindPurpose(bound, "projectSummary", entry("e2", "summary-model"));
-    expect(getPurposeBinding(swapped, "projectSummary")?.model).toBe("summary-model");
-    // 摘要槽位变更不得覆盖验收槽位既有绑定。
-    expect(getPurposeBinding(swapped, "projectVerifier")?.model).toBe("verifier-model");
-  });
-
-  it("未配置验收槽位时读取为空数组（后端回退摘要槽位）", () => {
-    const settings = emptySettings();
-    expect(getPurposeBinding(settings, "projectVerifier")).toBeNull();
   });
 });

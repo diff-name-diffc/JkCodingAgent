@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use rig::tool::ToolExecutionError;
+use crate::agent::tool_error::ToolError;
 
 use super::super::model::UpdateState;
 use super::super::store::SnapshotStore;
@@ -45,13 +45,10 @@ pub(super) fn remaining_secs(deadline: Instant) -> u64 {
         .max(1)
 }
 
-pub(super) fn tool_failure(error: ToolExecutionError) -> UpdateFailure {
+pub(super) fn tool_failure(error: ToolError) -> UpdateFailure {
     UpdateFailure {
-        cancelled: error.kind() == rig::tool::ToolErrorKind::Cancelled,
-        message: error
-            .model_feedback()
-            .map(str::to_string)
-            .unwrap_or_else(|| error.message().to_string()),
+        cancelled: error.is_cancelled(),
+        message: error.message().to_string(),
     }
 }
 

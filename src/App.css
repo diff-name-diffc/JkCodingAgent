@@ -259,7 +259,6 @@
   .ai-file-explorer-row,
   .ai-file-explorer-toolbar,
   .ai-file-viewer-tab,
-  .ai-workflow-node,
   .ai-context-menu-item,
   .branch-popover-item,
   .ai-session-keyword-bar {
@@ -457,8 +456,6 @@
 }
 
 /* ── Shared markdown surfaces ───────────────────────────────────── */
-.session-selectable,
-.session-selectable *,
 .markdown-surface,
 .markdown-surface * {
   -webkit-user-select: text;

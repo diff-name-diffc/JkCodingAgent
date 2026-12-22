@@ -4,7 +4,7 @@
 //! 记录对该服务器运维长期有价值的必要信息（部署/服务路径、非通用命令与
 //! 操作方式、已知问题与解法等）。消费方：
 //! - Agent 工具 `ssh_memo_read` / `ssh_memo_upsert` / `ssh_memo_delete`
-//!   （`agent/rig_ext/tools/exec/ssh_memo.rs`）；
+//!   （`agent/tools_core` 工具面）；
 //! - 设置页命令 `ssh_tool_get_memo` / `ssh_tool_save_memo`（`commands.rs`）。
 //!
 //! 防无限增长（fail-closed）：全文 ≤ [`MEMO_MAX_CHARS`] 字符、单段 ≤
@@ -19,7 +19,7 @@
 //! 以「段落标题 + 在该段内恰好出现一次的 old_text」定位，new_text 为空
 //! 即删除该片段。
 //!
-//! 并发与原子性（照 `local_zsh/audit.rs` 的模式）：按 server_id 粒度写锁
+//! 并发与原子性（与 SSH 审计写入一致）：按 server_id 粒度写锁
 //! 串行化同一文件的读-改-写——持锁期间仅做该备忘录文件的 I/O；落盘用
 //! 临时文件 + rename 原子写，避免写一半崩溃留下损坏文件。
 //!

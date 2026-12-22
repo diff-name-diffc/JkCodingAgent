@@ -51,6 +51,7 @@ impl BrowserProcess {
         matches!(&*self.exited.borrow(), Some(Ok(()))) && self.termination_error.lock().is_none()
     }
 
+    #[cfg(test)]
     pub(super) fn set_agent(
         &self,
         run_id: String,
@@ -65,6 +66,7 @@ impl BrowserProcess {
         self.set_state("automating", Some("浏览器探索 Agent 正在执行".into()));
     }
 
+    #[cfg(test)]
     pub(super) fn finish_agent(&self) {
         self.agent.lock().take();
         if self.is_alive() {

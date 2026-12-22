@@ -10,7 +10,7 @@ use super::paths::{resolve_driver_path, sidecar_command};
 use super::process::{self, BrowserProcess};
 use super::session::{Operation, Session};
 use super::{
-    import_chrome_profile_blocking, load_launch_options, BrowserAgentEventCallback, BrowserManager,
+    import_chrome_profile_blocking, load_launch_options, BrowserManager,
     BrowserProfileImportResult, BrowserStatus,
 };
 
@@ -103,57 +103,6 @@ impl BrowserManager {
             .run(deadline, cancel_rx, None, async {
                 let process = ensure_started(&session, app, session_id, project_path).await?;
                 process.request(method, params).await
-            })
-            .await;
-        complete_if_healthy(&session, &mut operation, &result);
-        result
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn explore(
-        &self,
-        app: AppHandle,
-        session_id: String,
-        project_path: String,
-        run_id: String,
-        tool_call_id: String,
-        mut params: Value,
-        cancel_rx: Option<watch::Receiver<bool>>,
-        on_event: BrowserAgentEventCallback,
-    ) -> Result<Value, String> {
-        let timeout_secs = params
-            .get("timeoutSecs")
-            .and_then(Value::as_u64)
-            .filter(|seconds| {
-                *seconds > 0 && *seconds <= crate::agent::sub_agent::config::MAX_TIMEOUT_SECS
-            })
-            .ok_or_else(|| {
-                format!(
-                    "浏览器探索 timeoutSecs 必须为 1–{} 秒",
-                    crate::agent::sub_agent::config::MAX_TIMEOUT_SECS
-                )
-            })?;
-        let deadline = Instant::now() + Duration::from_secs(timeout_secs);
-        let session = self.session(&session_id).await;
-        if tool_call_id.trim().is_empty() {
-            return Err("浏览器探索缺少工具调用身份".into());
-        }
-        let mut operation = session
-            .enter_exploration(tool_call_id.clone(), deadline, cancel_rx.clone())
-            .await?;
-        let parameters = params
-            .as_object_mut()
-            .ok_or_else(|| "浏览器探索参数必须为对象".to_string())?;
-        parameters.insert("runId".into(), Value::String(run_id.clone()));
-        parameters.insert("toolCallId".into(), Value::String(tool_call_id.clone()));
-        let result = operation
-            .run(deadline, cancel_rx, Some(&run_id), async {
-                let process = ensure_started(&session, app, session_id, project_path).await?;
-                process.set_agent(run_id.clone(), tool_call_id.clone(), on_event);
-                let result = process.request("explore", params).await;
-                // 失败也必须解除 automating 绑定，否则保留进程时状态卡在探索中。
-                process.finish_agent();
-                result
             })
             .await;
         complete_if_healthy(&session, &mut operation, &result);

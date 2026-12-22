@@ -8,7 +8,7 @@ import type { AhaSettingsV2, ToolTimeoutSettings } from "../../../types";
  * 上限一致）。生效值 = clamp(调用声明 ?? 此处默认 ?? 策略表默认)。
  */
 
-/** 声明区间（与 src-tauri 的 rig_ext/tools/spec.rs 常量组镜像，改动两处同步）。 */
+/** 声明区间（与 src-tauri 的 agent/tool_policy.rs 常量组镜像，改动两处同步）。 */
 export const IMAGE_TIMEOUT_RANGE = { min: 30, max: 300 } as const;
 export const FETCH_TIMEOUT_RANGE = { min: 10, max: 300 } as const;
 

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUp, Loader2, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, Loader2, Paperclip, ShieldCheck, ShieldOff, Square, X } from "lucide-react";
 import type { ImageSegment, ModelLibraryEntry } from "../../types";
 import { cn } from "../../lib/cn";
 import { isImeComposing } from "../../lib/keyboard-bindings";
@@ -43,6 +43,9 @@ export interface PromptInputProps {
   disabled?: boolean;
   editing?: boolean;
   onCancelEdit?: () => void;
+  /** 是否开启当前会话的内核高危命令审批免审（自动放行 `approval` 弹窗）。 */
+  autoApprove?: boolean;
+  onToggleAutoApprove?: () => void;
   /** 输入框下方底部行左侧插槽（会话统计条）；缺省时底部行仅右侧快捷键提示。 */
   statsBar?: React.ReactNode;
   className?: string;
@@ -86,6 +89,8 @@ export function PromptInput({
   disabled,
   editing = false,
   onCancelEdit,
+  autoApprove = false,
+  onToggleAutoApprove,
   statsBar,
   className,
 }: PromptInputProps) {
@@ -220,6 +225,38 @@ export function PromptInput({
               menuLabel={modelMenuLabel}
               onConfigureModel={onConfigureModel}
             />
+          )}
+          {onToggleAutoApprove && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={autoApprove}
+                  aria-label={autoApprove ? "关闭免审" : "开启免审"}
+                  onClick={onToggleAutoApprove}
+                  className={cn(
+                    "h-7 gap-1 rounded-full px-2 text-xs font-normal",
+                    autoApprove
+                      ? "border border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {autoApprove ? (
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
+                  ) : (
+                    <ShieldOff className="h-3.5 w-3.5" aria-hidden />
+                  )}
+                  <span>免审</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {autoApprove
+                  ? "已开启免审：自动放行本会话的高危命令审批（仅 approval，不影响澄清提问）"
+                  : "免审已关闭：高危命令需手动确认后执行（点击开启本会话免审）"}
+              </TooltipContent>
+            </Tooltip>
           )}
           <div className="flex-1" />
 

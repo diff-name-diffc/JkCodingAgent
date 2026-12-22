@@ -34,7 +34,7 @@ import type { ModelCategory } from "../types/chat";
  * - 「图片生成 API Key 未配置」：generate_image（builtin 与 image_generator 同串）
  * - 「图片编辑 API Key 未配置」：edit_image（builtin 与 image_generator 同串）
  *
- * 刻意排除：「未配置安全审查」（shell/local_zsh/ssh 审查门禁串）——修复入口
+ * 刻意排除：「未配置安全审查」（ssh 审查门禁串）——修复入口
  * 是审查模型槽位而非模型服务分类页，不走本深链。
  *
  * 与后端串同源（同一仓库），改动后端错误文案时须同步这里与测试。

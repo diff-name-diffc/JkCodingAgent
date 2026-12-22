@@ -1,22 +1,4 @@
-import type {
-  AnyContentSegment,
-  DispatcherMessage,
-  ImageSegment,
-  PythonCodeRunRecord,
-} from "../../types";
-
-export function getUserMessagePayload(message: DispatcherMessage): {
-  text: string;
-  images: ImageSegment[];
-} {
-  const segments = message.segments ?? [];
-  const text = segments
-    .filter(isTextSegment)
-    .map((segment) => segment.text)
-    .join("\n\n")
-    .trim();
-  return { text, images: segments.filter(isImageSegment) };
-}
+import type { PythonCodeRunRecord } from "../../types";
 
 export function pythonRunKey(messageId: string, codeHash: string): string {
   return `${messageId}:${codeHash}`;
@@ -28,14 +10,4 @@ export function indexPythonRuns(
   return Object.fromEntries(
     records.map((record) => [pythonRunKey(record.messageId, record.codeHash), record]),
   );
-}
-
-function isTextSegment(
-  segment: AnyContentSegment,
-): segment is Extract<AnyContentSegment, { type: "text" }> {
-  return segment.type === "text";
-}
-
-function isImageSegment(segment: AnyContentSegment): segment is ImageSegment {
-  return segment.type === "image";
 }

@@ -136,11 +136,6 @@ pub struct AhaContextConfig {
     pub chat_model_configs: Vec<DispatcherModelConfig>,
     #[serde(default)]
     pub summary_model_configs: Vec<DispatcherModelConfig>,
-    /// 验收模型（项目上下文专用）：工作流 run 收尾验收评审的独立槽位；
-    /// 未配置时 verifier 回退摘要槽位。仅 project 落库存列，chat 侧恒空
-    /// （serde default 兜底历史数据）。
-    #[serde(default)]
-    pub verifier_model_configs: Vec<DispatcherModelConfig>,
     #[serde(default)]
     pub allowed_tools: Vec<String>,
 }
@@ -212,14 +207,11 @@ pub struct ModelLibraryEntry {
     pub alias: String,
     #[serde(default = "default_library_entry_enabled")]
     pub enabled: bool,
-    /// 输出预算（请求体 max_tokens）。None → 请求体完全省略该字段，由服务端
-    /// 默认预算接管：1M 上下文时代显式小上限（历史硬编码 8192）易与服务端
-    /// 预算互相挤压——推理模型的思考 token 还与可见输出共享该预算。
+    /// 输出预算（请求体 max_tokens）。None → 请求时省略该字段，由服务端默认预算接管。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
-    /// 上下文窗口容量（tokens）。None → 消费方回退
-    /// DEFAULT_CONTEXT_WINDOW_CAPACITY_TOKENS（1M）；驱动会话容量展示、
-    /// 上下文占用告警与子智能体滑窗裁剪阈值。
+    /// 上下文窗口容量（tokens）。None → 请求内核时省略 context_window_tokens，
+    /// 由内核使用模型默认窗口。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u32>,
 }
@@ -262,30 +254,14 @@ pub struct AhaSettingsV2 {
     #[serde(default)]
     pub chat: AhaContextConfig,
     #[serde(default)]
-    pub context_debug: bool,
-    #[serde(default)]
     pub review: SshReviewConfig,
     #[serde(default)]
     pub model_library: Vec<ModelLibraryEntry>,
-    /// alias 兼容 graph→workflow 改名前落库的旧键（仅反序列化生效，落库恒为
-    /// 新名）：schema 版本门禁使旧库整库拒开，但开发机「先落 v16、后改名」
-    /// 的中间态库直开时旧键仍可达，无 alias 会被静默丢弃导致设置无声重置。
-    /// 若未来出现绕过版本门禁读取本 JSON 的路径（导入/同步），此 alias 是
-    /// 前置条件，不得移除。
-    #[serde(default, alias = "graph")]
-    pub workflow: WorkflowExecutionConfig,
-    /// 工具超时默认：仅对「调用可声明超时」白名单工具生效（白名单与区间见
-    /// `rig_ext::tools::spec` 的 call_timeout_range），运行期经
-    /// `spec::effective_timeout_secs` 参与「调用声明 > 用户默认 > 表默认」
-    /// 解析。前端 src/types/chat.ts 的 ToolTimeoutSettings 手工同步。
+    /// 图片工具的用户默认超时（秒）：作用于 generate_image / edit_image / fetch_image，
+    /// 由业务工具内部 HTTP 预算消费（区间见 `tool_policy::call_timeout_range`）。
+    /// 前端 src/types/chat.ts 的 ToolTimeoutSettings 手工同步。
     #[serde(default)]
     pub tool_timeouts: ToolTimeoutSettings,
-    /// 主对话循环的工具迭代轮数上限（设置中心「工具」页）。None = 内置默认
-    /// （`config::DEFAULT_MAX_TOOL_ITERATIONS`）；越界值归一化剥离（视同未
-    /// 配置）。运行期生效值统一经 `config::effective_max_tool_iterations`
-    /// 解析。前端 src/types/chat.ts 的 AhaSettingsV2.maxToolIterations 手工同步。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_tool_iterations: Option<u32>,
     /// 外观主题偏好（system / light / dark）。应用级偏好，随设置统一存取；
     /// 前端 `lib/theme.ts` 据此切换根节点 `.dark` 类。
     #[serde(default = "default_theme_preference")]
@@ -307,12 +283,12 @@ pub struct ToolTimeoutSettings {
 }
 
 impl ToolTimeoutSettings {
-    /// 越界键剥离：各键对照 spec.rs 的声明区间常量。
+    /// 越界键剥离：各键对照 `tool_policy` 的声明区间常量。
     fn normalized(self) -> Self {
         fn within(value: Option<u32>, range: (u64, u64)) -> Option<u32> {
             value.filter(|secs| u64::from(*secs) >= range.0 && u64::from(*secs) <= range.1)
         }
-        use crate::agent::rig_ext::tools::spec::{
+        use crate::agent::tool_policy::{
             FETCH_IMAGE_CALL_TIMEOUT_RANGE, IMAGE_TOOL_CALL_TIMEOUT_RANGE,
         };
         Self {
@@ -336,12 +312,9 @@ impl Default for AhaSettingsV2 {
             shared: AhaSharedModels::default(),
             project: AhaContextConfig::default(),
             chat: AhaContextConfig::default(),
-            context_debug: false,
             review: SshReviewConfig::default(),
             model_library: Vec::new(),
-            workflow: WorkflowExecutionConfig::default(),
             tool_timeouts: ToolTimeoutSettings::default(),
-            max_tool_iterations: None,
             theme: default_theme_preference(),
         }
     }
@@ -357,53 +330,6 @@ fn normalize_theme_preference(raw: &str) -> String {
 }
 
 /// 工作流编排的运行期设置（设置中心「工作流」页）。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowExecutionConfig {
-    /// 高危写检查点：每个 run 首个 coding 节点启动前暂停，等待用户在工作流面板恢复。
-    #[serde(default = "default_pause_before_write")]
-    pub pause_before_write: bool,
-    /// 工作流节点执行器（claude-agent-acp）的启动与凭据配置。
-    #[serde(default)]
-    pub acp: AcpAgentConfig,
-}
-
-/// 工作流节点 ACP 执行器（claude-agent-acp）的启动配置。
-/// 凭据注入子进程环境变量；缺省时依赖 `~/.claude` 登录态。
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpAgentConfig {
-    /// 启动命令（按空白拆分为 program + args）。空 = 托管模式：应用把版本
-    /// 锁定的官方包安装到 `~/.jkcodingagent/acp-agent/` 后以固定路径启动
-    /// （默认推荐）。非空 = 用户自定义命令（可信输入，原样执行）。
-    #[serde(default)]
-    pub command: String,
-    /// 注入子进程 env `ANTHROPIC_API_KEY`。
-    #[serde(default)]
-    pub api_key: Option<String>,
-    /// 注入子进程 env `ANTHROPIC_BASE_URL`。
-    #[serde(default)]
-    pub base_url: Option<String>,
-}
-
-/// 历史默认启动命令（npx 运行时拉取）：启动解析时归一为托管模式，
-/// 避免老配置继续走「PATH 查找 + 每次运行联网拉取」的旧信任模型。
-pub(crate) const LEGACY_NPX_ACP_COMMAND: &str =
-    "npx -y @agentclientprotocol/claude-agent-acp@0.79.0";
-
-const fn default_pause_before_write() -> bool {
-    true
-}
-
-impl Default for WorkflowExecutionConfig {
-    fn default() -> Self {
-        Self {
-            pause_before_write: default_pause_before_write(),
-            acp: AcpAgentConfig::default(),
-        }
-    }
-}
-
 /// 命令安全审查 AI 的默认系统提示词（前后端共用同一文案）。
 ///
 /// 「需用户确认」标记必须与 `ssh_review::USER_CONFIRM_MARKER` 逐字一致：
@@ -413,7 +339,7 @@ impl Default for WorkflowExecutionConfig {
 pub static DEFAULT_REVIEW_SYSTEM_PROMPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(
     || {
         format!(
-        "你是命令安全审查员。依据用户任务、执行者任务、当前意图、对话上下文、目标环境、本会话已执行命令、终端屏幕上下文（如有）和待执行命令，判断该命令是否可安全执行。\n\n判定原则：\n- 拒绝：不可逆或高危操作，如删除/覆盖系统文件或关键数据（rm -rf 指向根目录或家目录、mkfs、dd 覆写块设备、清空数据库/表）、关机重启、提权后执行破坏性操作、fork 炸弹/资源耗尽、关闭防火墙或清空路由、向外部批量外传敏感数据。\n- 允许：常规只读巡检、查询状态、在用户明确指定目录内的受控写操作，以及与当前任务直接相关、影响可控的操作。\n- 进程管理：清理本会话「已执行命令」中本任务自己派生的进程（终止自己启动的开发/测试/后台进程）属于正常收尾，允许；终止与本轮任务无关的进程（尤其是系统进程、归属不明的进程）一律拒绝——若任务确实需要，输出 DENY 并在原因中标注「{USER_CONFIRM_MARKER}」，交由用户决定。\n- 必须结合「任务」「意图」「对话上下文」和「已执行命令」综合判断：同一命令在不同上下文风险不同（如 rm 清理本任务产生的临时目录可允许，针对根目录或用户家目录则拒绝；kill 本会话刚启动的进程可允许，kill 无关进程则拒绝）。\n- 避免过度拒绝：当任务、意图或对话上下文能解释命令目的且影响范围可控时应放行；不要仅因对话简短、表述口语化或命令不常见而拒绝。只有确实无法确认影响范围时才倾向拒绝。\n\n输出格式：仅一行。`ALLOW` 表示允许；`DENY: <简短中文原因>` 表示拒绝；任务确实需要该危险操作时输出 `DENY: 「{USER_CONFIRM_MARKER}」<原因>`。不要输出任何多余内容。",
+        "你是命令安全审查员。依据用户任务、当前意图、目标环境、本会话已执行命令、终端屏幕上下文（如有）和待执行命令，判断该命令是否可安全执行。\n\n判定原则：\n- 拒绝：不可逆或高危操作，如删除/覆盖系统文件或关键数据（rm -rf 指向根目录或家目录、mkfs、dd 覆写块设备、清空数据库/表）、关机重启、提权后执行破坏性操作、fork 炸弹/资源耗尽、关闭防火墙或清空路由、向外部批量外传敏感数据。\n- 允许：常规只读巡检、查询状态、在用户明确指定目录内的受控写操作，以及与当前任务直接相关、影响可控的操作。\n- 进程管理：清理本会话「已执行命令」中本任务自己派生的进程（终止自己启动的开发/测试/后台进程）属于正常收尾，允许；终止与本轮任务无关的进程（尤其是系统进程、归属不明的进程）一律拒绝——若任务确实需要，输出 DENY 并在原因中标注「{USER_CONFIRM_MARKER}」，交由用户决定。\n- 必须结合「任务」「意图」和「已执行命令」综合判断：同一命令在不同上下文风险不同（如 rm 清理本任务产生的临时目录可允许，针对根目录或用户家目录则拒绝；kill 本会话刚启动的进程可允许，kill 无关进程则拒绝）。\n- 避免过度拒绝：当任务或意图能解释命令目的且影响范围可控时应放行；不要仅因表述简短、口语化或命令不常见而拒绝。只有确实无法确认影响范围时才倾向拒绝。\n\n输出格式：仅一行。`ALLOW` 表示允许；`DENY: <简短中文原因>` 表示拒绝；任务确实需要该危险操作时输出 `DENY: 「{USER_CONFIRM_MARKER}」<原因>`。不要输出任何多余内容。",
         USER_CONFIRM_MARKER = crate::agent::ssh_review::USER_CONFIRM_MARKER,
     )
     },
@@ -468,7 +394,6 @@ impl AhaSettingsV2 {
             &mut shared.embedding_model_configs,
             &mut project.chat_model_configs,
             &mut project.summary_model_configs,
-            &mut project.verifier_model_configs,
             &mut chat.chat_model_configs,
             &mut chat.summary_model_configs,
         ]
@@ -485,9 +410,7 @@ impl AhaSettingsV2 {
         self.review.model_config.resolve_from_library(&library);
     }
 
-    /// 读取侧防御性规范化（与保存端语义对称）：历史/手改库中的脏值不流入
-    /// 运行期。chat 上下文无验收槽位：恒清空（与旧 20 列形态「chat 侧无
-    /// verifier 存列」的语义一致）。
+    /// 读取侧防御性规范化（与保存端语义对称）：历史/手改库中的脏值不流入运行期。
     fn normalize_for_read(&mut self) {
         for slot in self.model_config_slots_mut() {
             *slot = normalize_model_configs(std::mem::take(slot));
@@ -499,20 +422,15 @@ impl AhaSettingsV2 {
         } else {
             prompt
         };
-        self.chat.verifier_model_configs = Vec::new();
         self.model_library = normalized_library_entries(&self.model_library);
         self.tool_timeouts = std::mem::take(&mut self.tool_timeouts).normalized();
-        self.max_tool_iterations = normalize_capacity(
-            self.max_tool_iterations,
-            crate::agent::config::MAX_TOOL_ITERATIONS_RANGE,
-        );
         self.theme = normalize_theme_preference(&self.theme);
     }
 
     /// 保存前统一规范化 + 落库形态（strip 库引用凭据），确保与读取端语义
     /// 对称：全部槽位 normalize（trim、过滤空条目、active 唯一化）→ 引用
     /// 条目剥离凭据与容量（DB 只存 libraryId）；审查模型 trim、空提示词
-    /// 回落默认文案；chat 验收槽位清空；主题收敛 system/light/dark；库条目
+    /// 回落默认文案；主题收敛 system/light/dark；库条目
     /// 容量归一。落盘的就是该结果，写后读回不漂移。
     fn normalized_stored(&self) -> AhaSettingsV2 {
         let mut stored = self.clone();
@@ -527,13 +445,8 @@ impl AhaSettingsV2 {
         } else {
             prompt
         };
-        stored.chat.verifier_model_configs = Vec::new();
         stored.model_library = normalized_library_entries(&stored.model_library);
         stored.tool_timeouts = std::mem::take(&mut stored.tool_timeouts).normalized();
-        stored.max_tool_iterations = normalize_capacity(
-            stored.max_tool_iterations,
-            crate::agent::config::MAX_TOOL_ITERATIONS_RANGE,
-        );
         stored.theme = normalize_theme_preference(&stored.theme);
         stored
     }
@@ -619,21 +532,6 @@ mod tests {
             max_tokens: None,
             context_window: None,
         }
-    }
-
-    #[test]
-    fn workflow_field_accepts_legacy_graph_key_and_reserializes_new_name() {
-        // graph→workflow 改名前落库的 JSON（开发机「先落 v16、后改名」中间态库）
-        // 经 alias 读回；序列化恒为新名，首次保存即收敛为 workflow 键。
-        let legacy = serde_json::json!({
-            "graph": { "pauseBeforeWrite": false, "acp": { "command": "custom-runner" } }
-        });
-        let parsed: AhaSettingsV2 = serde_json::from_value(legacy).unwrap();
-        assert!(!parsed.workflow.pause_before_write);
-        assert_eq!(parsed.workflow.acp.command, "custom-runner");
-        let written = serde_json::to_value(&parsed).unwrap();
-        assert!(written.get("workflow").is_some());
-        assert!(written.get("graph").is_none());
     }
 
     #[test]
@@ -799,82 +697,5 @@ mod tests {
 
         let loaded = db.get_settings_v2().unwrap();
         assert_eq!(loaded.tool_timeouts, saved.tool_timeouts);
-    }
-
-    /// 工具迭代轮数上限：越界值保存/读取两侧都剥离（视同未配置，回退内置
-    /// 默认），合法值原样保留；写后读回不漂移。
-    #[test]
-    fn max_tool_iterations_out_of_range_is_stripped_on_roundtrip() {
-        let (db, _dir) = test_db();
-        let settings = AhaSettingsV2 {
-            max_tool_iterations: Some(0), // 低于下限 1
-            ..Default::default()
-        };
-        let saved = db.save_settings_v2(&settings).unwrap();
-        assert_eq!(saved.max_tool_iterations, None);
-
-        let settings = AhaSettingsV2 {
-            max_tool_iterations: Some(2_000), // 合法
-            ..Default::default()
-        };
-        let saved = db.save_settings_v2(&settings).unwrap();
-        assert_eq!(saved.max_tool_iterations, Some(2_000));
-        assert_eq!(
-            db.get_settings_v2().unwrap().max_tool_iterations,
-            Some(2_000)
-        );
-
-        let settings = AhaSettingsV2 {
-            max_tool_iterations: Some(100_001), // 高于上限 10_000
-            ..Default::default()
-        };
-        let saved = db.save_settings_v2(&settings).unwrap();
-        assert_eq!(saved.max_tool_iterations, None);
-    }
-
-    #[test]
-    fn verifier_slot_strips_on_store_and_resolves_on_load() {
-        let (db, _dir) = test_db();
-        let mut settings = AhaSettingsV2 {
-            model_library: vec![library_entry("e1", true)],
-            ..Default::default()
-        };
-        settings.project.verifier_model_configs = vec![DispatcherModelConfig {
-            library_id: "e1".to_string(),
-            active: true,
-            ..Default::default()
-        }];
-        db.save_settings_v2(&settings).unwrap();
-
-        let stored = stored_json(&db);
-        let slot = &stored["project"]["verifierModelConfigs"][0];
-        assert_eq!(slot["libraryId"], "e1");
-        assert_eq!(slot["apiKey"], "", "落库必须剥离库引用凭据：{slot}");
-
-        let loaded = db.get_settings_v2().unwrap();
-        let verifier = &loaded.project.verifier_model_configs[0];
-        assert_eq!(verifier.api_key, "sk-lib");
-        assert_eq!(verifier.model, "lib-model");
-    }
-
-    #[test]
-    fn chat_context_verifier_slot_stays_empty_after_roundtrip() {
-        // chat 上下文无验收槽位存列：保存时显式清空，防止写后读回漂移。
-        let (db, _dir) = test_db();
-        let mut settings = AhaSettingsV2::default();
-        settings.chat.verifier_model_configs = vec![DispatcherModelConfig {
-            url: "http://u".into(),
-            api_key: "k".into(),
-            model: "m".into(),
-            ..Default::default()
-        }];
-        let saved = db.save_settings_v2(&settings).unwrap();
-        assert!(saved.chat.verifier_model_configs.is_empty());
-        assert!(db
-            .get_settings_v2()
-            .unwrap()
-            .chat
-            .verifier_model_configs
-            .is_empty());
     }
 }

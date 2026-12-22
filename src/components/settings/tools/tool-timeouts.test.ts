@@ -48,7 +48,7 @@ describe("TOOL_TIMEOUT_FIELD_DEFS", () => {
   });
 
   it("区间与默认值钉死 spec.rs 常量组字面值（双端同步守护）", () => {
-    // 镜像值来自 src-tauri 的 rig_ext/tools/spec.rs 常量组：
+    // 镜像值来自 src-tauri 的 agent/tool_policy.rs 常量组：
     // IMAGE_TOOL_CALL_TIMEOUT_RANGE=(30,300)、FETCH_IMAGE_CALL_TIMEOUT_RANGE=(10,300)、
     // IMAGE_TOOL_TIMEOUT_SECS=120（生成/编辑）、FETCH_IMAGE_TIMEOUT_SECS=60。
     // 钉死字面值使任一侧漂移都会令本用例失败，强制开发者显式同步另一侧。

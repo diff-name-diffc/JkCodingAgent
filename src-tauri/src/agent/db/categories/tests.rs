@@ -31,8 +31,9 @@ fn init_backfills_default_category_configs() {
         .find(|config| config.category_id == "life")
         .expect("life config exists");
     assert_ne!(tech.system_prompt, life.system_prompt);
-    assert!(tech.allowed_tools.contains(&"local_zsh".to_string()));
-    assert!(!life.allowed_tools.contains(&"local_zsh".to_string()));
+    assert!(tech.allowed_tools.contains(&"ssh_exec".to_string()));
+    assert!(!life.allowed_tools.contains(&"ssh_exec".to_string()));
+    assert!(!tech.allowed_tools.contains(&"local_zsh".to_string()));
 }
 
 #[test]
@@ -60,7 +61,7 @@ fn corrupt_config_json_degrades_on_read_and_self_heals_on_save() {
         .expect("db conn")
         .execute(
             "UPDATE chat_category_agent_configs
-             SET allowed_tools_json = '{not valid json', sub_agent_ids_json = 'oops'
+             SET allowed_tools_json = '{not valid json'
              WHERE category_id = 'tech'",
             [],
         )
@@ -75,7 +76,6 @@ fn corrupt_config_json_degrades_on_read_and_self_heals_on_save() {
         .find(|config| config.category_id == "tech")
         .expect("tech config still readable");
     assert!(tech.allowed_tools.is_empty(), "坏 JSON 应降级为空列表");
-    assert!(tech.sub_agent_ids.is_empty(), "坏 JSON 应降级为空列表");
 
     // 保存路径应自愈坏行：重写为默认值。
     let mut repaired = configs.clone();
@@ -180,7 +180,6 @@ fn session_resolves_its_category_agent_config() {
             category_name: "技术".to_string(),
             allowed_tools: vec!["browser_open_url".to_string()],
             system_prompt: "tech prompt".to_string(),
-            sub_agent_ids: vec!["browser-agent".to_string()],
             project_directories: Vec::new(),
             created_at: String::new(),
             updated_at: String::new(),
@@ -188,18 +187,28 @@ fn session_resolves_its_category_agent_config() {
         .expect("save category configs");
     assert!(configs.iter().any(|config| config.category_id == "tech"));
 
-    let session = db
-        .create_chat_session("技术会话", Some("tech"))
-        .expect("create chat session");
+    let bind_thread = |id: &str, kind: &str, category_id: &str, project_id: &str| {
+        db.upsert_kernel_thread_binding(&crate::agent::db::KernelThreadBinding {
+            thread_id: id.to_string(),
+            kind: kind.to_string(),
+            category_id: category_id.to_string(),
+            project_id: project_id.to_string(),
+            custom_title: None,
+            cwd: String::new(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+        })
+        .unwrap();
+    };
+    bind_thread("tech-s1", "chat", "tech", "");
     let config = db
-        .get_chat_session_category_agent_config(&session.id)
+        .get_chat_session_category_agent_config("tech-s1")
         .expect("get session category config")
         .expect("session has category config");
 
     assert_eq!(config.category_id, "tech");
     assert_eq!(config.system_prompt, "tech prompt");
     assert_eq!(config.allowed_tools, vec!["browser_open_url".to_string()]);
-    assert_eq!(config.sub_agent_ids, vec!["browser-agent".to_string()]);
 }
 
 #[test]
@@ -225,19 +234,37 @@ fn category_directories_are_normalized_and_shared_by_its_chat_sessions() {
         .iter()
         .map(|path| path.canonicalize().unwrap().display().to_string())
         .collect::<Vec<_>>();
-    for title in ["会话一", "会话二"] {
-        let session = db.create_chat_session(title, Some("tech")).unwrap();
+    for id in ["cat-s1", "cat-s2"] {
+        db.upsert_kernel_thread_binding(&crate::agent::db::KernelThreadBinding {
+            thread_id: id.to_string(),
+            kind: "chat".to_string(),
+            category_id: "tech".to_string(),
+            project_id: String::new(),
+            custom_title: None,
+            cwd: String::new(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+        })
+        .unwrap();
         let config = db
-            .get_chat_session_category_agent_config(&session.id)
+            .get_chat_session_category_agent_config(id)
             .unwrap()
             .unwrap();
         assert_eq!(config.project_directories, expected);
     }
-    let project_session = db
-        .create_project_session("unrelated-project", "项目会话")
-        .unwrap();
+    db.upsert_kernel_thread_binding(&crate::agent::db::KernelThreadBinding {
+        thread_id: "proj-s1".to_string(),
+        kind: "project".to_string(),
+        category_id: String::new(),
+        project_id: "unrelated-project".to_string(),
+        custom_title: None,
+        cwd: String::new(),
+        created_at: "2026-01-01T00:00:00Z".to_string(),
+        updated_at: "2026-01-01T00:00:00Z".to_string(),
+    })
+    .unwrap();
     assert!(db
-        .get_chat_session_category_agent_config(&project_session.id)
+        .get_chat_session_category_agent_config("proj-s1")
         .unwrap()
         .is_none());
 }
@@ -278,9 +305,19 @@ fn corrupted_directory_json_fails_loudly_and_is_not_repaired_to_empty() {
         .unwrap();
     let error = db.list_chat_category_agent_configs().unwrap_err();
     assert!(format!("{error:#}").contains("tech 的共享工程目录配置 JSON 损坏"));
-    let session = db.create_chat_session("损坏目录", Some("tech")).unwrap();
+    db.upsert_kernel_thread_binding(&crate::agent::db::KernelThreadBinding {
+        thread_id: "corrupt-s1".to_string(),
+        kind: "chat".to_string(),
+        category_id: "tech".to_string(),
+        project_id: String::new(),
+        custom_title: None,
+        cwd: String::new(),
+        created_at: "2026-01-01T00:00:00Z".to_string(),
+        updated_at: "2026-01-01T00:00:00Z".to_string(),
+    })
+    .unwrap();
     assert!(db
-        .get_chat_session_category_agent_config(&session.id)
+        .get_chat_session_category_agent_config("corrupt-s1")
         .is_err());
     other_config.system_prompt = "失败的更新".to_string();
     assert!(db

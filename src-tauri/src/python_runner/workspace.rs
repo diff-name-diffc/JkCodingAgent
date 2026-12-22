@@ -1,10 +1,7 @@
 //! 普通聊天 Python 执行继承当前分类目录；项目会话保留原有运行方式。
 
 use super::*;
-use crate::agent::db::DispatcherSessionKind;
-use crate::agent::rig_ext::r#loop::resources::{
-    AcquireError, Claim, Resource, ResourceArbiter, ResourceLease,
-};
+use crate::shared::resources::{AcquireError, Claim, Resource, ResourceArbiter, ResourceLease};
 
 /// 同步数据库与目录访问；调用方必须放入 spawn_blocking。
 pub(super) fn resolve_chat_workspace(
@@ -12,14 +9,14 @@ pub(super) fn resolve_chat_workspace(
     root_dir: &Path,
     session_id: &str,
 ) -> Result<Option<ChatWorkspace>> {
-    let session = db
-        .get_dispatcher_session(session_id)?
+    let binding = db
+        .get_kernel_thread_binding(session_id)?
         .ok_or_else(|| anyhow!("Python 执行所属会话不存在：{session_id}"))?;
-    if session.kind != DispatcherSessionKind::Chat {
+    if binding.kind != "chat" {
         return Ok(None);
     }
     let directories = db
-        .get_chat_session_category_agent_config(session_id)?
+        .get_kernel_thread_category_config(session_id)?
         .map(|config| config.project_directories)
         .unwrap_or_default();
     let session_root = ChatWorkspace::session_directory(root_dir, session_id);

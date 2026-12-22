@@ -1,4 +1,16 @@
+use serde::{Deserialize, Serialize};
+
 use super::*;
+use crate::agent::db::AgentContext;
+use crate::agent::tools_core::business_tool_catalog;
+
+/// 工具目录条目（供设置中心展示可按需启停的业务工具）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolInfo {
+    pub name: String,
+    pub description: String,
+}
 
 #[tauri::command]
 pub async fn aha_get_settings_v2(
@@ -22,11 +34,13 @@ pub async fn aha_save_settings_v2(
 }
 
 #[tauri::command]
-pub async fn aha_list_agent_tools(
-    state: tauri::State<'_, DispatcherState>,
-    context: String,
-) -> Result<Vec<ToolInfo>, String> {
-    // 内置工具枚举与工作区无关；MCP 动态工具不进工具清单（启停治理在 MCP 注册表层）。
-    let ctx = AgentContext::from_wire(&context).map_err(|e| e.to_string())?;
-    state.list_agent_tools(ctx).await
+pub async fn aha_list_agent_tools(context: String) -> Result<Vec<ToolInfo>, String> {
+    let _ctx = AgentContext::from_wire(&context).map_err(|e| e.to_string())?;
+    Ok(business_tool_catalog()
+        .into_iter()
+        .map(|spec| ToolInfo {
+            name: spec.name.to_string(),
+            description: spec.description.to_string(),
+        })
+        .collect())
 }

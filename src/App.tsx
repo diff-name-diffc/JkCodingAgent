@@ -4,12 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AhaSettingsV2, Project, ProjectDeleteResult } from "./types";
 import { WelcomePage } from "./components/WelcomePage";
 import { toast } from "./components/Toast";
-import { cleanupDispatcherSession } from "./components/dispatcherSessionStore";
-import { ensureRunStateReconciliation } from "./components/dispatcher-chat/run-state-reconciliation";
-import { cleanupSubAgentEvents } from "./components/subAgentEventStore";
-import { cleanupWorkflowPlansForSession } from "./components/workflow/workflow-store";
-import { ToolConfirmHost } from "./components/confirm/ToolConfirmHost";
-import { useWorkspaceStore } from "./stores/workspace-store";
+import { useKernelThreadStore } from "./kernel/thread-store";
 import { normalizeThemePreference, persistThemePreference } from "./lib/theme";
 import { sortProjectsByRecency } from "./lib/project-sort";
 import "./App.css";
@@ -61,13 +56,6 @@ function App() {
       .catch(() => {
         // 读取失败时保留 initializeTheme() 已应用的缓存主题。
       });
-  }, []);
-
-  // 断连运行对账：run 事件通道随 invoke 生存，webview 重载后先查后端仍在
-  // 跑的会话，补「后台运行中」状态并轮询收尾（详见模块注释）。App 是唯一
-  // 根挂载点，保证重载后必然执行一次。
-  useEffect(() => {
-    ensureRunStateReconciliation();
   }, []);
 
   const mountProject = useCallback((projectId: string) => {
@@ -156,14 +144,9 @@ function App() {
     if (!ok) return;
     try {
       const result = await invoke<ProjectDeleteResult>("project_delete", { projectId });
-      // 清理模块级内存 store 中被删会话的残留状态（实时会话状态 / 子智能体
-      // 事件 / 工作流计划快照 / 工作流视图记忆），这些 store 按 sessionId
-      // 累积，不随视图卸载清掉。
+      // 清理内核线程 store 中被删会话的内存状态（按 sessionId 累积，不随视图卸载清掉）。
       for (const sessionId of result.deletedSessionIds) {
-        cleanupDispatcherSession(sessionId);
-        cleanupSubAgentEvents(sessionId);
-        cleanupWorkflowPlansForSession(sessionId);
-        useWorkspaceStore.getState().clearWorkflowView(sessionId);
+        useKernelThreadStore.getState().removeThread(sessionId);
       }
     } catch (e) {
       toast.error(`删除项目失败：${String(e)}`);
@@ -249,8 +232,6 @@ function App() {
           </div>
         )}
       </div>
-      {/* 命令审查「需用户确认」全局弹窗宿主：任何视图下都能收到确认请求。 */}
-      <ToolConfirmHost />
     </div>
   );
 }

@@ -7,7 +7,7 @@ use tokio::sync::watch;
 
 use super::{blocking, UpdateContext, UpdateFailure};
 use crate::agent::log_snapshot::model::{FileFingerprint, LogSource};
-use crate::agent::rig_ext::tools::common::resolve_path;
+use crate::shared::path::resolve_path;
 
 pub(super) async fn resolve_local_sources(
     context: &UpdateContext,
@@ -115,12 +115,12 @@ fn local_fingerprint(path: &Path) -> Result<FileFingerprint, UpdateFailure> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        return Ok(FileFingerprint {
+        Ok(FileFingerprint {
             device: Some(metadata.dev()),
             inode: Some(metadata.ino()),
             size_bytes: metadata.len(),
             mtime_secs: Some(metadata.mtime()),
-        });
+        })
     }
     #[cfg(not(unix))]
     {

@@ -1,6 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { AhaSettingsV2, ChatCategoryAgentConfig, SubAgentRecord } from "../../types";
+import type { AhaSettingsV2, ChatCategoryAgentConfig } from "../../types";
 import { queryClient } from "../../lib/query-client";
 import { CHAT_MODELS_QUERY_KEY } from "../../hooks/use-chat-queries";
 import { toast } from "../Toast";
@@ -18,13 +18,11 @@ export type AhaSettingsStore = {
   chatCategoryConfigs: ChatCategoryAgentConfig[];
   activeChatCategoryId: string | null;
   setActiveChatCategoryId: (id: string | null) => void;
-  globalEnabledIds: string[];
   /** 更新业务状态并调度自动保存；fieldId 用于保存失败时在对应字段下方内联报错。 */
   updateSettings: (updater: (prev: AhaSettingsV2) => AhaSettingsV2, fieldId?: string) => void;
   updateChatCategoryConfigs: (
     updater: (prev: ChatCategoryAgentConfig[]) => ChatCategoryAgentConfig[],
   ) => void;
-  updateGlobalEnabledIds: (ids: string[]) => void;
   reloadChatCategoryConfigs: () => Promise<void>;
   /** 立即保存（关闭弹窗前调用）；返回是否成功。 */
   flush: () => Promise<boolean>;
@@ -47,24 +45,17 @@ export const AhaSettingsProvider = AhaSettingsContext.Provider;
 export const DEFAULT_CHAT_CATEGORY_SYSTEM_PROMPT = `# 普通聊天
 
 你是桌面客户端中的普通聊天助手。
-当前会话是普通聊天 Agent，会话临时目录独立，当前分类可绑定多个由分类内会话共享的工程目录。
-工程目录用于正式产物与成果；临时脚本、临时测试文件和中间生成物放入会话临时目录。实际可用路径、命令工作目录与访问边界以程序注入的「普通聊天目录规则（固定）」为准。
-如果当前聊天分类显式配置了 MCP 工具，它们会以 mcp__ 前缀出现在你的工具列表中（见「当前可用 MCP 工具」清单），可按工具说明直接调用；未配置时不要臆断存在 MCP 工具。
+当前会话拥有独立工作目录（优先落在当前分类绑定的共享工程目录内），当前分类可绑定多个由分类内会话共享的工程目录。
+工程目录用于正式产物与成果；临时脚本、临时测试文件和中间生成物放入会话专属临时目录。实际可用路径、命令工作目录与访问边界以程序注入的目录说明为准。
+如果当前聊天分类显式配置了 MCP 工具，它们会以 mcp__ 前缀出现在你的工具列表中，可按工具说明直接调用；未配置时不要臆断存在 MCP 工具。
 browser_open_url 仅用于在内置浏览器中打开并展示指定网址，不提供页面读取或自动化操作。
-网页探索、交互与信息检索交给浏览器子智能体：先用 list_sub_agents 确认 browser-agent 可用，再调用 call_sub_agent(agent_id="browser-agent", task) 并写清目标、已知网址与完成条件。
-检索信息时优先提供明确网址；没有网址时让浏览器子智能体搜索并核实来源，不要伪造检索结果。
 可以基于用户直接提供的文本、代码片段、错误信息或图片进行解释、分析、改写和建议。
 默认使用简体中文，表达直接、清晰、面向有经验的开发者。
-
-## 子智能体
-
-- 你可以调用 list_sub_agents 查看当前可用的子智能体列表。
-- 使用 call_sub_agent(agent_id, task) 调用子智能体处理特定领域的复杂任务。子智能体拥有独立的执行上下文，内部工具调用对你透明，你只会收到最终结果。
 
 ## 图片生成与引用
 
 - 对话中的图片以引用标注（如「[图片引用：chat-image://…]」）出现在用户消息里。analyze_image / edit_image 等工具可直接使用该 chat-image:// 引用，请原样复制、不要改写或编造。
-- 当工具结果（如 MCP 工具）中出现图片 URL（含局域网地址）时，先调用 fetch_image 下载入库获得 chat-image:// 引用；入库的图片会自动作为视觉输入附加到当前轮次。需要更细致地分析图片内容时调用 analyze_image。
+- 当工具结果（如 MCP 工具）中出现图片 URL（含局域网地址）时，先调用 fetch_image 下载入库获得 chat-image:// 引用；需要更细致地分析图片内容时调用 analyze_image。
 - 你可以调用 generate_image 工具根据文本描述生成图片。
 - 你可以调用 edit_image 工具编辑对话中的图片或已生成的图片（image_path 参数传 chat-image:// 引用）。
 - 文生图/图片编辑中，图内出现的所有文字（标题、标签、流程节点名、注释、界面文案等）默认必须全部为简体中文：调用 generate_image / edit_image 时必须在 prompt 中写清每处文字的具体中文内容，并显式声明「图片中所有文字均使用简体中文」；仅当用户明确要求其他语言时除外。
@@ -73,13 +64,12 @@ browser_open_url 仅用于在内置浏览器中打开并展示指定网址，不
 
 // ── 模块级单例状态 ────────────────────────────────────────────────────────────
 // 设置弹窗可随多个 keep-alive 项目页同时挂载、也会随项目关闭被连带卸载，
-// 因此状态与保存管线放模块级（模式参照 workflow-store.ts）：
+// 因此状态与保存管线放模块级：
 // 弹窗卸载不中断 debounce/保存，多个弹窗实例共享同一份状态、编辑互相同步。
 
 let settings: AhaSettingsV2 | null = null;
 let chatCategoryConfigs: ChatCategoryAgentConfig[] = [];
 let activeChatCategoryId: string | null = null;
-let globalEnabledIds: string[] = [];
 let loading = true;
 let saving = false;
 let pending = false;
@@ -110,10 +100,8 @@ function buildSnapshot(): AhaSettingsStore {
     chatCategoryConfigs,
     activeChatCategoryId,
     setActiveChatCategoryId: setActiveChatCategoryIdAction,
-    globalEnabledIds,
     updateSettings,
     updateChatCategoryConfigs,
-    updateGlobalEnabledIds,
     reloadChatCategoryConfigs,
     flush,
   };
@@ -130,17 +118,11 @@ function ensureLoaded(): void {
   Promise.all([
     invoke<AhaSettingsV2>("aha_get_settings_v2"),
     invoke<ChatCategoryAgentConfig[]>("aha_get_chat_category_agent_configs"),
-    // 全局启用集合从 sub_agent_list 的 globalEnabled 字段过滤（原
-    // sub_agent_get_global_enabled 命令已折叠）：enabled=1 ∩ 全局成员。
-    invoke<SubAgentRecord[]>("sub_agent_list").then((agents) =>
-      agents.filter((agent) => agent.enabled && agent.globalEnabled).map((agent) => agent.id),
-    ),
   ])
-    .then(([loaded, categoryConfigs, enabledIds]) => {
+    .then(([loaded, categoryConfigs]) => {
       settings = loaded;
       chatCategoryConfigs = categoryConfigs;
       activeChatCategoryId = categoryConfigs[0]?.categoryId ?? null;
-      globalEnabledIds = enabledIds;
     })
     .catch((error) => {
       toast.error(`设置加载失败：${String(error)}`);
@@ -182,7 +164,6 @@ async function saveNow(): Promise<boolean> {
       invoke<ChatCategoryAgentConfig[]>("aha_save_chat_category_agent_configs", {
         configs: chatCategoryConfigs,
       }),
-      invoke("sub_agent_set_global_enabled", { subAgentIds: globalEnabledIds }),
     ]);
     // 设置落库成功后失效派生自 AhaSettingsV2 的 React Query 缓存（聊天模型选择器
     // 等），让已打开的运行中视图立即看到新配置，无需重启（UI-28 走查发现 F1）。
@@ -250,12 +231,6 @@ function updateChatCategoryConfigs(
   revision += 1;
   chatCategoryConfigs = updater(chatCategoryConfigs);
   saveError = null;
-  scheduleSave();
-}
-
-function updateGlobalEnabledIds(ids: string[]): void {
-  revision += 1;
-  globalEnabledIds = ids;
   scheduleSave();
 }
 

@@ -26,9 +26,7 @@ pub(crate) async fn save_image(
     let source = params.source.to_string();
     let prompt = params.generation_prompt.map(str::to_string);
     let (width, height, bytes) = (params.width, params.height, params.bytes);
-    let lease = crate::agent::ActiveRunHandle::current();
     tokio::task::spawn_blocking(move || {
-        let _lease = lease;
         let cancelled = || crate::shared::cancel::cancel_requested_or_dropped(cancel_rx.as_ref());
         if cancelled() {
             return Err(ChatImageError::Cancelled);

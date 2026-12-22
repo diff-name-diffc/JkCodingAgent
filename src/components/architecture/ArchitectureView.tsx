@@ -10,8 +10,7 @@ import { useIsDarkTheme } from "../../hooks/useIsDarkTheme";
 import { useDockedBrowserPanel } from "../../hooks/useDockedBrowserPanel";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { resolveCanvasTheme } from "./architecture-theme";
-import { useArchRunListener } from "./arch-run-listener";
-import { type CanvasBlockInfo } from "./canvas-block-info";
+import type { CanvasBlockInfo } from "./canvas-block-info";
 import { EMPTY_CANVAS_SCENE, type CanvasScene } from "./canvas-files";
 import { CanvasFileBar } from "./CanvasFileBar";
 import { CanvasNameDialog } from "./CanvasNameDialog";
@@ -121,7 +120,7 @@ export interface ArchitectureViewProps {
 
 export function ArchitectureView({ visible = true }: ArchitectureViewProps) {
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
-  /** 画布阻断原因：供执行监听器（architecture_run 回传）附加诊断上下文。 */
+  /** 画布渲染阻断原因（ErrorBoundary 捕获的崩溃信息）。 */
   const blockInfoRef = useRef<CanvasBlockInfo | null>(null);
   const [shapeCount, setShapeCount] = useState(0);
   const doc = useCanvasDocument();
@@ -130,7 +129,6 @@ export function ArchitectureView({ visible = true }: ArchitectureViewProps) {
     apiRef.current = api;
   }, []);
   const getCanvasApi = useCallback(() => apiRef.current, []);
-  const getBlockInfo = useCallback(() => blockInfoRef.current, []);
   // 阻断原因首写生效；挂载成功清空
   const handleBlockState = useCallback((info: CanvasBlockInfo | null) => {
     if (info === null) {
@@ -197,8 +195,6 @@ export function ArchitectureView({ visible = true }: ArchitectureViewProps) {
   }, [saveNow, snapshotScene]);
 
   const chat = useArchitectureChat({ getCanvasApi });
-  // 画布执行监听：architecture_run 工具 ↔ 前端解释器往返
-  useArchRunListener(getCanvasApi, getBlockInfo);
 
   // 助手默认宽像素锚定 360（设计 §5.6 规格 320–400px）；此前按视口 28% 计算，
   // 1920px 视口默认会漂到 ~537px，画布不再占主导。

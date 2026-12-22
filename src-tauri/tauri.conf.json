@@ -47,7 +47,9 @@
       "resources/browser-sidecar/model.py": "browser-sidecar/model.py",
       "resources/browser-sidecar/dialogs.py": "browser-sidecar/dialogs.py",
       "resources/browser-sidecar/navigation.py": "browser-sidecar/navigation.py",
-      "resources/browser-sidecar/previews.py": "browser-sidecar/previews.py"
+      "resources/browser-sidecar/previews.py": "browser-sidecar/previews.py",
+      "resources/kernel/tnbs-agent": "kernel/tnbs-agent",
+      "resources/kernel/tnbs-parent-death-supervisor": "kernel/tnbs-parent-death-supervisor"
     },
     "icon": [
       "icons/32x32.png",

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_CHROME,
-  editorFitsBesideSession,
   resolveWorkspaceBudget,
   splitDualPaneWidths,
   terminalDragBounds,
@@ -99,40 +98,6 @@ describe("resolveWorkspaceBudget 降级树", () => {
     expect(b.terminalHeight).toBeLessThan(600);
     expect(b.mainHeight).toBeGreaterThanOrEqual(DEFAULT_CHROME.minMainHeight);
     expect(b.degradations.map((d) => d.kind)).toContain("terminal-height-clamped");
-  });
-
-  it("默认外壳是 rail 68、无右工具栏：1320px 可以并排会话和工作流", () => {
-    expect(DEFAULT_CHROME.railWidth).toBe(68);
-    expect(DEFAULT_CHROME.toolbarWidth).toBe(0);
-    expect(
-      editorFitsBesideSession(
-        base({
-          viewportWidth: 1320,
-          navWidthPref: 248,
-          editorRatioPref: 0.5,
-        }),
-      ),
-    ).toBe(true);
-  });
-
-  it("带文字导航栏的临界宽度：1304px 可双栏，少 1px 则保持单栏", () => {
-    for (const [viewportWidth, expected] of [
-      [1304, true],
-      [1303, false],
-    ] as const) {
-      expect(editorFitsBesideSession(base({ viewportWidth, navWidthPref: 248 }))).toBe(expected);
-    }
-  });
-
-  it("主区不够双栏最低宽度时，打开工作流必须独占编辑区", () => {
-    expect(
-      editorFitsBesideSession(
-        base({
-          viewportWidth: 1100,
-          navWidthPref: 248,
-        }),
-      ),
-    ).toBe(false);
   });
 
   it("宽屏完整双栏锚点（对齐 02-design §3.2 样例）", () => {

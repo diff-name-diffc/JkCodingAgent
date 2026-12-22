@@ -215,10 +215,12 @@ impl TermSessionRegistry {
         })
     }
 
+    #[cfg(test)]
     pub(crate) async fn send(&self, term_id: &str, text: &str) -> Result<(), TermError> {
         self.send_checked(term_id, text, false).await
     }
 
+    #[cfg(test)]
     pub(crate) fn validate_paste_state(&self, term_id: &str) -> Result<(), TermError> {
         self.get(term_id)?
             .validate_paste_state()

@@ -1,12 +1,20 @@
+//! SSH 远程命令安全审查门禁（零 rig 依赖）。
+//! 供 MCP 工具（`ssh_exec` / `ssh_tmux_install` / `ssh_log_discover` / `ssh_log_snapshot_update`）共用。
+//! 复用 `ssh_review::review_shell_command` 的 ALLOW/DENY 协议、用户提示词与完整载荷（含 stdin）。
+
 use std::path::Path;
 
-use rig::tool::ToolExecutionError;
 use serde_json::Value;
-use tauri::AppHandle;
 use tokio::sync::watch;
 
 use crate::agent::command_history::{self, CommandHistoryStatus};
-use crate::agent::rig_ext::review::RigReviewContext;
+use crate::agent::review_gate::{
+    confirmable_reason, needs_user_confirmation, never_confirmable, ToolReviewContext,
+};
+use crate::agent::ssh_review::{
+    with_confirm_guidance, CommandReviewPayload, SshReviewServerInfo, USER_CONFIRM_MARKER,
+};
+use crate::agent::tool_error::ToolError;
 use crate::ssh_tool::{SshAuditReview, SshSessionManager};
 
 pub(crate) struct SshCommandGateRequest<'a> {
@@ -21,14 +29,14 @@ pub(crate) struct SshCommandGateRequest<'a> {
     pub stdin: Option<String>,
     pub elevate: bool,
     pub args: &'a Value,
-    pub review_context: &'a RigReviewContext,
-    pub app_handle: Option<AppHandle>,
+    pub screen_context: Option<String>,
+    pub review_context: &'a ToolReviewContext,
     pub cancel_rx: Option<watch::Receiver<bool>>,
 }
 
 pub(crate) async fn authorize_ssh_command(
     request: SshCommandGateRequest<'_>,
-) -> Result<Option<SshAuditReview>, ToolExecutionError> {
+) -> Result<Option<SshAuditReview>, ToolError> {
     let SshCommandGateRequest {
         manager,
         workspace,
@@ -41,362 +49,210 @@ pub(crate) async fn authorize_ssh_command(
         stdin,
         elevate,
         args,
+        screen_context,
         review_context,
-        app_handle,
         cancel_rx,
+        ..
     } = request;
-    let mut review_outcome: Option<SshAuditReview> = match review_context.config.as_ref() {
-        None => {
+
+    if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
+        return Err(ToolError::cancelled("错误：命令执行前已取消"));
+    }
+
+    let audit_block = |reason: &str, review_reason: &str, blocked_review: SshAuditReview| {
+        let manager = manager.clone();
+        let workspace = workspace.to_path_buf();
+        let workspace_id = workspace_id.to_string();
+        let session_title = session_title.to_string();
+        let server_id = server_id.to_string();
+        let session_id = session_id.to_string();
+        let tool_name = tool_name.to_string();
+        let command = command.to_string();
+        let reason = reason.to_string();
+        let review_reason = review_reason.to_string();
+        async move {
             command_history::record(
-                workspace_id,
-                tool_name,
-                server_id,
-                command,
+                &workspace_id,
+                &tool_name,
+                &server_id,
+                &command,
                 CommandHistoryStatus::Blocked,
-                "未配置安全审查，无法评估命令安全性",
+                &review_reason,
             );
-            let blocked = SshAuditReview {
-                allowed: false,
-                user_approved: false,
-                reason: "未配置安全审查，无法评估命令安全性".to_string(),
-            };
-            if let Ok(record) = manager
+            let detail = manager
                 .record_review_blocked(
-                    workspace.to_path_buf(),
-                    workspace_id.to_string(),
-                    session_title.to_string(),
-                    server_id.to_string(),
-                    session_id.to_string(),
-                    command.to_string(),
-                    blocked,
+                    workspace,
+                    workspace_id,
+                    session_title,
+                    server_id,
+                    session_id,
+                    command,
+                    blocked_review,
                 )
                 .await
-            {
-                return Err(ToolExecutionError::refused(format!(
-                    "错误：未配置安全审查，已拒绝执行命令。请先在应用设置中配置安全审查模型。\n\n{}",
-                    crate::ssh_tool::render_ssh_audit_record_markdown(&record)
-                )));
-            }
-            return Err(ToolExecutionError::refused(
-                "错误：未配置安全审查，已拒绝执行命令。请先在应用设置中配置安全审查模型。"
-                    .to_string(),
-            ));
+                .ok()
+                .map(|r| {
+                    format!(
+                        "\n\n{}",
+                        crate::ssh_tool::render_ssh_audit_record_markdown(&r)
+                    )
+                })
+                .unwrap_or_default();
+            ToolError::new(format!("错误：{reason}{detail}")).with_code("refused")
         }
-        Some(review_config) => match manager.server_config_async(server_id.to_string()).await {
-            Ok(server) if server.review_enabled => {
-                let payload = review_context.build_payload(
-                    workspace_id,
-                    Some(args),
-                    crate::agent::ssh_review::CommandReviewTarget::Ssh(
-                        crate::agent::ssh_review::SshReviewServerInfo {
-                            id: server.id.clone(),
-                            description: server.description.clone(),
-                            host: server.host.clone(),
-                            port: server.port,
-                            username: server.username.clone(),
-                            tags: server.tags.clone(),
-                            elevated: elevate,
-                        },
-                    ),
-                    command.to_string(),
-                    stdin.clone(),
-                );
-                match crate::agent::ssh_review::review_shell_command(review_config, &payload).await
-                {
-                    Ok(verdict) => Some(SshAuditReview {
-                        allowed: verdict.allowed,
-                        user_approved: false,
-                        reason: verdict.reason,
-                    }),
-                    Err(error) => {
-                        command_history::record(
-                            workspace_id,
-                            tool_name,
-                            server_id,
-                            command,
-                            CommandHistoryStatus::Blocked,
-                            &format!("审查服务异常：{error}"),
-                        );
-                        let blocked = SshAuditReview {
-                            allowed: false,
-                            user_approved: false,
-                            reason: format!("审查服务异常：{error}"),
-                        };
-                        let record_result = manager
-                            .record_review_blocked(
-                                workspace.to_path_buf(),
-                                workspace_id.to_string(),
-                                session_title.to_string(),
-                                server_id.to_string(),
-                                session_id.to_string(),
-                                command.to_string(),
-                                blocked,
-                            )
-                            .await;
-                        if let Ok(record) = record_result {
-                            return Err(ToolExecutionError::refused(format!(
-                                "错误：命令已被安全审查拦截（审查服务异常：{error}）。\n\n{}",
-                                crate::ssh_tool::render_ssh_audit_record_markdown(&record)
-                            )));
-                        }
-                        return Err(ToolExecutionError::refused(format!(
-                            "错误：命令已被安全审查拦截（审查服务异常：{error}）。如需放行，可在 SSH 工具配置中关闭该服务器的「执行前审查」开关。"
-                        )));
-                    }
-                }
-            }
-            Ok(_) => {
-                if elevate {
-                    let confirm_reason = "该服务器已关闭执行前审查，提权命令需用户确认";
-                    let outcome = if crate::agent::rig_ext::review_confirm::needs_user_confirmation(
-                        confirm_reason,
-                        command,
-                        true,
-                    ) {
-                        Some(
-                            crate::agent::rig_ext::review_confirm::request_confirmation(
-                                app_handle.as_ref(),
-                                cancel_rx.clone(),
-                                crate::agent::rig_ext::review_confirm::ConfirmRequest {
-                                    workspace_id: workspace_id.to_string(),
-                                    tool: tool_name.to_string(),
-                                    target: format!("SSH server {server_id}"),
-                                    command: command.to_string(),
-                                    reason: confirm_reason.to_string(),
-                                    elevated: true,
-                                },
-                            )
-                            .await,
-                        )
-                    } else {
-                        None
-                    };
-                    match outcome {
-                        Some(crate::agent::rig_ext::review_confirm::ConfirmOutcome::Approved) => {
-                            Some(SshAuditReview {
-                                allowed: true,
-                                user_approved: true,
-                                reason: "服务器已关闭执行前审查，提权（sudo）命令经用户确认放行"
-                                    .to_string(),
-                            })
-                        }
-                        Some(crate::agent::rig_ext::review_confirm::ConfirmOutcome::Cancelled) => {
-                            return Err(ToolExecutionError::cancelled(
-                                "错误：等待提权确认期间本轮已取消，命令未执行。",
-                            ));
-                        }
-                        outcome => {
-                            let refusal = match outcome {
-                                Some(crate::agent::rig_ext::review_confirm::ConfirmOutcome::Denied) => {
-                                    "错误：用户已明确拒绝执行该提权（sudo）命令，不得重试或改写绕过。"
-                                }
-                                Some(crate::agent::rig_ext::review_confirm::ConfirmOutcome::Timeout) => {
-                                    "错误：提权（sudo）命令需要用户确认，但等待超时未获批准，已拒绝执行。"
-                                }
-                                _ => "错误：提权（sudo）命令命中不可经用户确认放行的灾难模式（无差别删除/覆写类），已直接拒绝执行。",
-                            };
-                            // 审计 reason 与实际结局对齐：Denied / Timeout / 未弹窗（灾难模式）
-                            // 是三种不同的拦截语义，不能共用「未获批准」。
-                            let audit_reason = match outcome {
-                                Some(
-                                    crate::agent::rig_ext::review_confirm::ConfirmOutcome::Denied,
-                                ) => "用户已明确拒绝执行提权命令",
-                                Some(
-                                    crate::agent::rig_ext::review_confirm::ConfirmOutcome::Timeout,
-                                ) => "提权命令等待用户确认超时，未获批准",
-                                _ => "提权命令命中不可确认放行的灾难模式，未发起用户确认",
-                            };
-                            command_history::record(
-                                workspace_id,
-                                tool_name,
-                                server_id,
-                                command,
-                                CommandHistoryStatus::Blocked,
-                                audit_reason,
-                            );
-                            let blocked = SshAuditReview {
-                                allowed: false,
-                                user_approved: false,
-                                reason: audit_reason.to_string(),
-                            };
-                            if let Err(error) = manager
-                                .record_review_blocked(
-                                    workspace.to_path_buf(),
-                                    workspace_id.to_string(),
-                                    session_title.to_string(),
-                                    server_id.to_string(),
-                                    session_id.to_string(),
-                                    command.to_string(),
-                                    blocked,
-                                )
-                                .await
-                            {
-                                eprintln!("[ssh-command-gate] 提权拦截审计写入失败：{error}");
-                            }
-                            return Err(ToolExecutionError::refused(refusal));
-                        }
-                    }
-                } else {
-                    None
-                }
-            }
-            Err(error) => return Err(ToolExecutionError::other(format!("错误：{error}"))),
-        },
     };
 
-    if let Some(review) = &review_outcome {
-        if !review.allowed {
-            let reason = review.reason.clone();
-            let confirm_outcome = if crate::agent::rig_ext::review_confirm::needs_user_confirmation(
-                &reason, command, elevate,
-            ) {
-                Some(
-                    crate::agent::rig_ext::review_confirm::request_confirmation(
-                        app_handle.as_ref(),
-                        cancel_rx.clone(),
-                        crate::agent::rig_ext::review_confirm::ConfirmRequest {
-                            workspace_id: workspace_id.to_string(),
-                            tool: tool_name.to_string(),
-                            target: format!("SSH server {server_id}"),
-                            command: command.to_string(),
-                            reason: reason.clone(),
-                            elevated: elevate,
-                        },
-                    )
-                    .await,
-                )
+    if never_confirmable(command) {
+        let reason =
+            "命令命中不可确认的灾难或远程脚本管道执行模式，已直接拒绝（免审模式同样不放行）";
+        return Err(audit_block(
+            reason,
+            reason,
+            SshAuditReview {
+                allowed: false,
+                user_approved: false,
+                reason: reason.to_string(),
+            },
+        )
+        .await);
+    }
+
+    let server = manager
+        .server_config_async(server_id.to_string())
+        .await
+        .map_err(|error| ToolError::new(format!("错误：{error}")))?;
+
+    if !server.review_enabled {
+        if !elevate {
+            return Ok(None);
+        }
+        if review_context.auto_approve {
+            return Ok(Some(SshAuditReview {
+                allowed: true,
+                user_approved: true,
+                reason: "服务器已关闭执行前审查，提权命令经会话免审模式放行".to_string(),
+            }));
+        }
+        let reason = format!(
+            "「{USER_CONFIRM_MARKER}」服务器已关闭执行前审查，提权（sudo）命令需用户确认（可在对话中确认后重发，或开启会话「免审」）"
+        );
+        let message = with_confirm_guidance(format!("命令已被安全审查拦截：{reason}"), &reason);
+        return Err(audit_block(
+            &message,
+            &reason,
+            SshAuditReview {
+                allowed: false,
+                user_approved: false,
+                reason: reason.clone(),
+            },
+        )
+        .await);
+    }
+
+    if !review_context.is_configured() {
+        let reason = "未配置安全审查模型，fail-closed 拒绝执行命令".to_string();
+        return Err(audit_block(
+            &format!("{reason}。如需放行可在 SSH 工具配置中关闭该服务器的「执行前审查」开关"),
+            &reason,
+            SshAuditReview {
+                allowed: false,
+                user_approved: false,
+                reason: reason.clone(),
+            },
+        )
+        .await);
+    }
+
+    let intent = ["intent", "compress_intent"]
+        .into_iter()
+        .find_map(|key| args.get(key).and_then(Value::as_str).map(str::trim))
+        .filter(|s| !s.is_empty())
+        .unwrap_or(session_title)
+        .to_string();
+    let payload = CommandReviewPayload {
+        intent,
+        task: review_context.user_task.clone(),
+        target: SshReviewServerInfo {
+            id: server.id.clone(),
+            description: server.description.clone(),
+            host: server.host.clone(),
+            port: server.port,
+            username: server.username.clone(),
+            tags: server.tags.clone(),
+            elevated: elevate,
+        },
+        command_history: command_history::render_for_review(workspace_id),
+        screen_context,
+        command: command.to_string(),
+        stdin,
+    };
+
+    match review_context.review_command(&payload).await {
+        Ok(verdict) if verdict.allowed => Ok(Some(SshAuditReview {
+            allowed: true,
+            user_approved: false,
+            reason: verdict.reason,
+        })),
+        Ok(verdict) => {
+            let base_reason = if verdict.reason.trim().is_empty() {
+                "审查模型判定拒绝（未给出原因）".to_string()
             } else {
-                None
+                verdict.reason
             };
-            match confirm_outcome {
-                Some(crate::agent::rig_ext::review_confirm::ConfirmOutcome::Approved) => {
-                    review_outcome = Some(SshAuditReview {
-                        allowed: true,
-                        user_approved: true,
-                        reason: format!("安全审查未自动放行，经用户确认放行：{reason}"),
-                    });
-                }
-                Some(crate::agent::rig_ext::review_confirm::ConfirmOutcome::Cancelled) => {
-                    return Err(ToolExecutionError::cancelled(
-                        "错误：等待用户确认期间本轮已取消，命令未执行。",
-                    ));
-                }
-                Some(crate::agent::rig_ext::review_confirm::ConfirmOutcome::Denied) => {
-                    command_history::record(
-                        workspace_id,
-                        tool_name,
-                        server_id,
-                        command,
-                        CommandHistoryStatus::Blocked,
-                        &format!("用户已明确拒绝执行：{reason}"),
-                    );
-                    if let Err(error) = manager
-                        .record_review_blocked(
-                            workspace.to_path_buf(),
-                            workspace_id.to_string(),
-                            session_title.to_string(),
-                            server_id.to_string(),
-                            session_id.to_string(),
-                            command.to_string(),
-                            SshAuditReview {
-                                allowed: false,
-                                user_approved: false,
-                                reason: format!("用户已明确拒绝执行：{reason}"),
-                            },
-                        )
-                        .await
-                    {
-                        eprintln!("[ssh-command-gate] 拒绝拦截审计写入失败：{error}");
-                    }
-                    return Err(ToolExecutionError::refused(
-                        "错误：用户已明确拒绝执行该命令，不得重试或改写绕过。",
-                    ));
-                }
-                Some(crate::agent::rig_ext::review_confirm::ConfirmOutcome::Timeout) => {
-                    command_history::record(
-                        workspace_id,
-                        tool_name,
-                        server_id,
-                        command,
-                        CommandHistoryStatus::Blocked,
-                        &reason,
-                    );
-                    let record_result = manager
-                        .record_review_blocked(
-                            workspace.to_path_buf(),
-                            workspace_id.to_string(),
-                            session_title.to_string(),
-                            server_id.to_string(),
-                            session_id.to_string(),
-                            command.to_string(),
-                            review.clone(),
-                        )
-                        .await;
-                    match record_result {
-                        Ok(record) => {
-                            return Err(ToolExecutionError::refused(
-                                crate::agent::ssh_review::with_confirm_guidance(
-                                    format!(
-                                        "错误：命令已被安全审查拦截：{reason}。\n\n{}",
-                                        crate::ssh_tool::render_ssh_audit_record_markdown(&record)
-                                    ),
-                                    &reason,
-                                ),
-                            ));
-                        }
-                        Err(error) => {
-                            return Err(ToolExecutionError::refused(
-                                crate::agent::ssh_review::with_confirm_guidance(
-                                    format!("错误：命令已被安全审查拦截：{reason}；写入 SSH 审计失败：{error}。如需放行，可在 SSH 工具配置中关闭该服务器的「执行前审查」开关。"),
-                                    &reason,
-                                ),
-                            ));
-                        }
-                    }
-                }
-                // needs_user_confirmation 判定不可确认（含灾难模式）：从未发起弹窗，
-                // 不得附带「可经用户确认放行」指引，否则模型会引导用户确认后重试，
-                // 而重试仍会被拒绝。
-                None => {
-                    let blocked_reason = "命令已被安全审查拦截，且不可经用户确认放行";
-                    command_history::record(
-                        workspace_id,
-                        tool_name,
-                        server_id,
-                        command,
-                        CommandHistoryStatus::Blocked,
-                        blocked_reason,
-                    );
-                    let blocked = SshAuditReview {
-                        allowed: false,
-                        user_approved: false,
-                        reason: blocked_reason.to_string(),
-                    };
-                    let record_result = manager
-                        .record_review_blocked(
-                            workspace.to_path_buf(),
-                            workspace_id.to_string(),
-                            session_title.to_string(),
-                            server_id.to_string(),
-                            session_id.to_string(),
-                            command.to_string(),
-                            blocked,
-                        )
-                        .await;
-                    let record_markdown = record_result
-                        .map(|record| {
-                            format!(
-                                "\n\n{}",
-                                crate::ssh_tool::render_ssh_audit_record_markdown(&record)
-                            )
-                        })
-                        .unwrap_or_default();
-                    return Err(ToolExecutionError::refused(format!(
-                        "错误：命令已被安全审查拦截，且不可经用户确认放行（{reason}），不得重试或改写绕过。{record_markdown}"
-                    )));
-                }
+            let confirmable = needs_user_confirmation(&base_reason, command, elevate);
+            if confirmable && review_context.auto_approve {
+                return Ok(Some(SshAuditReview {
+                    allowed: true,
+                    user_approved: true,
+                    reason: format!("免审模式自动放行：{base_reason}"),
+                }));
             }
+            let reason = if confirmable {
+                confirmable_reason(&base_reason, elevate)
+            } else {
+                base_reason
+            };
+            let summary = format!("安全审查未放行：{reason}");
+            let message = if confirmable {
+                let guided = with_confirm_guidance(summary, &reason);
+                format!("{guided}\n\n也可开启会话「免审」后重试（高危审批将自动放行）")
+            } else {
+                summary
+            };
+            Err(audit_block(
+                &message,
+                &summary_plain(&message),
+                SshAuditReview {
+                    allowed: false,
+                    user_approved: false,
+                    reason: message.clone(),
+                },
+            )
+            .await)
+        }
+        Err(error) => {
+            let reason = format!("审查服务异常：{error}");
+            let message = format!(
+                "命令已被安全审查拦截（{reason}）。审查服务异常属 fail-closed 拦截，免审不会跳过故障审查；请检查审查模型配置后重试"
+            );
+            Err(audit_block(
+                &message,
+                &reason,
+                SshAuditReview {
+                    allowed: false,
+                    user_approved: false,
+                    reason: message.clone(),
+                },
+            )
+            .await)
         }
     }
-    Ok(review_outcome)
 }
+
+fn summary_plain(message: &str) -> String {
+    message.lines().next().unwrap_or(message).to_string()
+}
+
+#[cfg(test)]
+#[path = "command_gate_tests.rs"]
+mod tests;

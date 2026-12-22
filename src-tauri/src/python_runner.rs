@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, State};
@@ -16,33 +16,22 @@ use tokio::sync::watch;
 use tokio::time::{timeout, Duration};
 use uuid::Uuid;
 
+use crate::agent::chat_workspace::ChatWorkspace;
 use crate::agent::config::resolve_home_dir;
 use crate::agent::db::{DispatcherDb, PythonCodeRunRecord};
-use crate::agent::rig_ext::chat_workspace::ChatWorkspace;
-use crate::agent::rig_ext::model::{build_completion_request, completions_model, PurposeModelSpec};
+use crate::agent::llm_client::{chat_completion, ChatMessage, PurposeModelSpec};
 use crate::agent::DispatcherState;
 use crate::shared::truncate_for_display;
-use rig::completion::{CompletionModel, Message};
 
 const RUN_TIMEOUT_SECS: u64 = 60;
 const INSTALL_TIMEOUT_SECS: u64 = 120;
-const MAX_AGENT_ITERATIONS: usize = 6;
-/// 单次解释请求超时（旧 `chat_stream` 由 provider 的 15s 摘要超时约束，此处显式化）。
+/// 单次解释请求超时。
 const EXPLAIN_TIMEOUT_SECS: u64 = 30;
 const MAX_OUTPUT_CHARS: usize = 24_000;
 
 #[derive(Default)]
 pub struct PythonRunnerState {
     active_runs: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PythonRunToolEvent {
-    pub kind: String,
-    pub name: String,
-    pub detail: String,
-    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -78,67 +67,8 @@ mod agent;
 pub(crate) mod commands;
 mod workspace;
 use agent::run_python_agent;
-async fn execute_python_tool(
-    paths: &RunPaths,
-    name: &str,
-    arguments: &Value,
-    record: &mut PythonCodeRunRecord,
-    installed_packages: &mut Vec<String>,
-    stop_rx: &mut watch::Receiver<bool>,
-    app: &AppHandle,
-) -> Result<String> {
-    let event_ctx = PythonRunEventCtx {
-        run_id: record.run_id.clone(),
-        workspace_id: record.workspace_id.clone(),
-        message_id: record.message_id.clone(),
-        code_block_index: record.code_block_index,
-    };
-    match name {
-        "run_python" => {
-            let output = run_python_file_streaming(paths, stop_rx, app, &event_ctx).await?;
-            apply_python_output(record, &output);
-            if output.cancelled {
-                record.status = "stopped".to_string();
-            } else if command_succeeded(&output) {
-                record.status = "done".to_string();
-            } else {
-                record.status = "failed".to_string();
-                record.error_reason = Some(first_non_empty(
-                    &record.stderr,
-                    "Python 进程以非 0 状态退出",
-                ));
-            }
-            Ok(format_command_result(&output))
-        }
-        "install_packages" => {
-            let packages = parse_packages(arguments)?;
-            let output = install_packages(paths, &packages, stop_rx).await?;
-            if command_succeeded(&output) {
-                for package in packages {
-                    if !installed_packages.contains(&package) {
-                        installed_packages.push(package);
-                    }
-                }
-            }
-            Ok(format_command_result(&output))
-        }
-        "update_code" => {
-            let code = parse_complete_code(arguments)?;
-            tokio::fs::write(&paths.main_py, &code)
-                .await
-                .with_context(|| format!("write {}", paths.main_py.display()))?;
-            record.code_hash = code_hash(&code);
-            record.code = code;
-            record.status = "running".to_string();
-            record.error_reason = None;
-            Ok("已用补全后的代码更新当前临时 main.py。请继续调用 run_python。".to_string())
-        }
-        other => Err(anyhow!("未知工具：{other}")),
-    }
-}
-
-/// 项目上下文摘要槽位规格（Python 教学 agent 与解释共用）。
-/// 与旧实现一致：url/key/model 任一缺失即报错，**不回退到主聊天模型**。
+/// 项目摘要模型槽位规格（Python 运行结果教学解释专用）。
+/// url/key/model 任一缺失即报错，不回退到主聊天模型。
 fn resolve_summary_spec(db: &DispatcherDb) -> Result<PurposeModelSpec> {
     let settings = db.get_settings_v2()?;
     let model_config = settings
@@ -171,7 +101,6 @@ async fn explain_result(
     record: &PythonCodeRunRecord,
     extra_instruction: Option<&str>,
 ) -> Result<String> {
-    let model = completions_model(spec).context("初始化 Python 解释模型失败")?;
     let prompt = format!(
         "你是 Python 教学助理。请基于代码和运行结果，用简体中文给出简洁但有教学价值的解释。\n\
          必须包含：1) 运行结果说明；2) 关键代码解释；3) 如果失败，指出错误原因和修复建议。\n\
@@ -182,167 +111,19 @@ async fn explain_result(
         record.stderr,
         record.status,
     );
-    // 规则进系统提示、数据经用户消息承载（与旧实现的 system-only 请求等价，
-    // 但保持「规则/数据分离」的提示词纪律）。
-    let request = build_completion_request(
-        Some(prompt),
-        vec![Message::user("请按以上要求给出解释。")],
-        Vec::new(),
-        spec.max_tokens,
-        spec.temperature,
-        spec.enable_thinking,
-    );
     let response = timeout(
         Duration::from_secs(EXPLAIN_TIMEOUT_SECS),
-        model.completion(request),
+        chat_completion(
+            spec,
+            Some(&prompt),
+            vec![ChatMessage::user("请按以上要求给出解释。")],
+            spec.max_tokens,
+        ),
     )
     .await
     .map_err(|_| anyhow!("生成 Python 教学解释超时"))?
     .context("生成 Python 教学解释失败")?;
-    Ok(response
-        .choice
-        .iter()
-        .filter_map(|item| match item {
-            rig::message::AssistantContent::Text(text) => Some(text.text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("")
-        .trim()
-        .to_string())
-}
-
-fn build_python_agent_system_prompt(
-    chat_workspace: Option<&ChatWorkspace>,
-    paths: &RunPaths,
-) -> String {
-    let mut prompt = "你是一个只负责运行 Python Markdown 代码块的教学 agent。\
-     你可以通过工具运行代码、安装依赖，或把 Markdown 中不完整的示例代码补全为可运行脚本。\
-     你会看到完整消息上下文和被点击的代码块；补全代码必须忠实于消息意图，不要换题。\
-     如果 stderr 显示缺失第三方包，请调用 install_packages 安装最小必要包，然后调用 run_python 重试。\
-     如果代码块明显只是片段、伪代码、缺少数据/变量/函数定义，先调用 update_code 写入一个完整可运行的教学示例，再调用 run_python。\
-     如果是语法错误、类型错误或逻辑错误，优先基于上下文用 update_code 修正成最小可运行版本；确实无法合理补全时再解释原因。\
-     不要建议使用 shell；不要安装与错误无关的包；"
-        .to_string();
-    if let Some(workspace) = chat_workspace {
-        prompt.push_str("文件访问遵守下方固定目录规则。");
-        prompt.push_str(&workspace.render_prompt());
-        prompt.push_str(&format!(
-            "\nPython 执行约定：本次 main.py 和默认工作目录位于 {}，Python 相对路径以该目录为基准；\
-             临时脚本、测试生成物和中间文件留在这里。TMPDIR/TMP/TEMP 已指向会话内临时目录，\
-             正式成果仅按用户任务需要使用上列共享工程目录的绝对路径，不切换到工程目录运行临时脚本。",
-            serde_json::Value::String(paths.run_dir.to_string_lossy().into_owned())
-        ));
-    } else {
-        prompt.push_str("不要访问项目文件。");
-    }
-    prompt
-}
-
-fn build_initial_agent_user_prompt(record: &PythonCodeRunRecord, message_context: &str) -> String {
-    format!(
-        "请帮助执行并解释被点击的 Python 代码块。初次运行已经失败，请结合完整消息上下文判断：\
-         需要安装依赖、补全代码，还是直接解释错误。\n\n完整消息上下文：\n{}\n\n被点击的代码块：\n```python\n{}\n```\n\nstdout:\n{}\n\nstderr:\n{}",
-        truncate_for_display(message_context, 12_000, "\n...[消息上下文已截断]"),
-        record.code,
-        record.stdout,
-        record.stderr
-    )
-}
-
-fn python_tool_definitions() -> Vec<rig::completion::ToolDefinition> {
-    vec![
-        rig::completion::ToolDefinition {
-            name: "run_python".to_string(),
-            description: "运行当前 main.py，返回 stdout/stderr 和退出状态。".to_string(),
-            parameters: json!({ "type": "object", "properties": {} }),
-        },
-        rig::completion::ToolDefinition {
-            name: "install_packages".to_string(),
-            description: "在全应用共享 uv 虚拟环境中安装缺失的 Python 包。只安装必要依赖。"
-                .to_string(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "packages": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "要安装的包名列表，例如 [\"pandas\", \"matplotlib\"]"
-                    }
-                },
-                "required": ["packages"]
-            }),
-        },
-        rig::completion::ToolDefinition {
-            name: "update_code".to_string(),
-            description: "用完整、可运行、忠实于消息上下文的 Python 脚本替换当前临时 main.py。用于补全片段、缺失变量、缺失示例数据或修正代码错误。".to_string(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "code": {
-                        "type": "string",
-                        "description": "完整 Python 文件内容，不要包含 Markdown 代码围栏。"
-                    }
-                },
-                "required": ["code"]
-            }),
-        },
-    ]
-}
-
-fn parse_packages(arguments: &Value) -> Result<Vec<String>> {
-    let packages = arguments
-        .get("packages")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("install_packages 缺少 packages 数组"))?;
-    let mut result = Vec::new();
-    for item in packages {
-        let package = item
-            .as_str()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| anyhow!("包名必须是非空字符串"))?;
-        if !is_safe_package_spec(package) {
-            anyhow::bail!("非法包名：{package}");
-        }
-        result.push(package.to_string());
-    }
-    if result.is_empty() {
-        anyhow::bail!("packages 不能为空");
-    }
-    Ok(result)
-}
-
-fn parse_complete_code(arguments: &Value) -> Result<String> {
-    let code = arguments
-        .get("code")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow!("update_code 缺少非空 code"))?;
-    if code.len() > 200_000 {
-        anyhow::bail!("补全代码过长，已拒绝写入");
-    }
-    let code = code
-        .strip_prefix("```python")
-        .or_else(|| code.strip_prefix("```py"))
-        .or_else(|| code.strip_prefix("```"))
-        .unwrap_or(code)
-        .trim();
-    let code = code.strip_suffix("```").unwrap_or(code).trim();
-    if code.is_empty() {
-        anyhow::bail!("补全代码不能为空");
-    }
-    Ok(format!("{code}\n"))
-}
-
-fn is_safe_package_spec(package: &str) -> bool {
-    package.len() <= 120
-        && package.chars().all(|c| {
-            c.is_ascii_alphanumeric()
-                || matches!(c, '.' | '_' | '-' | '[' | ']' | '=' | '<' | '>' | '~' | '!')
-        })
-        && !package.starts_with('-')
+    Ok(response.text.trim().to_string())
 }
 
 fn apply_python_output(record: &mut PythonCodeRunRecord, output: &CommandOutput) {
@@ -442,8 +223,8 @@ fn emit_run_event(app: &AppHandle, record: &PythonCodeRunRecord, event: &str, da
 
 mod runtime;
 use runtime::{
-    cancellation_requested, code_hash, ensure_uv_available, ensure_venv, install_packages,
-    prepare_paths, run_python_file_streaming, PythonRunEventCtx,
+    cancellation_requested, code_hash, ensure_uv_available, ensure_venv, prepare_paths,
+    run_python_file_streaming, PythonRunEventCtx,
 };
 
 #[cfg(test)]

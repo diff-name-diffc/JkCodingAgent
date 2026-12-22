@@ -4,7 +4,7 @@
 #
 # 产出：
 #   $ISO_HOME            全新隔离 HOME（应用以 HOME=<该目录> 启动即数据隔离，
-#                        全新目录保证 dispatcher DB 以当前 v5 基线创建）
+#                        全新目录保证本地 SQLite 以当前 schema 基线创建）
 #   $ISO_PROJECTS/proj-a git 仓库：56 提交（>50 触发历史「加载更多」分页）
 #                        + 工作区三态（未暂存修改 / 未跟踪文件；暂存留待 UI 走查中操作）
 #   $ISO_PROJECTS/proj-b 非 git 目录（项目切换 / 文件树 / 浏览器目标页）

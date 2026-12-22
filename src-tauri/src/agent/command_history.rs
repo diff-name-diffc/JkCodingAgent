@@ -10,8 +10,8 @@
 //!   纯内存实现：任务派生进程的生命周期与应用进程基本同寿，无需持久化；
 //!   同一轮的多次命令调用需要实时可见（审查发生在工具内部，轮内持续追加），
 //!   因此不能只在轮开始时快照。
-//! - 写入方为命令执行工具（exec / local_zsh / ssh_exec）；读取方为审查载荷
-//!   组装（`tools/review_context.rs`）。
+//! - 写入方为远程命令执行与日志采集业务工具；读取方为审查载荷组装
+//!   （`ssh_review/command_gate.rs`）。
 //! - 会话删除时调用 `forget_session` 同步清理，避免残留。
 
 use std::collections::{HashMap, VecDeque};
@@ -44,7 +44,7 @@ pub enum CommandHistoryStatus {
 /// 一条命令执行历史。字段在写入时即完成截断，读取侧无需再防超长。
 #[derive(Debug, Clone)]
 pub struct CommandHistoryEntry {
-    /// 工具名（exec / local_zsh / ssh_exec）。
+    /// 工具名（如 ssh_exec / ssh_tmux_install）。
     pub tool: String,
     /// 执行目标的简短标签（工作区 / 本地 zsh / SSH server id 等）。
     pub target: String,

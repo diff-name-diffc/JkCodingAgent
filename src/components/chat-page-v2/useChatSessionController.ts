@@ -12,7 +12,7 @@ import {
   useUpdateChatCategory,
 } from "../../hooks/use-chat-queries";
 import { useSessionSearchQuery } from "../../hooks/use-session-queries";
-import { cleanupDispatcherSession, getDispatcherSessionRunning } from "../dispatcherSessionStore";
+import { useKernelThreadStore } from "../../kernel/thread-store";
 import { toast } from "../Toast";
 import { resolveActiveChatCategory } from "./active-chat-category";
 
@@ -85,9 +85,7 @@ export function useChatSessionController({
   const deleteChatSession = useCallback(
     async (sessionId: string) => {
       if (!enabled) return;
-      // 运行中的会话前置拦截（后端 session_delete 同口径 fail-closed）：
-      // 先给可读提示，避免用户走完确认对话框才收到命令层报错。
-      if (getDispatcherSessionRunning(sessionId)) {
+      if (useKernelThreadStore.getState().getThreadState(sessionId).running) {
         toast.warning("该会话正在运行中，请先停止生成后再删除。");
         return;
       }
@@ -98,7 +96,7 @@ export function useChatSessionController({
       if (!confirmed) return;
       try {
         await deleteSession(sessionId);
-        cleanupDispatcherSession(sessionId);
+        useKernelThreadStore.getState().removeThread(sessionId);
         if (sessionId === activeSessionId) {
           const next = (sessionsQuery.data ?? []).find((session) => session.id !== sessionId);
           setActiveSessionId(next?.id ?? null);
@@ -174,7 +172,6 @@ export function useChatSessionController({
             category: result.category,
             createdAt: result.updatedAt,
             updatedAt: result.updatedAt,
-            keywords: result.keywords,
           }))
         : (sessionsQuery.data ?? []),
     [sessionSearchQuery.data, sessionsQuery.data, trimmedSearch],

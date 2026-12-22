@@ -47,7 +47,7 @@ pub(crate) async fn execute(
         .map(|file| generation.root.join(&file.raw_path))
         .collect::<Vec<_>>();
     let count_mode = request.output_mode != OutputMode::Matches;
-    let mut command = Command::new(crate::agent::rig_ext::tools::fs::resolve_tool("rg"));
+    let mut command = Command::new("rg");
     command
         .arg("--no-config")
         .arg("--no-ignore")

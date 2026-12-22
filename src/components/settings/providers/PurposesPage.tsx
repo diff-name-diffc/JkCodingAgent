@@ -1,6 +1,5 @@
 import { useAhaSettings } from "../use-aha-settings";
 import { Section } from "../Section";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import type { ModelCategory } from "../../../types";
 import { PURPOSE_DEFS, type PurposeKind } from "./provider-registry";
 import { PurposeSelect } from "./PurposeSelect";
@@ -20,8 +19,8 @@ const PURPOSE_GROUPS: Array<{
   {
     id: "project",
     title: "项目智能体",
-    description: "项目会话使用的对话、摘要与工作流验收模型。",
-    kinds: ["projectChat", "projectSummary", "projectVerifier"],
+    description: "项目会话对话模型与 Python 教学解释模型。",
+    kinds: ["projectChat", "projectSummary"],
   },
   {
     id: "chat",
@@ -52,8 +51,6 @@ export function PurposesPage({
     return <div className="ai-settings-empty">加载中...</div>;
   }
 
-  const settings = store.settings;
-
   return (
     <div className="ai-set-page">
       {/* 标题由设置外壳头部统一承担（UI-21 去重复标题），此处仅保留描述。 */}
@@ -67,9 +64,6 @@ export function PurposesPage({
             {group.title}
           </a>
         ))}
-        <a className="ai-set-anchor" href="#purpose-group-behavior">
-          行为
-        </a>
       </nav>
 
       {PURPOSE_GROUPS.map((group) => (
@@ -96,57 +90,6 @@ export function PurposesPage({
           </div>
         </Section>
       ))}
-
-      <Section
-        id="purpose-group-behavior"
-        title="行为"
-        description="这些开关影响智能体的执行方式（项目和聊天共享）。"
-      >
-        <SwitchRow
-          label="上下文调试日志"
-          tip="仅在调试时开启。日志文件位于项目根目录的 logs/agent.debug。"
-          checked={settings.contextDebug}
-          onChange={(value) =>
-            store.updateSettings((prev) => ({ ...prev, contextDebug: value }), "behavior:debug")
-          }
-        />
-      </Section>
-    </div>
-  );
-}
-
-function SwitchRow({
-  label,
-  tip,
-  checked,
-  onChange,
-}: {
-  label: string;
-  tip: string;
-  checked: boolean;
-  onChange: (value: boolean) => void;
-}) {
-  return (
-    <div className="ai-set-switch-row">
-      <span className="ai-set-switch-label">{label}</span>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={checked}
-            aria-label={label}
-            title={tip}
-            className={checked ? "ai-set-switch is-on" : "ai-set-switch"}
-            onClick={() => onChange(!checked)}
-          >
-            <span className="ai-set-switch-thumb" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="top" className="max-w-64">
-          {tip}
-        </TooltipContent>
-      </Tooltip>
     </div>
   );
 }

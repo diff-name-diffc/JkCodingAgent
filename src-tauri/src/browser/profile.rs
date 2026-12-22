@@ -13,19 +13,17 @@ pub(super) fn workspace_for_session(
     db: &crate::agent::db::DispatcherDb,
     session_id: &str,
 ) -> Result<PathBuf, String> {
-    let session = db
-        .get_dispatcher_session(session_id)
+    let binding = db
+        .get_kernel_thread_binding(session_id)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("浏览器所属会话不存在：{session_id}"))?;
-    match session.kind {
-        crate::agent::db::DispatcherSessionKind::Chat => {
-            super::paths::plain_chat_browser_workspace()
-        }
-        crate::agent::db::DispatcherSessionKind::Project => db
-            .find_project(&session.project_id)
+    match binding.kind.as_str() {
+        "project" => db
+            .find_project(&binding.project_id)
             .map_err(|error| error.to_string())?
             .map(|project| PathBuf::from(project.path))
-            .ok_or_else(|| format!("浏览器所属项目不存在：{}", session.project_id)),
+            .ok_or_else(|| format!("浏览器所属项目不存在：{}", binding.project_id)),
+        _ => super::paths::plain_chat_browser_workspace(),
     }
 }
 

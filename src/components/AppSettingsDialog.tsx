@@ -6,8 +6,6 @@ import {
   Server,
   Settings2,
   SquareTerminal,
-  Users,
-  Workflow,
   Wrench,
   X,
   type LucideIcon,
@@ -17,17 +15,14 @@ import { flushAllSaveSources, hasDirtySaveSources } from "./settings/save-source
 import { SaveStatusIndicator } from "./settings/SaveStatusIndicator";
 import { ConfirmDialog } from "./settings/ConfirmDialog";
 import { GeneralPage } from "./settings/GeneralPage";
-import { WorkflowPage } from "./settings/WorkflowPage";
 import { ToolsPage } from "./settings/ToolsPage";
-import { SubAgentsPage } from "./settings/SubAgentsPage";
 import { ProvidersPage } from "./settings/providers/ProvidersPage";
 import { PurposesPage } from "./settings/providers/PurposesPage";
 import { SshServersPage } from "./settings/ssh/SshServersPage";
 import { McpServersPage } from "./settings/mcp/McpServersPage";
 import type { ModelCategory } from "../types";
 
-export type SettingsNavKey =
-  "general" | "providers" | "purposes" | "tools" | "workflow" | "subAgents" | "mcp" | "ssh";
+export type SettingsNavKey = "general" | "providers" | "purposes" | "tools" | "mcp" | "ssh";
 
 type NavItem = { key: SettingsNavKey; label: string; icon: LucideIcon };
 
@@ -48,8 +43,6 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     label: "能力连接",
     items: [
       { key: "tools", label: "工具", icon: Wrench },
-      { key: "workflow", label: "工作流", icon: Workflow },
-      { key: "subAgents", label: "子智能体", icon: Users },
       { key: "mcp", label: "MCP 服务器", icon: Plug },
       { key: "ssh", label: "SSH", icon: SquareTerminal },
     ],
@@ -64,8 +57,6 @@ function normalizeInitialTab(tab?: string): SettingsNavKey {
     case "providers":
     case "purposes":
     case "tools":
-    case "workflow":
-    case "subAgents":
     case "mcp":
     case "ssh":
     case "general":
@@ -219,8 +210,6 @@ export function AppSettingsDialog({
                       />
                     )}
                     {activeNav === "tools" && <ToolsPage />}
-                    {activeNav === "workflow" && <WorkflowPage />}
-                    {activeNav === "subAgents" && <SubAgentsPage />}
                     {activeNav === "mcp" && <McpServersPage />}
                     {activeNav === "ssh" && <SshServersPage />}
                   </>

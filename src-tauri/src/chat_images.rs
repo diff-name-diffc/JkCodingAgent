@@ -353,10 +353,8 @@ async fn save_chat_image_impl(
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(&image_data_base64)
         .map_err(|e| ChatImageError::Decode(e.to_string()))?;
-    // 取消信号在这里（唯一可读 agent 循环 task-local 的边界）读一次后传给
-    // save_image；无 task-local 时按「无取消源」处理（同 IPC 调用现状）。
-    let cancel_rx = crate::agent::rig_ext::r#loop::invocation::ToolInvocationContext::current()
-        .map(|context| context.cancel_rx);
+    // IPC 命令路径无外部取消源。
+    let cancel_rx: Option<tokio::sync::watch::Receiver<bool>> = None;
     let saved = save_image(
         &db,
         SaveChatImageParams {
@@ -375,21 +373,6 @@ async fn save_chat_image_impl(
         image_id: saved.image_id,
         mime_type: saved.mime_type,
     })
-}
-
-/// 发送带图消息前的存在性校验（regenerate/edit 在截断消息前调用，避免
-/// 截断后发送失败丢消息）。Image 段引用的文件缺失时返回带引用清单的错误。
-#[tauri::command]
-pub async fn chat_images_validate(
-    segments_json: String,
-    state: tauri::State<'_, crate::agent::DispatcherState>,
-) -> CommandResult<()> {
-    state
-        .db()
-        .validate_chat_image_segments_async(&segments_json)
-        .await
-        .context("校验聊天图片失败")
-        .into_command_result()
 }
 
 /// image_id 的 URI 形态校验（`[0-9A-Za-z-]{8,64}`）。它是 `chat-image` scheme

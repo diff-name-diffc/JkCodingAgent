@@ -45,3 +45,6 @@ __pycache__/
 
 # Excalidraw 运行时资源（scripts/sync-excalidraw-assets.mjs 自动同步，勿入库）
 public/excalidraw-assets/
+
+# tnbs-agent 内核打包二进制（由 scripts/sync-kernel.sh 构建同步，勿入库）
+src-tauri/resources/kernel/

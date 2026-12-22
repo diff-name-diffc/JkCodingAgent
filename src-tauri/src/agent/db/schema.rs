@@ -1,8 +1,8 @@
 //! 数据库 schema 初始化与版本管理（PRAGMA user_version 方案）。
 //!
-//! 当前版本 v18，保留 v16 工作流基线并前向迁移浏览器配置与聊天分类共享目录。
-//! 全新库直接创建当前形态；v16 库先备份再事务迁移；低于 v16 的旧开发库
-//! 没有迁移路径，仍拒绝打开。旧链重用过版本号，同版本也必须校验领域形态。
+//! 当前版本 v20（接入 `tnbs-agent` 内核，清理已退役的自研 Agent / 工作流 / 子智能体表）。
+//! 全新库直接创建 v20 基线形态；v16..v19 旧库先备份再逐版本事务迁移；更低版本
+//! 或版本号高于当前库形态的库拒绝打开。
 //!
 //! ## 后续 schema 变更规范（详见 AGENTS.md「存储 schema 迁移」）
 //!
@@ -16,15 +16,16 @@ use anyhow::{Context, Result};
 
 /// 当前 schema 版本号（PRAGMA user_version）。
 ///
-/// v16：工作流口径基线；v17：browser-use 专用运行时与退役工具配置迁移。
-/// v18：普通聊天分类可绑定多个共享工程目录。
-pub(crate) const SCHEMA_VERSION: i32 = 18;
+/// v16：旧基线；v17：浏览器运行时与退役工具配置迁移；v18：普通聊天分类共享工程目录；
+/// v19：新增 `kernel_threads` 并解除图片/Python 记录对旧消息表外键；v20：下线自研 Agent 遗留表。
+pub(crate) const SCHEMA_VERSION: i32 = 20;
 
 mod baseline;
 mod categories;
 mod migration_v17;
 mod migration_v18;
-mod runtime;
+mod migration_v19;
+mod migration_v20;
 mod v16_prompts;
 
 #[cfg(test)]
@@ -52,7 +53,7 @@ impl DispatcherDb {
             .context("read PRAGMA user_version（数据库可能已损坏）")?;
 
         if current_version == SCHEMA_VERSION {
-            return migration_v18::verify_shape(&conn);
+            return migration_v20::verify_shape(&conn);
         }
         if current_version > SCHEMA_VERSION {
             // 版本号更高有两种来源：应用降级打开了新版写入的库，或（当前开发阶段
@@ -69,7 +70,7 @@ impl DispatcherDb {
         if current_version == 0 {
             // user_version=0 但库里已有任何表 → 迁移链清除前的旧开发库（v1 之前
             // 的版本号都大于 0，正常旧库会命中上方的版本比较分支）。检查「任何表」
-            // 而非单看 dispatcher_sessions：残缺旧库可能缺核心表但残留其它表，
+            // 而非单看某张业务表：残缺旧库可能缺核心表但残留其它表，
             // 若误判为全新库，CREATE TABLE IF NOT EXISTS 不会清理残留，会形成
             // 新旧 schema 混合。
             let table_count: i64 = conn
@@ -116,6 +117,22 @@ impl DispatcherDb {
             migration_v18::migrate(&tx)?;
             tx.pragma_update(None, "user_version", 18)?;
             tx.commit().context("commit schema v18 migration")?;
+        }
+        if current_version < 19 {
+            migration_v18::verify_shape(&conn)?;
+            migration_v19::backup(&conn, &self.path)?;
+            let tx = conn.transaction().context("begin schema v19 migration")?;
+            migration_v19::migrate(&tx)?;
+            tx.pragma_update(None, "user_version", 19)?;
+            tx.commit().context("commit schema v19 migration")?;
+        }
+        if current_version < 20 {
+            migration_v19::verify_shape(&conn)?;
+            migration_v20::backup(&conn, &self.path)?;
+            let tx = conn.transaction().context("begin schema v20 migration")?;
+            migration_v20::migrate(&tx)?;
+            tx.pragma_update(None, "user_version", 20)?;
+            tx.commit().context("commit schema v20 migration")?;
         }
         Ok(())
     }

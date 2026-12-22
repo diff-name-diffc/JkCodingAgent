@@ -5,28 +5,26 @@
 <h1 align="center">JKCodingAgent: An Agent-First Application For Vibe Coding</h1>
 
 <p align="center">
-  Desktop task manager for AI coding agents (Claude Code & Codex)
+  Desktop AI agent workspace powered by the bundled tnbs-agent kernel
 </p>
 
 ---
 
-JKCodingAgent is an Agent-First Vibe Coding desktop application built for true parallel programming. It lets Claude Code and Codex run together across multiple projects, while unifying task lifecycle tracking, a native terminal experience, session playback, code browsing, and a complete Git workflow in one interface.
+JKCodingAgent is a desktop AI agent client built with Tauri 2 and React 19. Agent turns and multi-round tool execution run in the external `tnbs-agent` kernel process (connected over local gRPC); the host app exposes SSH operations, interactive SSH terminals, log snapshot search, image tools and browser opening through an embedded HTTP MCP server, alongside project file browsing, Git integration, a Python code runner and an Excalidraw architecture canvas.
 
 ## Features
 
-- **Multi-Project Workspace** — Switch between projects instantly with a single click
-- **Task Lifecycle Management** — Create, track, and manage AI coding tasks across projects
-- **Native Terminal** — Built-in terminal with full PTY support for agent interaction
-- **Session Playback** — Review and replay agent conversation sessions (JSONL)
-- **Git Integration** — Stage, commit, push, pull, and browse diffs without leaving the app
-- **Code Browser** — View and navigate project files with syntax highlighting
-- **Usage Tracking** — Per-session token usage recorded in message history
+- **Kernel-backed Sessions** — Streaming turns, steering, compaction, context reports and subagent blocks from `tnbs-agent`
+- **Chat Categories & Workspaces** — Per-category system prompts, tool whitelists and shared project directories
+- **SSH Operations & Terminals** — Fail-closed AI command review, interactive tmux/VT terminals, directory sync and command memos
+- **Log Snapshot Investigation** — Generation-snapshotted logs with SQLite FTS5 search and paginated reading
+- **Multi-Project Workspace** — File tree/editor, Git staging/commit/diff/history and native PTY terminal
+- **Python Code Runner & Browser Panel** — Sandboxed uv venv execution with teaching explanation, plus built-in browser preview
+- **Architecture Canvas** — Excalidraw canvases with snapshot/screenshot context attached to kernel threads
 
 ## Installation
 
-Before using JKCodingAgent, ensure that you have installed Claude Code / Codex.
-
-Upon the first installation on macOS, you might encounter a security prompt. You can resolve this by executing the following command:
+Prebuilt app bundles include the `tnbs-agent` kernel binaries (`resources/kernel/`). On first launch on macOS, if Gatekeeper shows a quarantine prompt:
 
 ```bash
 xattr -rd com.apple.quarantine /Applications/JKCodingAgent.app
@@ -34,30 +32,37 @@ xattr -rd com.apple.quarantine /Applications/JKCodingAgent.app
 
 ## Development
 
+Requires Node.js + pnpm and a Rust toolchain. To build or refresh the `tnbs-agent` kernel binary into `src-tauri/resources/kernel/`, run `pnpm kernel:sync` (set `KERNEL_REPO_DIR` to your local `tnbs-agent` repository, or pass `JK_TNBS_KERNEL_BIN=/path/to/tnbs-agent` when launching dev builds).
+
 ```bash
 pnpm install          # Install dependencies
+pnpm kernel:sync      # Build & sync the tnbs-agent kernel binary
 pnpm dev              # Start Vite dev server (port 1420)
-pnpm typecheck        # TypeScript check (separate from build)
-pnpm build            # Vite build
-pnpm tauri dev        # Launch full desktop app (auto-starts dev server)
-pnpm tauri build      # Build production desktop binary
-pnpm app:install      # Quit the old app, install to /Applications, and reopen (no confirmation; --no-open skips reopening)
+pnpm typecheck        # TypeScript typecheck
+pnpm build            # Vite production build
+pnpm tauri dev        # Launch full desktop app (auto-starts Vite)
+pnpm tauri build      # Build production .app with bundled kernel
+pnpm app:install      # Sync kernel, build, install to /Applications and reopen
 ```
 
-> **⚠️ Upgrading to the v16 schema baseline requires a local data reset.** The
-> database schema baseline was rebuilt (workflow-era v16); databases created by
-> older builds **cannot be migrated** and will be refused at startup. Quit the
-> app and delete `~/.jkcodingagent/jkbot.sqlite3` (along with any `-wal` /
-> `-shm` sidecar files), then relaunch to recreate a fresh database. All local
-> data stored there — sessions, settings, SSH servers, MCP registry — will be
-> reset and is not recoverable, so back up the file first if needed.
+Useful checks:
+
+```bash
+pnpm lint / test / contract:check / styles:report
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --all-targets
+```
+
+## Local Data
+
+Application data lives in `~/.jkcodingagent/` (SQLite `jkbot.sqlite3`, `chat-images/`, kernel data `kernel-data/`, SSH memos, skills, architecture canvases). The database uses schema `v20`: databases at `v16`–`v19` are backed up and migrated automatically on startup; older pre-migration development databases (or `user_version=0` non-empty files) are refused with a prompt to delete `jkbot.sqlite3` (plus `-wal` / `-shm`) and relaunch.
 
 ## Tech Stack
 
-- **Frontend**: React 19 + TypeScript + Vite
-- **Desktop Shell**: Tauri 2 + Rust
-- **Terminal**: xterm.js
-- **Syntax Highlighting**: Shiki + CodeMirror
+- **Frontend**: React 19 + TypeScript + Vite · Zustand · React Query · Tailwind CSS v4
+- **Desktop Shell**: Tauri 2 + Rust (tonic gRPC client, rmcp HTTP MCP server, rusqlite)
+- **Terminal / Editor / Canvas**: xterm.js · Monaco / Rope · Excalidraw
 
 ## License
 

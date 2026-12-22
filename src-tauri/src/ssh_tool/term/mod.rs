@@ -18,22 +18,6 @@ mod tests;
 pub(crate) use registry::{TermError, TermOpenParams, TermSessionRegistry, TmuxPreference};
 pub(crate) use screen::{DEFAULT_COLS, DEFAULT_ROWS};
 
-use std::sync::OnceLock;
-
-/// 进程级共享单例：调度器 claims 解析（term_id → server_id）深处没有依赖注入
-/// 通道，全局入口是唯一可行形态；由 `DispatcherState` 构造时登记一次。
-/// 应用生命周期与进程同寿，无清理需求。
-static GLOBAL_REGISTRY: OnceLock<TermSessionRegistry> = OnceLock::new();
-
-pub(crate) fn set_global_registry(registry: TermSessionRegistry) {
-    let _ = GLOBAL_REGISTRY.set(registry);
-}
-
-/// 全局终端会话表（未登记时 None——测试或极早启动期）。
-pub(crate) fn global_registry() -> Option<&'static TermSessionRegistry> {
-    GLOBAL_REGISTRY.get()
-}
-
 use chrono::{DateTime, Utc};
 
 /// 终端会话标识（`term_` 前缀 + uuid 片段）。

@@ -42,10 +42,10 @@ function status(servers: McpServerStatus[]): McpStatus {
 describe("isMcpToolName / extractMcpToolNames", () => {
   it("splits mcp__ names from builtin names in a shared allowlist", () => {
     expect(isMcpToolName("mcp__any_file_server__list_files")).toBe(true);
-    expect(isMcpToolName("local_zsh")).toBe(false);
+    expect(isMcpToolName("ssh_exec")).toBe(false);
 
     const names = extractMcpToolNames([
-      "local_zsh",
+      "ssh_exec",
       "mcp__any_file_server__list_files",
       "browser_open_url",
       "mcp__srv__tool",
@@ -55,7 +55,7 @@ describe("isMcpToolName / extractMcpToolNames", () => {
 
   it("returns an empty set for empty or builtin-only lists", () => {
     expect(extractMcpToolNames([]).size).toBe(0);
-    expect(extractMcpToolNames(["local_zsh"]).size).toBe(0);
+    expect(extractMcpToolNames(["ssh_exec"]).size).toBe(0);
   });
 });
 

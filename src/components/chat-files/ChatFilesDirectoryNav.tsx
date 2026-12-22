@@ -82,9 +82,7 @@ export function ChatFilesDirectoryNav({
       {loading ? (
         <p className="ai-chat-files-loc-empty">正在读取目录…</p>
       ) : !hasContent ? (
-        <p className="ai-chat-files-loc-empty">
-          暂无可用目录；可在 设置 · 工具 · 聊天分类 中绑定共享工程目录。
-        </p>
+        <p className="ai-chat-files-loc-empty">暂无可用会话临时目录。</p>
       ) : (
         <ul className="ai-chat-files-loc-list">
           {projectRoots.map((root) => {

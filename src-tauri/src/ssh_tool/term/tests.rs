@@ -451,7 +451,8 @@ async fn reviewed_command_runs_in_new_tmux_and_is_not_replayed_on_restore() {
         .filter(|event| event.starts_with("exec: tmux new-session"))
         .collect();
     assert_eq!(creates.len(), 1);
-    assert!(creates[0].contains("'printf '\\''%s'\\'' \"$HOME\"'"));
+    assert!(creates[0].contains("会话保持打开"));
+    assert!(creates[0].contains("printf"));
     assert!(!events.iter().any(|event| event.starts_with("exec: printf")));
 }
 

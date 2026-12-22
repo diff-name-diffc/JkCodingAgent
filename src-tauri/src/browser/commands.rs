@@ -90,15 +90,6 @@ pub async fn browser_preview_set(
 }
 
 #[tauri::command]
-pub async fn browser_cancel_exploration(
-    manager: tauri::State<'_, BrowserManager>,
-    session_id: String,
-    tool_call_id: String,
-) -> Result<(), String> {
-    manager.cancel_exploration(&session_id, &tool_call_id)
-}
-
-#[tauri::command]
 pub async fn browser_click_at(
     app: AppHandle,
     manager: tauri::State<'_, BrowserManager>,

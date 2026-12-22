@@ -1,31 +1,22 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AhaSettingsV2,
   ChatCategory,
   ChatSession,
+  KernelThreadListPage,
+  KernelThreadSummary,
   ModelLibraryEntry,
-  SessionPage,
   SessionSearchResult,
 } from "../types";
-import { withDispatcherSessionsRunning } from "../components/dispatcherSessionStore";
+import { ARCH_DESIGN_CATEGORY } from "../types/architecture";
 import { bindPurpose, type PurposeKind } from "../components/settings/providers/provider-registry";
-import { SESSION_QUERY_KEYS, useSessionListEventMerge } from "./use-session-queries";
+import {
+  SESSION_QUERY_KEYS,
+  summaryToChatSession,
+  useSessionListEventMerge,
+} from "./use-session-queries";
 
-/**
- * TanStack Query hooks for the Chat UI.
- *
- * Request/response data is backed by typed Tauri commands. Streaming
- * continues to flow through the dispatcherSessionStore singleton + Tauri
- * Channel pipeline; these hooks only cover the request/response surface
- * (lists, single conversation, mutations).
- */
-
-/**
- * 聊天模型选择器的查询 key（queryFn 读整份 AhaSettingsV2）。导出供设置保存
- * 管线在 `aha_save_settings_v2` 成功后失效缓存——否则已打开的聊天视图会一直
- * 显示保存前的模型库快照（UI-28 走查发现 F1）。
- */
 export const CHAT_MODELS_QUERY_KEY = ["chat", "models"] as const;
 
 const QUERY_KEYS = {
@@ -33,18 +24,10 @@ const QUERY_KEYS = {
     category === undefined
       ? SESSION_QUERY_KEYS.chatList
       : (["chat", "sessions", category] as const),
-  categorySessions: (category: string) => ["chat", "sessions", "category", category] as const,
   categories: ["chat", "categories"] as const,
-  messages: (sessionId: string) => ["chat", "messages", sessionId] as const,
   models: CHAT_MODELS_QUERY_KEY,
 } as const;
 
-// ── Sessions ──────────────────────────────────────────────────────────────
-
-/**
- * 订阅会话更新事件并合并进聊天列表缓存。
- * 实现已收敛到共享的 useSessionListEventMerge（chat scope）。
- */
 export function useChatSessionUpdates(enabled = true) {
   useSessionListEventMerge({ kind: "chat" }, enabled);
 }
@@ -52,39 +35,20 @@ export function useChatSessionUpdates(enabled = true) {
 export function useChatSessionsQuery(category?: string, enabled = true) {
   return useQuery({
     queryKey: QUERY_KEYS.sessions(category),
-    queryFn: async () => {
-      const page = await invoke<SessionPage<ChatSession>>("chat_list_sessions", {
-        category: category ?? null,
-        cursor: null,
-        pageSize: 100,
+    queryFn: async (): Promise<ChatSession[]> => {
+      const page = await invoke<KernelThreadListPage>("kernel_list_threads", {
+        kind: "chat",
+        categoryId: category ?? null,
+        projectId: null,
+        projectPath: null,
+        archived: false,
+        pageSize: 200,
+        pageToken: null,
       });
-      return withDispatcherSessionsRunning(page.items);
+      return page.threads
+        .filter((t) => t.categoryId !== ARCH_DESIGN_CATEGORY)
+        .map(summaryToChatSession);
     },
-    enabled,
-  });
-}
-
-const CHAT_CATEGORY_PAGE_SIZE = 20;
-
-export function useChatCategorySessionsQuery(category: string, enabled = true) {
-  return useInfiniteQuery({
-    queryKey: QUERY_KEYS.categorySessions(category),
-    queryFn: async ({ pageParam }) => {
-      const page = await invoke<SessionPage<ChatSession>>("chat_list_sessions", {
-        category,
-        cursor: pageParam,
-        pageSize: CHAT_CATEGORY_PAGE_SIZE,
-      });
-      if (page.hasMore && !page.nextCursor) {
-        throw new Error(`分类 ${category} 的分页响应缺少 nextCursor`);
-      }
-      return {
-        ...page,
-        items: withDispatcherSessionsRunning(page.items),
-      };
-    },
-    initialPageParam: null as string | null,
-    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.nextCursor : undefined),
     enabled,
   });
 }
@@ -92,13 +56,16 @@ export function useChatCategorySessionsQuery(category: string, enabled = true) {
 export function useCreateChatSession() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: { title: string; category?: string }) =>
-      invoke<ChatSession>("session_create", {
+    mutationFn: async (args: { title: string; category?: string }) => {
+      const created = await invoke<KernelThreadSummary>("kernel_create_thread", {
         kind: "chat",
+        categoryId: args.category ?? "tech",
+        projectId: null,
+        projectPath: null,
         title: args.title,
-        // category 缺省由后端统一为 "tech"（避免前后端双写默认值）。
-        category: args.category ?? null,
-      }),
+      });
+      return summaryToChatSession(created);
+    },
     onSuccess: (createdSession) => {
       qc.setQueryData<ChatSession[]>(QUERY_KEYS.sessions(), (sessions = []) => [
         createdSession,
@@ -113,7 +80,8 @@ export function useCreateChatSession() {
 export function useDeleteChatSession() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (sessionId: string) => invoke<void>("session_delete", { sessionId }),
+    mutationFn: (sessionId: string) =>
+      invoke<void>("kernel_delete_thread", { threadId: sessionId }),
     onSuccess: (_data, sessionId) => {
       qc.setQueryData<ChatSession[]>(QUERY_KEYS.sessions(), (sessions) =>
         sessions?.filter((session) => session.id !== sessionId),
@@ -121,7 +89,6 @@ export function useDeleteChatSession() {
       qc.setQueriesData<SessionSearchResult[]>({ queryKey: ["sessions", "search"] }, (results) =>
         results?.filter((result) => result.sessionId !== sessionId),
       );
-      qc.removeQueries({ queryKey: QUERY_KEYS.messages(sessionId) });
       void qc.invalidateQueries({ queryKey: ["chat", "sessions"] });
       void qc.invalidateQueries({ queryKey: QUERY_KEYS.categories });
     },
@@ -193,8 +160,8 @@ export function useSetChatSessionCategory() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (args: { workspaceId: string; categoryId: string }) =>
-      invoke<void>("chat_set_session_category", {
-        sessionId: args.workspaceId,
+      invoke<void>("kernel_set_thread_category", {
+        threadId: args.workspaceId,
         categoryId: args.categoryId,
       }),
     onSuccess: () => {
@@ -209,21 +176,10 @@ export function useSetChatSessionCategory() {
 export function useChatModelsQuery() {
   return useQuery({
     queryKey: QUERY_KEYS.models,
-    queryFn: async () => {
-      // 聊天输入框的可选模型与设置页「聊天主模型」共用统一数据源：分类模型库
-      // （AhaSettingsV2.modelLibrary 的 text 分类）。这里返回整份设置，由组件
-      // 用 entriesForCategory 取选项、用 getPurposeBinding 取当前生效绑定。
-      return invoke<AhaSettingsV2>("aha_get_settings_v2");
-    },
+    queryFn: () => invoke<AhaSettingsV2>("aha_get_settings_v2"),
   });
 }
 
-/**
- * 输入框模型选择器的绑定变更：选中模型库条目即把它绑定为指定用途
- * （普通聊天 → chatChat，项目对话 → projectChat——两者是独立槽位，
- * 后端运行时按 AgentContext 分别读取，写错槽位就是「切换不生效」）。
- * 与设置页 PurposeSelect 走同一 bindPurpose。
- */
 export function useBindChatModel() {
   const qc = useQueryClient();
   return useMutation({

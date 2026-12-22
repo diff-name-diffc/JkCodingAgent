@@ -106,13 +106,11 @@ pub struct ProjectDeleteResult {
 #[tauri::command]
 pub async fn project_delete(
     state: tauri::State<'_, DispatcherState>,
+    kernel: tauri::State<'_, crate::kernel::KernelManager>,
     browser_manager: tauri::State<'_, crate::browser::BrowserManager>,
     project_id: String,
 ) -> CommandResult<ProjectDeleteResult> {
-    // fail-closed：任一会话仍在运行即拒绝——级联清理会移除会话数据与项目
-    // 运行期目录，运行中的 run 将向已清理 workspace 幽灵写入并失去浏览器
-    // 配置等运行环境。与 session_delete 的守卫同一语义。
-    let _browser_cleanups = {
+    let (_browser_cleanups, session_ids) = {
         let db = state.db().clone();
         let project_id_for_guard = project_id.clone();
         let session_ids =
@@ -121,29 +119,35 @@ pub async fn project_delete(
                 .context("查询项目会话任务失败")
                 .and_then(|inner| inner.context("查询项目会话失败"))
                 .into_command_result()?;
-        let active_runs = state.active_run_workspace_ids();
-        if let Some(conflict) = session_ids
-            .iter()
-            .find(|session_id| active_runs.contains(session_id))
-        {
-            return Err(anyhow::anyhow!(
-                "项目存在运行中的会话（{conflict}），请先停止生成后再删除项目"
-            ))
-            .into_command_result();
-        }
         let mut cleanups = Vec::with_capacity(session_ids.len());
-        for session_id in session_ids {
-            cleanups.push(
-                browser_manager
-                    .remove_session(state.db(), &session_id)
-                    .await
-                    .map_err(anyhow::Error::msg)
-                    .context("清理项目浏览器会话失败")
-                    .into_command_result()?,
-            );
+        for session_id in &session_ids {
+            if let Ok(log_block) = state.log_snapshots().block_workspace(session_id) {
+                log_block.finish(true);
+            }
+            if let Ok(guard) = browser_manager.remove_session(state.db(), session_id).await {
+                cleanups.push(guard);
+            }
         }
-        cleanups
+        (cleanups, session_ids)
     };
+    if !session_ids.is_empty() {
+        if let Ok((mut client, _)) = kernel.ensure_client().await {
+            for thread_id in &session_ids {
+                if let Ok(req) = kernel.grpc().identity_request(
+                    crate::kernel::proto::v1::DeleteThreadRequest {
+                        thread_id: thread_id.clone(),
+                    },
+                    None,
+                ) {
+                    if let Err(status) = client.delete_thread(req).await {
+                        if status.code() != tonic::Code::NotFound {
+                            eprintln!("删除项目关联内核线程失败（{thread_id}）：{status}");
+                        }
+                    }
+                }
+            }
+        }
+    }
     let db = state.db().clone();
     let result = tokio::task::spawn_blocking(move || {
         let plan = db.delete_project(&project_id)?;

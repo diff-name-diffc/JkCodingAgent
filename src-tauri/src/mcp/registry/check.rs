@@ -19,14 +19,12 @@ use crate::mcp::transport::{
 };
 use crate::mcp::{
     McpAggregateStatus, McpScope, McpServerConfig, McpServerState, McpServerStatus, McpStatus,
-    McpToolStatus, ResolvedMcpServerConfig, ResolvedMcpTool, ResolvedMcpTransport,
+    McpToolStatus, ResolvedMcpServerConfig, ResolvedMcpTransport,
 };
 
 #[derive(Debug)]
 pub(super) struct CheckedServer {
     pub status: McpServerStatus,
-    pub resolved_config: Option<ResolvedMcpServerConfig>,
-    pub resolved_tools: Vec<ResolvedMcpTool>,
 }
 
 pub(super) async fn check_server(
@@ -47,8 +45,6 @@ pub(super) async fn check_server(
                 tool_count: 0,
                 tools: vec![],
             },
-            resolved_config: None,
-            resolved_tools: vec![],
         };
     }
 
@@ -66,26 +62,22 @@ pub(super) async fn check_server(
                     tool_count: 0,
                     tools: vec![],
                 },
-                resolved_config: None,
-                resolved_tools: vec![],
             };
         }
     };
 
-    let tools_result = list_server_tools(&resolved).await;
-    match tools_result {
+    match list_server_tools(&resolved).await {
         Ok(tools) => {
             let mut used_names = HashMap::<String, usize>::new();
-            let resolved_tools = tools
+            let public_tools = tools
                 .into_iter()
-                .map(|tool| resolve_mcp_tool(server_name, tool, &mut used_names))
-                .collect::<Vec<_>>();
-            let public_tools = resolved_tools
-                .iter()
-                .map(|tool| McpToolStatus {
-                    name: tool.original_name.clone(),
-                    exposed_name: tool.canonical_name.clone(),
-                    description: tool.description.clone(),
+                .map(|tool| {
+                    let resolved = resolve_mcp_tool(server_name, tool, &mut used_names);
+                    McpToolStatus {
+                        name: resolved.original_name,
+                        exposed_name: resolved.canonical_name,
+                        description: resolved.description,
+                    }
                 })
                 .collect::<Vec<_>>();
             CheckedServer {
@@ -99,8 +91,6 @@ pub(super) async fn check_server(
                     tool_count: public_tools.len(),
                     tools: public_tools,
                 },
-                resolved_config: Some(resolved),
-                resolved_tools,
             }
         }
         Err((state, error)) => CheckedServer {
@@ -114,8 +104,6 @@ pub(super) async fn check_server(
                 tool_count: 0,
                 tools: vec![],
             },
-            resolved_config: None,
-            resolved_tools: vec![],
         },
     }
 }

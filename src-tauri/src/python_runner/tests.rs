@@ -1,6 +1,27 @@
 use super::*;
-use crate::agent::rig_ext::agents::session_workspace_dir_name;
+use crate::agent::chat_workspace::session_workspace_dir_name;
 use crate::test_util::TempDirGuard;
+
+fn bind_thread(
+    db: &DispatcherDb,
+    id: &str,
+    kind: &str,
+    category_id: &str,
+    project_id: &str,
+) -> String {
+    db.upsert_kernel_thread_binding(&crate::agent::db::KernelThreadBinding {
+        thread_id: id.to_string(),
+        kind: kind.to_string(),
+        category_id: category_id.to_string(),
+        project_id: project_id.to_string(),
+        custom_title: None,
+        cwd: String::new(),
+        created_at: "2026-01-01T00:00:00Z".to_string(),
+        updated_at: "2026-01-01T00:00:00Z".to_string(),
+    })
+    .unwrap();
+    id.to_string()
+}
 
 #[test]
 fn chat_python_inherits_category_directories_and_keeps_sessions_separate() {
@@ -17,17 +38,13 @@ fn chat_python_inherits_category_directories_and_keeps_sessions_separate() {
     ];
     db.save_chat_category_agent_configs(&[config.clone()])
         .unwrap();
-    let first = db
-        .create_chat_session("first", Some(&config.category_id))
-        .unwrap();
-    let second = db
-        .create_chat_session("second", Some(&config.category_id))
-        .unwrap();
+    let first = bind_thread(&db, "first", "chat", &config.category_id, "");
+    let second = bind_thread(&db, "second", "chat", &config.category_id, "");
     let root_dir = dir.path().join("app-data");
-    let first_workspace = workspace::resolve_chat_workspace(&db, &root_dir, &first.id)
+    let first_workspace = workspace::resolve_chat_workspace(&db, &root_dir, &first)
         .unwrap()
         .unwrap();
-    let second_workspace = workspace::resolve_chat_workspace(&db, &root_dir, &second.id)
+    let second_workspace = workspace::resolve_chat_workspace(&db, &root_dir, &second)
         .unwrap()
         .unwrap();
     assert_ne!(first_workspace.session_root, second_workspace.session_root);
@@ -44,22 +61,14 @@ fn chat_python_inherits_category_directories_and_keeps_sessions_separate() {
     );
     assert!(first_workspace
         .session_root
-        .ends_with(Path::new("plain-chat-browser").join(session_workspace_dir_name(&first.id))));
+        .ends_with(Path::new("plain-chat-browser").join(session_workspace_dir_name(&first))));
     let paths = prepare_paths(&root_dir, "run-one", Some(&first_workspace)).unwrap();
-    let prompt = build_python_agent_system_prompt(Some(&first_workspace), &paths);
-    assert!(prompt.contains("普通聊天目录规则（固定）"));
-    assert!(prompt.contains(
-        &serde_json::Value::String(project.canonicalize().unwrap().display().to_string())
-            .to_string()
-    ));
-    assert!(prompt.contains("Python 相对路径以该目录为基准"));
-    assert!(!prompt.contains("不要访问项目文件"));
     assert!(paths.run_dir.starts_with(&first_workspace.session_root));
     assert!(paths.temp_dir.as_ref().unwrap().is_dir());
     assert!(!root_dir.join("python-runner/runs").exists());
 
     std::fs::remove_dir(&artifacts).unwrap();
-    let error = workspace::resolve_chat_workspace(&db, &root_dir, &first.id).unwrap_err();
+    let error = workspace::resolve_chat_workspace(&db, &root_dir, &first).unwrap_err();
     assert!(format!("{error:#}").contains("共享工程目录不存在或无法访问"));
 }
 
@@ -67,15 +76,12 @@ fn chat_python_inherits_category_directories_and_keeps_sessions_separate() {
 fn project_python_keeps_the_original_directory_and_prompt_contract() {
     let dir = TempDirGuard::new("python-project-workspace");
     let db = DispatcherDb::new(dir.path().join("test.sqlite3")).unwrap();
-    let session = db.create_project_session("project-one", "project").unwrap();
-    let workspace = workspace::resolve_chat_workspace(&db, dir.path(), &session.id).unwrap();
+    let session = bind_thread(&db, "proj-s", "project", "", "project-one");
+    let workspace = workspace::resolve_chat_workspace(&db, dir.path(), &session).unwrap();
     assert!(workspace.is_none());
     assert!(!dir.path().join("plain-chat-browser").exists());
     let paths = prepare_paths(dir.path(), "run-one", None).unwrap();
     assert_eq!(paths.run_dir, dir.path().join("python-runner/runs/run-one"));
-    let prompt = build_python_agent_system_prompt(None, &paths);
-    assert!(prompt.ends_with("不要建议使用 shell；不要安装与错误无关的包；不要访问项目文件。"));
-    assert!(!prompt.contains("普通聊天目录规则"));
 }
 
 #[tokio::test]
@@ -122,18 +128,11 @@ async fn python_shared_directory_writer_waits_and_cancellation_releases_the_queu
 async fn assert_cleanup_while_queued_does_not_recreate_run_files(delete_session: bool) {
     let dir = TempDirGuard::new("python-cleanup-race");
     let db = DispatcherDb::new(dir.path().join("test.sqlite3")).unwrap();
-    let session = db.create_chat_session("queued python", None).unwrap();
-    let message = db
-        .add_visible_message_from_segments(
-            &session.id,
-            "assistant",
-            crate::agent::db::content::content_to_segments_json("print(1)"),
-        )
-        .unwrap();
+    let session_id = bind_thread(&db, "queued-python", "chat", "tech", "");
     let record = PythonCodeRunRecord {
         run_id: Uuid::new_v4().to_string(),
-        workspace_id: session.id.clone(),
-        message_id: message.id,
+        workspace_id: session_id.clone(),
+        message_id: "item-1".to_string(),
         code_block_index: 0,
         code_hash: code_hash("print(1)"),
         code: "print(1)".to_string(),
@@ -149,7 +148,7 @@ async fn assert_cleanup_while_queued_does_not_recreate_run_files(delete_session:
     };
     db.upsert_python_code_run(&record).unwrap();
     let root = dir.path().join("app-data");
-    let chat = workspace::resolve_chat_workspace(&db, &root, &session.id)
+    let chat = workspace::resolve_chat_workspace(&db, &root, &session_id)
         .unwrap()
         .unwrap();
     assert!(!chat.session_root.exists(), "解析不得在租约前创建会话目录");
@@ -164,9 +163,10 @@ async fn assert_cleanup_while_queued_does_not_recreate_run_files(delete_session:
         .await
         .is_err());
     if delete_session {
-        db.delete_session(&session.id).unwrap();
+        db.delete_kernel_thread_binding(&session_id).unwrap();
     } else {
-        db.clear_messages(&session.id).unwrap();
+        db.clear_python_code_run(&session_id, &record.message_id, 0)
+            .unwrap();
     }
     drop(cleanup_lease);
     let _run_lease = timeout(Duration::from_secs(1), waiting.as_mut())
@@ -179,13 +179,13 @@ async fn assert_cleanup_while_queued_does_not_recreate_run_files(delete_session:
     assert!(!root.join("python-runner").exists());
     assert!(!persist_existing_run_record(&db, &record).await.unwrap());
     assert!(db
-        .list_python_code_runs(&session.id, None)
+        .list_python_code_runs(&session_id, None)
         .unwrap()
         .is_empty());
 }
 
 #[tokio::test]
-async fn clearing_messages_while_python_waits_prevents_run_files_and_ghost_updates() {
+async fn clearing_python_result_while_python_waits_prevents_run_files_and_ghost_updates() {
     assert_cleanup_while_queued_does_not_recreate_run_files(false).await;
 }
 

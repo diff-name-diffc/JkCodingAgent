@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type { ModelCategory, Project } from "../types";
 import { SessionPanel } from "./SessionPanel";
 import { PanelLeftOpen } from "lucide-react";
@@ -8,12 +8,10 @@ import { StatusDockBar } from "./shell/StatusDockBar";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useProjectPanels } from "../hooks/useProjectPanels";
 import { useBrowserSessionLinkNav } from "../hooks/useBrowserSessionDock";
-import { useWorkflowTabSync } from "../hooks/useWorkflowTabSync";
 import { useWorkspaceBudget } from "../hooks/useWorkspaceBudget";
 import { useGlobalShortcuts } from "../hooks/use-global-shortcuts";
 import type { ShortcutBinding } from "../lib/keyboard-bindings";
 import { selectWorkspacePrefs, useWorkspaceStore } from "../stores/workspace-store";
-import { editorFitsBesideSession } from "./project/workspace-budget";
 import { CONTEXT_TABS, type WorkspacePrefs } from "./project/workspace-prefs";
 import {
   TERMINAL_DOCK_CLOSED,
@@ -159,42 +157,7 @@ export function ProjectPage({
     setActiveSessionId(sessionId);
   }, []);
 
-  // 工作流意图 → 主区标签同步（UI-13）：store 的 workflowPanel 是打开意图，
-  // 标签是渲染真值；关标签时按会话+计划匹配清除意图。
-  // 放不下双栏时让出会话栏，否则标签写进状态后编辑区仍被会话挡住，点击像没反应。
-  // openSeq 去重：还原会话后，回调身份变化不能把会话再抢走。
-  const handledWorkflowOpen = useRef(0);
-  const revealWorkflowPane = useCallback(
-    (openSeq: number) => {
-      if (handledWorkflowOpen.current === openSeq) return;
-      handledWorkflowOpen.current = openSeq;
-      const fits = editorFitsBesideSession({
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
-        navOpen: !sessionSidebarCollapsed,
-        navWidthPref: contextNavWidth,
-        terminalOpen: terminalDock.visible,
-        terminalHeightPref: terminalHeight,
-        editorRatioPref: editorPaneRatio,
-      });
-      if (!fits) setSessionWorkbenchVisible(false);
-    },
-    [
-      contextNavWidth,
-      editorPaneRatio,
-      sessionSidebarCollapsed,
-      terminalDock.visible,
-      terminalHeight,
-    ],
-  );
-  const { closeWorkflowTab } = useWorkflowTabSync({
-    activeSessionId,
-    editorTabs: panels.editorTabs,
-    onOpenWorkflowTab: panels.handleOpenWorkflowTab,
-    onCloseWorkflowTab: panels.handleCloseWorkflowTab,
-    onWorkflowOpenRequest: revealWorkflowPane,
-  });
-  // 扩大/还原主区：收起/恢复会话 pane（工作流与浏览器标签共用，切换不触发重跑）。
+  // 扩大/还原主区：收起/恢复会话 pane（浏览器标签等共用，切换不触发重跑）。
   const handleExpandMainArea = useCallback(() => {
     setSessionWorkbenchVisible((visible) => !visible);
   }, []);
@@ -328,7 +291,6 @@ export function ProjectPage({
       budget={budget}
       editorPaneRatio={editorPaneRatio}
       onEditorPaneRatioChange={setEditorPaneRatio}
-      onCloseWorkflowTab={closeWorkflowTab}
       onExpandMainArea={handleExpandMainArea}
     />
   );

@@ -1,28 +1,11 @@
-use anyhow::{anyhow, Context, Result};
-use reqwest::Client;
+use anyhow::Result;
 use serde_json::Value;
 
-use super::db::content::{segments_to_plain_text, try_parse_segments_json, ContentSegment};
 use super::db::{
-    AgentContext, AhaSettingsV2, ChatCategory, ChatCategoryAgentConfig, ChatSessionRecord,
-    DispatcherDb, DispatcherMessageRecord, DispatcherModelConfig, DispatcherSessionKind,
-    DispatcherSessionTokenUsageRecord, DispatcherSessionTokenUsageSource,
-    DispatcherToolArtifactRecord, DispatcherToolRunRecord, KeywordAction, ProjectSessionRecord,
-    SessionCreatedRecord, SessionPage, SessionSearchResult,
+    AhaSettingsV2, ChatCategory, ChatCategoryAgentConfig, DispatcherDb, DispatcherModelConfig,
 };
-
-use super::rig_ext::summary::{
-    fallback_session_title, parse_keyword_actions, summarize_session_keywords,
-    summarize_session_title, SessionTitleMessage,
-};
-use super::state::{DispatcherState, GenerationGuard};
-use super::sub_agent::db::ToolInfo;
-use crate::agent::db::{ChatMessageContentPart, ChatMessageImageSource};
-use crate::agent::rig_ext::events::AgentTurn;
-use crate::browser::BrowserManager;
+use super::state::DispatcherState;
 use crate::shared::error::format_anyhow_error;
-use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter};
 
 async fn run_dispatcher_db<T, F>(operation: &'static str, f: F) -> Result<T, String>
 where
@@ -35,18 +18,8 @@ where
         .map_err(|error| format_anyhow_error(&error))
 }
 
-mod session_metadata;
-#[cfg(test)]
-use session_metadata::latest_qa_pair;
-use session_metadata::{spawn_session_keywords_update, spawn_session_title_update};
-pub(crate) mod architecture_commands;
 pub(crate) mod category_commands;
-mod chat_cleanup;
 pub(crate) mod chat_uploads;
 pub(crate) mod chat_workspace_commands;
-pub(crate) mod confirm_commands;
-pub(crate) mod message_commands;
 pub(crate) mod model_commands;
-pub(crate) mod run_commands;
-pub(crate) mod session_commands;
 pub(crate) mod settings_commands;

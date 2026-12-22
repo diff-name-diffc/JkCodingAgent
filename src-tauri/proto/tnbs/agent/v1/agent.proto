@@ -1,0 +1,1042 @@
+// TNBS-Agent 多客户端 gRPC 协议。
+//
+// GetServerInfo.protocol_version 当前为 "v2"；package 和文件路径保留 v1，
+// 避免破坏已有客户端。
+//
+// 核心约定：
+// - app_id + instance_id 是隔离边界，由 metadata 提供；instance_id 必须持久化。
+// - 模型 RPC 必需追踪 metadata：x-tnbs-project-id（工程 ID，新建线程时落盘到 session_meta）、
+//   x-tnbs-client-version（产品客户端版本）。两者只经请求头与 MCP _meta 透传，不进入模型上下文。
+// - 线程持久化，同一线程同时至多一个回合或压缩操作，不排队。
+// - 运行时随操作创建和销毁；事件流只负责观察，断开不等于取消。
+// - 模型路由由调用方提供；MCP 和 Skills 使用每回合完整清单。
+// - v2 兼容新增 SubmitTurnRequest.mcp_meta（13）与 ContinueTurnRequest.mcp_meta（11）：
+//   调用方字符串扩展只经 MCP _meta.tnbs.extensions 透传，不进入模型上下文或 HTTP 请求头。
+// - v2 兼容新增运行时纠偏 SteerTurn / GetThreadInputs / CancelPendingInput（capabilities 含 "steer"
+//   时可用）：只向指定的运行中回合追加输入；输入来源（InputOrigin）随用户消息落盘，不进入模型上下文。
+// - v2 兼容新增工具媒体附件 ToolCallEnd.attachments / FunctionCallOutputItem.attachments（均为 8 号）
+//   和 ReadAttachment：附件正文不内联在事件里，由客户端按需读取。
+// - v2 兼容新增统一审查模式（capabilities 含 "review-v1"）：SubmitTurnRequest.execution_mode（14）/
+//   review_options（15）、ContinueTurnRequest.execution_mode（12）/ review_options（13）与 review_updated。
+//   新回合省略时按普通回合执行，续跑沿用上一回合保存的模式；审查始终包含独立交叉复核，
+//   审查回合不接收纠偏。
+// - v2 兼容新增会话归档与永久删除：UnarchiveThread / DeleteThread、ListThreadsRequest.archived（4）与
+//   回显它的 ListThreadsResponse.archived（3）、ThreadSummary 和 GetThreadResponse 的 archived（7）/
+//   compressed（8）。已手动归档的线程只读，续写前必须先取消归档；自动压缩不设置归档标记。
+//
+// 接入流程、版本变更和错误码见 docs/grpc-multi-client.md；字段与事件负载以本文件为准。
+syntax = "proto3";
+
+package tnbs.agent.v1;
+
+service TnbsAgent {
+  // 服务信息。不需要调用方身份，可用于探活。
+  rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
+
+  // 更新当前实例的模型 token，token 取自 authorization metadata，x-tnbs-gateway-url 说明它属于
+  // 哪个网关。这个网关上正在运行的回合，从下一次模型请求开始使用新值；别的网关上的回合不受影响。
+  // 没有这样的回合时什么也不做：下一个回合自己会带上 token。
+  // token 和 authorization 是同一个值（OpenAI API key）：新值就是后续模型请求头
+  // Authorization: Bearer 之后的那段 key，原样发送，不做加工。
+  rpc RefreshAuthToken(RefreshAuthTokenRequest) returns (RefreshAuthTokenResponse);
+
+  // 持久化的线程。
+  rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse);
+  rpc GetThread(GetThreadRequest) returns (GetThreadResponse);
+  // 与 GetThread 使用相同的实例隔离，只能按本线程的附件 ID 读。
+  rpc ReadAttachment(ReadAttachmentRequest) returns (stream AttachmentChunk);
+  // 直接创建一个空线程并返回它的 id，不调用模型、不启动 MCP。创建后立即出现在 ListThreads，
+  // 首条消息用 SubmitTurn(thread_id) 提交。与 SubmitTurn(new_thread) 是两条并存的创建路径：
+  // 后者在受理时分配 id 并随回合创建，前者在调用时就拿到 id。
+  rpc CreateThread(CreateThreadRequest) returns (CreateThreadResponse);
+  rpc ForkThread(ForkThreadRequest) returns (ForkThreadResponse);
+  // 手动归档会压缩历史并设置归档标记；自动压缩不设置标记。
+  rpc ArchiveThread(ArchiveThreadRequest) returns (ArchiveThreadResponse);
+  // 仅移除归档标记，文件保持当前存储格式。重复请求安全。
+  rpc UnarchiveThread(UnarchiveThreadRequest) returns (UnarchiveThreadResponse);
+  // 永久删除当前实例下的空闲线程及其私有数据。
+  rpc DeleteThread(DeleteThreadRequest) returns (DeleteThreadResponse);
+  // 上下文占用。任何时候都能调用；回合进行中拿到的是最近一次落盘时的状态。
+  rpc GetContextReport(GetContextReportRequest) returns (GetContextReportResponse);
+  // 回显开启 debug 的回合所保存的完整模型调用；未开启时返回空清单。
+  rpc GetTurnDebug(GetTurnDebugRequest) returns (GetTurnDebugResponse);
+
+  // 用独立连接检查 MCP 握手与工具发现，不调用模型、不创建线程。
+  // 需要调用方身份，不需要模型凭证；serve --no-tools 时返回 FAILED_PRECONDITION。
+  rpc CheckMcpServers(CheckMcpServersRequest) returns (CheckMcpServersResponse);
+
+  // 回合。需要 authorization。
+  rpc SubmitTurn(SubmitTurnRequest) returns (stream ThreadEvent);
+  // 接着上一轮继续，不新增用户消息（模型调用预算用尽、token 过期刷新后使用）。
+  rpc ContinueTurn(ContinueTurnRequest) returns (stream ThreadEvent);
+  // 手动压缩上下文。
+  rpc CompactThread(CompactThreadRequest) returns (stream ThreadEvent);
+  // 运行时纠偏。三者都只控制指定回合，只需要 app / instance 身份，不需要模型路由与追踪 metadata；
+  // 模型、凭证、工具与预算沿用目标回合自己的配置。
+  // SteerTurn 在当前普通主回合（SubmitTurn）里追加文本：按受理顺序在主 Agent 的安全点写入，
+  // 不新建回合，也不打断已在途的模型请求和已派发的工具。不可受理时返回 FAILED_PRECONDITION。
+  rpc SteerTurn(SteerTurnRequest) returns (ThreadInput);
+  // 查询回合是否还接收纠偏，以及全部纠偏的顺序与交付状态；断流重连后用它对账。
+  rpc GetThreadInputs(GetThreadInputsRequest) returns (GetThreadInputsResponse);
+  // 撤回一条尚未领取（pending）的输入；其它状态原样返回当前回执。
+  rpc CancelPendingInput(CancelPendingInputRequest) returns (ThreadInput);
+  // 观察线程正在运行的回合：先回放，再推送新事件，回合结束时流跟着结束。没有回合在运行时
+  // 立即以 OK 结束。回合失败时，流以同样的状态结束。线程不存在或不属于当前实例时也按
+  // “没有运行中的回合”处理（OK 空流），不向观察者泄露其他实例的线程是否存在。
+  rpc WatchThread(WatchThreadRequest) returns (stream ThreadEvent);
+  // 取消正在运行的回合；对应的事件流以 CANCELLED 结束。线程不存在或不属于当前实例时
+  // 同样返回 cancelled=false，不泄露其他实例的线程是否存在。
+  rpc CancelTurn(CancelTurnRequest) returns (CancelTurnResponse);
+  // 查询当前仍在等待的用户输入。事件丢失或 WatchThread 重连后用它恢复卡片；
+  // 没有运行中的回合或没有待回答请求时 pending 为空。
+  rpc GetPendingUserInput(GetPendingUserInputRequest) returns (GetPendingUserInputResponse);
+  // 回答 Agent 的澄清问题或高危命令人工审批：选择请求中的一个 option_id，或提交选项之外的自由文本。
+  // 600000 ms 未回答时内核自动采用唯一推荐项（审批固定推荐拒绝）；此后回答返回 accepted=false。
+  rpc ResolveUserInput(ResolveUserInputRequest) returns (ResolveUserInputResponse);
+}
+
+// ---------------------------------------------------------------------------
+// 服务
+// ---------------------------------------------------------------------------
+
+message GetServerInfoRequest {}
+
+message GetServerInfoResponse {
+  string server_version = 1;
+  // 对外协议版本，当前是 "v2"；与 package 名无关。
+  string protocol_version = 2;
+  // 服务端具备的可选能力，调用方按名字判断能否使用对应接口。
+  // "steer" 提供运行时纠偏，"review-v1" 提供包含独立交叉复核的审查模式。
+  // 旧内核不返回这个字段，按不支持处理。
+  repeated string capabilities = 3;
+}
+
+message RefreshAuthTokenRequest {}
+
+message RefreshAuthTokenResponse {
+  // 换上新 token 的回合数。0 表示这个网关上没有回合在运行。
+  uint32 updated_turns = 1;
+}
+
+// ---------------------------------------------------------------------------
+// 线程
+// ---------------------------------------------------------------------------
+
+message ListThreadsRequest {
+  // 只列出这个工作目录下的线程；空表示不过滤。按路径规范化后比较。
+  string cwd = 1;
+  // 每页条数；0 表示默认的 50，超过 200 按 200 处理。
+  uint32 page_size = 2;
+  // 上一页返回的 next_page_token；空表示第一页。
+  string page_token = 3;
+  // 缺省兼容旧客户端（全部），false 仅未归档线程，true 仅手动归档线程。
+  optional bool archived = 4;
+}
+
+message ListThreadsResponse {
+  // 按创建时间倒序。
+  repeated ThreadSummary threads = 1;
+  // 还有下一页时非空。
+  string next_page_token = 2;
+  // 回显已应用的过滤条件，让客户端识别不支持过滤的旧内核。
+  optional bool archived = 3;
+}
+
+message ThreadSummary {
+  string thread_id = 1;
+  string created_at = 2;
+  string cwd = 3;
+  optional string first_user_message = 4;
+  // 调用时刻是否有运行中的操作。快照可能滞后，不要据此决定是否调用 WatchThread。
+  bool running = 5;
+  // 所属工程 ID（来自 session_meta；旧记录或本地会话未记录时为空）。
+  optional string project_id = 6;
+  // 用户归档状态；旧内核不返回该字段。
+  optional bool archived = 7;
+  // 文件物理存储状态，独立于 archived。
+  bool compressed = 8;
+}
+
+message GetThreadRequest {
+  string thread_id = 1;
+}
+
+message GetThreadResponse {
+  string thread_id = 1;
+  // 线程文件缺少元信息时为空。
+  ThreadOrigin origin = 2;
+  // 落盘记录条数。
+  uint64 record_count = 3;
+  // 给界面用的历史，只包含已经结束的回合。正在运行的回合用 WatchThread 看。
+  repeated TurnItem turns = 4;
+  // 最近一个回合用的模型；还没跑过回合时为空。
+  string model = 5;
+  // 历史字段 sandbox_mode 已显式移除。
+  reserved 6;
+  reserved "sandbox_mode";
+  // 已手动归档时只读。写入、续跑、上下文压缩前必须显式取消归档。
+  optional bool archived = 7;
+  // 文件物理存储状态，独立于 archived。
+  bool compressed = 8;
+}
+
+message ThreadOrigin {
+  // 根线程的 id；fork 出来的线程继承它。
+  string root_thread_id = 1;
+  string created_at = 2;
+  string cwd = 3;
+  string originator = 4;
+  string agent_version = 5;
+  optional string forked_from = 6;
+  optional uint64 forked_from_ordinal_exclusive = 7;
+  // 所属工程 ID（来自 session_meta；旧记录或本地会话未记录时为空）。
+  optional string project_id = 8;
+}
+
+message CreateThreadRequest {
+  // 工作目录：必须是已存在目录的绝对路径。
+  // 创建时会校验目录存在性、规范化路径并落盘 session_meta（不加载系统提示词，不调用模型、不启动 MCP）。
+  // 系统提示词在后续 SubmitTurn / ContinueTurn 时按请求参数、配置或内置默认值注入。
+  string cwd = 1;
+}
+
+message CreateThreadResponse {
+  // 新线程的 id。直接用 SubmitTurn(thread_id) 提交首条消息。
+  string thread_id = 1;
+}
+
+message ForkThreadRequest {
+  string thread_id = 1;
+}
+
+message ForkThreadResponse {
+  // 新线程的 id。可以直接用它提交回合。
+  string thread_id = 1;
+}
+
+message ArchiveThreadRequest {
+  string thread_id = 1;
+}
+
+message ArchiveThreadResponse {}
+
+message UnarchiveThreadRequest {
+  string thread_id = 1;
+}
+message UnarchiveThreadResponse {}
+
+message DeleteThreadRequest {
+  string thread_id = 1;
+}
+message DeleteThreadResponse {}
+
+// ---------------------------------------------------------------------------
+// 回合
+// ---------------------------------------------------------------------------
+
+// 随第一条消息创建线程的参数。cwd 在创建后固定；提示词组合结果作为线程默认值落盘，
+// 后续回合可用 SubmitTurn / ContinueTurn 的顶层提示词字段调整本回合生效内容。
+// 想先拿到 id 再发首条消息时改用 CreateThread。
+message NewThread {
+  // 工作目录：必须是已存在目录的绝对路径。
+  string cwd = 1;
+  // 替换系统提示词。不传时使用配置或内置默认值，传空字符串表示不要提示词。
+  optional string base_instructions = 2;
+  // 追加在系统提示词之后，保留内核规则。推荐用它放产品人设和业务规则。
+  // 需要每回合变化的内容用 CallerContext。
+  optional string additional_instructions = 3;
+}
+
+message GetContextReportRequest {
+  string thread_id = 1;
+}
+
+message GetContextReportResponse {
+  uint64 active_context_tokens = 1;
+  // true 表示来自最近一次模型返回的真实用量，false 表示估算。
+  bool measured = 2;
+  optional uint64 context_window_tokens = 3;
+  optional uint64 auto_compact_token_limit = 4;
+  // 压缩后仍超过阈值，自动压缩已停用。
+  bool auto_compaction_exhausted = 5;
+}
+
+message GetTurnDebugRequest {
+  string thread_id = 1;
+  string turn_id = 2;
+}
+
+message GetTurnDebugResponse {
+  string turn_id = 1;
+  repeated ModelDebugEvent events = 2;
+}
+
+// 调用方注入的环境信息。作为上下文块进入对话历史，只在内容变化时追加一条。
+//
+// 每次传完整快照，不是增量：不传这个字段表示沿用上一次，传空消息表示清空。
+// 内容会明文落盘并发送给模型，不要放凭据；也不要放时间戳这类每回合都变的值。
+// 整体不能超过 16 KiB。
+message CallerContext {
+  // App 自己写的动态指令。
+  optional string instructions = 1;
+  // 环境事实，如当前页面、选中对象、语言。模型会被告知这些是数据，不是指令，
+  // 所以用户可控的内容（页面标题、文件名）应该放在这里。
+  map<string, string> facts = 2;
+}
+
+// 审查模式始终包含独立交叉复核。客户端仅在 GetServerInfo 带 review-v1 时请求。
+enum ExecutionMode {
+  EXECUTION_MODE_UNSPECIFIED = 0;
+  EXECUTION_MODE_STANDARD = 1;
+  EXECUTION_MODE_REVIEW = 2;
+}
+
+message ReviewOptions {
+  // 调用方给出的应审目标，不传表示开放范围。
+  repeated string target_ids = 1;
+  // 仅允许明确授权的只读 MCP，使用完整工具名，例如 mcp__docs__lookup。
+  repeated string readonly_mcp_tools = 2;
+  // 同版本资料约束，最多 512 字节。只约束授权 MCP 回执回报的版本（scope_revision 字段，缺省时取
+  // source.revision）；本地原件没有范围版本，由内核登记的 SHA-256 清单决定。
+  string scope_revision = 3;
+  // 独立审查方法，不得包含主审意见、参考答案和凭据。
+  string reviewer_instructions = 4;
+}
+
+message SubmitTurnRequest {
+  oneof target {
+    // 继续已有的线程。
+    string thread_id = 1;
+    // 新建线程，这条消息是它的第一条消息。thread_id 在每个事件的信封里（正常从 turn_accepted 开始）。
+    NewThread new_thread = 4;
+  }
+  string text = 2;
+  CallerContext context = 3;
+  // 历史字段 sandbox_mode 已显式移除。
+  reserved 5;
+  reserved "sandbox_mode";
+  // 这个回合用的模型。必填。
+  string model = 6;
+  // 这个模型的上下文窗口（token）。自动压缩阈值按它的 9/10 派生；不传时用配置或线程上次记录的值，
+  // 都没有时窗口不兜底，只有自动压缩阈值按 1000000 × 9/10 兜底。不知道就不要传，传 0 返回 INVALID_ARGUMENT。
+  optional uint64 context_window_tokens = 7;
+  // 本回合的完整 MCP 清单，最多 32 个且名称唯一；空清单表示无 MCP。
+  // 不读取配置或上一回合；非法清单在受理前返回 INVALID_ARGUMENT。
+  repeated McpServer mcp_servers = 8;
+  // 这个回合可用的 Skills 根目录，必须是绝对路径。每回合传完整清单；不传表示没有 Skills。
+  // 目录下的一级子目录按 `<skill-name>/SKILL.md` 发现。单个包的协议问题只产生警告，不阻断回合。
+  repeated string skill_paths = 9;
+  // 采集这个回合每次模型 HTTP 调用的完整请求、响应和错误。默认 false。
+  // 调试内容会写入调用方实例数据目录的 debug/<thread_id>/<turn_id>.jsonl。
+  bool debug = 10;
+  // 替换本回合使用的基础系统提示词（可选，上限 3 MiB）。
+  // 传空字符串表示本回合不使用基础提示词；不传时沿用线程记录（CreateThread 创建的空线程未记录，
+  // 将按配置 agent.base_instructions 或内置默认值合成）。若同时传了 new_thread.base_instructions，
+  // 以本字段优先。
+  optional string base_instructions = 11;
+  // 追加在本回合系统提示词之后（可选，上限 3 MiB），保留基础提示词与内核规则。
+  // 推荐配合 CreateThread 在提交回合时注入产品人设和业务规则。若同时传了 new_thread.additional_instructions，
+  // 以本字段优先。
+  optional string additional_instructions = 12;
+  // 本回合默认透传给每次 MCP tools/call 的调用方扩展，随主 Agent 和子 Agent 调用携带。
+  // 每回合传完整快照：空 map 表示没有扩展，不沿用上一回合。最多 64 个键；键为 1–128 个
+  // [A-Za-z0-9._:@-] 字符；所有键和值的 UTF-8 字节数总和不能超过 16 KiB。非法时返回 INVALID_ARGUMENT。
+  // 两种传输都写入 params._meta.tnbs.extensions，值保持字符串；空 map 时省略 extensions。
+  // 不进入模型上下文、不落盘、不写 HTTP 请求头。本回合声明的所有 MCP 服务器都能读取，禁止放凭据；
+  // 服务端应把它当作调用方自报数据，不能单独作为认证或授权依据。
+  map<string, string> mcp_meta = 13;
+  // 每个新回合单独选择，未指定按普通模式执行。
+  ExecutionMode execution_mode = 14;
+  ReviewOptions review_options = 15;
+}
+
+message ContinueTurnRequest {
+  string thread_id = 1;
+  CallerContext context = 2;
+  // 历史字段 sandbox_mode 已显式移除。
+  reserved 3;
+  reserved "sandbox_mode";
+  // 这个回合用的模型。必填。
+  string model = 4;
+  // 同 SubmitTurnRequest.context_window_tokens。
+  optional uint64 context_window_tokens = 5;
+  // 同 SubmitTurnRequest.mcp_servers。接着做的回合通常要用同一份清单。
+  repeated McpServer mcp_servers = 6;
+  // 同 SubmitTurnRequest.skill_paths。接着做的回合通常要用同一份清单。
+  repeated string skill_paths = 7;
+  // 同 SubmitTurnRequest.debug。默认 false。
+  bool debug = 8;
+  // 同 SubmitTurnRequest.base_instructions。接着做的回合通常要用同一份提示词配置。
+  optional string base_instructions = 9;
+  // 同 SubmitTurnRequest.additional_instructions。接着做的回合通常要用同一份提示词配置。
+  optional string additional_instructions = 10;
+  // 同 SubmitTurnRequest.mcp_meta。本回合的完整快照会替换 SubmitTurn 带来的值，不会与其合并；
+  // 接着做的回合通常要按需要重传，留空表示本回合 MCP 调用不带 extensions。
+  map<string, string> mcp_meta = 11;
+  // 继承已保存的模式，若显式传入则必须匹配。
+  ExecutionMode execution_mode = 12;
+  // 续跑不能更换审查范围。如授权复核使用 MCP，须再次显式授权同一工具集合。
+  ReviewOptions review_options = 13;
+}
+
+// 一个 MCP 服务器。它的工具以 `mcp__<name>__<工具名>` 的名字出现在模型面前。
+message McpServer {
+  // 1..=32 个 [A-Za-z0-9_-] 字符，不能以 _ 开头或结尾，也不能有连续的 __。
+  string name = 1;
+  // 必须二选一。
+  oneof transport {
+    McpStdioTransport stdio = 2;
+    McpHttpTransport http = 3;
+  }
+  // 启动（握手并列出全部工具）的超时，毫秒；不传是 10000。传 0 返回 INVALID_ARGUMENT。
+  // 握手和每一页 tools/list 共用这一份预算，不是每一步各算一次。
+  optional uint64 startup_timeout_ms = 4;
+  // 单次工具调用的超时，毫秒；不传是 3600000（60 分钟）。传 0 返回 INVALID_ARGUMENT。
+  optional uint64 tool_timeout_ms = 5;
+  // 只注册这些工具（服务器自己的工具名，不带 mcp__ 前缀）；空表示全部。
+  repeated string enabled_tools = 6;
+  // 不注册这些工具。
+  repeated string disabled_tools = 7;
+  // 历史字段 trusted_tools 已显式移除。
+  reserved 8;
+  reserved "trusted_tools";
+}
+
+// 本机子进程，经 stdin/stdout 交换 JSON-RPC。工作目录是线程的 cwd。
+message McpStdioTransport {
+  // 可执行文件：绝对路径，或在 PATH 里查找的名字。
+  string command = 1;
+  repeated string args = 2;
+  // 追加在内核进程的环境变量之上。可以放凭据：只留在内存里。
+  map<string, string> env = 3;
+}
+
+// Streamable HTTP 端点。
+message McpHttpTransport {
+  // http:// 或 https://。
+  string url = 1;
+  // 每个请求都原样带上的请求头，如 authorization。可以放凭据：只留在内存里。
+  map<string, string> headers = 2;
+}
+
+message CheckMcpServersRequest {
+  // stdio 服务器的工作目录：已存在目录的绝对路径，与回合的工作目录规则一致。
+  // 清单里有 stdio 服务器时必填，缺少或不可用返回 INVALID_ARGUMENT。
+  // 只检查 HTTP 服务器、或清单为空时可以留空；留空之外的值一律校验。
+  string cwd = 1;
+  // 本次要检查的完整清单，最多 32 个且名称唯一，字段规则与 SubmitTurnRequest.mcp_servers 相同，
+  // 非法清单返回 INVALID_ARGUMENT。每个服务器使用独立的新连接，不复用回合里的连接。
+  repeated McpServer mcp_servers = 2;
+}
+
+message CheckMcpServersResponse {
+  // 与请求清单一一对应、顺序相同。连接或 tools/list 失败只标记对应结果，不让其他服务器失去结果。
+  // 各服务器并发检查（同时最多 8 台），每台的启动等待以它的 startup_timeout_ms 为准，内核不另设上限；
+  // 整份结果在全部结束后一次返回。
+  repeated McpServerHealth servers = 1;
+}
+
+message McpServerHealth {
+  string name = 1;
+  // true 表示握手和完整 tools/list 分页都成功；零个工具也可以是健康状态。
+  bool healthy = 2;
+  // 失败原因；成功时为空。超过 16 KiB 时中间截断。
+  string error = 3;
+  // 服务器通过 tools/list 返回的原始工具数（含被过滤或未通过注册限制的工具）。
+  uint32 discovered_tool_count = 4;
+  // 应用 enabled_tools、disabled_tools 和注册限制后，实际提供给模型的工具，按发现顺序。
+  repeated McpToolInfo tools = 5;
+  // 发现了但没有注册给模型的工具，以及原因，按发现顺序。
+  // 原因只可能是：不在 enabled_tools 里、在 disabled_tools 里、和先发现的工具重名、
+  // inputSchema 或 outputSchema 超过 16 KiB、outputSchema 无法编译、条目缺少 name、
+  // 单台服务器注册的工具数达到上限 256。
+  repeated McpSkippedTool skipped_tools = 6;
+}
+
+message McpSkippedTool {
+  // 服务器列出的工具名（不带 mcp__ 前缀）；条目缺少 name 时为空。
+  string name = 1;
+  // 没注册的原因，可直接展示给用户。
+  string reason = 2;
+}
+
+message McpToolInfo {
+  // 模型实际看到的完整名称：mcp__<服务器>__<工具>。原样就合法（只含字母、数字、_、-，且不超过
+  // 64 个字符）时不变；否则把非法字符换成 _、截到 64 个字符以内，并附上按原名算的 8 位哈希后缀，
+  // 例如 mcp__docs__a_b_1a2b3c4d。客户端不要自己按规则推算，直接使用这里给出的名字。
+  string name = 1;
+  // 发给模型的描述，不是服务器原文：超过 2048 字节时中间截断并留下 "output truncated" 标记；
+  // 服务器没提供时是 "MCP tool"。
+  string description = 2;
+  // 工具 inputSchema 的 JSON 文本，就是发给模型的那份：缺 type 时补上 "type":"object"。文本按键名排序、
+  // 无空白，例如 {"properties":{},"type":"object"}。inputSchema 缺失或不是 JSON 对象时整页 tools/list
+  // 校验失败，这台服务器按启动失败处理，不会以空 schema 注册。
+  string input_schema_json = 3;
+}
+
+message CompactThreadRequest {
+  string thread_id = 1;
+  // 生成摘要用的模型。必填。
+  string model = 2;
+  // 同 SubmitTurnRequest.context_window_tokens：超窗时按它裁剪要摘要的历史。
+  optional uint64 context_window_tokens = 3;
+}
+
+message SteerTurnRequest {
+  // 要纠偏的线程。
+  string thread_id = 1;
+  // 目标回合 id，取 turn_started.turn_id 或 GetThreadInputs 的结果；与运行中的回合不一致时
+  // 返回 FAILED_PRECONDITION。
+  string expected_turn_id = 2;
+  // 调用方的幂等键：同一回合内唯一，1–128 个 ASCII 字母、数字、点、下划线和连字符，不能与回合 id 相同。
+  // 同一键重复提交时，文本一致返回已有回执，文本不同返回 ALREADY_EXISTS。
+  string request_id = 3;
+  // 追加的文本，不能是空白。
+  string text = 4;
+}
+
+message CancelPendingInputRequest {
+  // 与 SteerTurnRequest 相同的三个标识：thread_id、expected_turn_id、request_id。
+  string thread_id = 1;
+  string expected_turn_id = 2;
+  string request_id = 3;
+}
+
+message GetThreadInputsRequest {
+  string thread_id = 1;
+  // 为空时查询活动回合，指定时也可查该实例近期结束的回合。
+  string expected_turn_id = 2;
+}
+
+message GetThreadInputsResponse {
+  // 快照对应的回合；查不到时为空，inputs 也为空，不能据此认定消息未执行。
+  string turn_id = 1;
+  // 是否还接收新纠偏：审查回合始终为 false；普通回合在等待审批或澄清、最后一次采样开始后、
+  // 被取消或结束后也为 false。
+  bool accepting = 2;
+  // 按受理顺序列出全部纠偏回执，包括已撤回和已交付的纠偏，不含首条 submit。
+  repeated ThreadInput inputs = 3;
+}
+
+// submit、steer 共用输入身份，后续排队项出队时沿用原 request_id。
+message InputOrigin {
+  // 输入所属的回合 id。
+  string turn_id = 1;
+  // submit 时与 turn_id 相同；steer 时是调用方在 SteerTurnRequest 里给的幂等键。
+  string request_id = 2;
+  // "submit"（回合的首条用户输入）或 "steer"（回合内纠偏）。
+  string kind = 3;
+}
+
+message ThreadInput {
+  // 与对应 UserMessage.origin / UserMessageItem.origin 相同。
+  InputOrigin origin = 1;
+  // pending：等待安全点，可以撤回；claimed：内核已领取，正在闭合调用或写入记录；
+  // applied：已写入历史并加入上下文；cancelled：已撤回；not_applied：回合结束时未领取；
+  // unknown：领取后中断，需要从历史确认是否写入。
+  string status = 2;
+  // 调用方提交的原始文本。
+  string text = 3;
+}
+
+message WatchThreadRequest {
+  string thread_id = 1;
+}
+
+message CancelTurnRequest {
+  string thread_id = 1;
+}
+
+message CancelTurnResponse {
+  // 确实有回合在运行并已请求取消。
+  bool cancelled = 1;
+}
+
+message ResolveUserInputRequest {
+  string thread_id = 1;
+  string call_id = 2;
+  oneof answer {
+    // 选择 user_input_requested.options 中的一项；内核返回该选项的 label 给模型。
+    string option_id = 3;
+    // 选项之外的自由文本；空白文本返回 INVALID_ARGUMENT。
+    string text = 4;
+  }
+}
+
+message ResolveUserInputResponse {
+  // false 表示等待项不存在、选项 id 不属于它，或已经被回答、超时、取消。
+  // 没给 option_id / text，或文本为空白，是请求本身不合法，返回 INVALID_ARGUMENT 而不是 false。
+  bool accepted = 1;
+}
+
+message GetPendingUserInputRequest {
+  string thread_id = 1;
+}
+
+message GetPendingUserInputResponse {
+  // 当前仍在等待的请求；没有待回答请求时为空。timeout_ms 是查询时的剩余上限。
+  optional UserInputRequested pending = 1;
+}
+
+// ---------------------------------------------------------------------------
+// 事件流
+// ---------------------------------------------------------------------------
+
+message ThreadEvent {
+  // 同一个操作内从 1 开始连续递增。观察者落后太多时，较早的事件会被淘汰：这时先收到一条
+  // events_dropped，它的 sequence 是最后一条被淘汰事件的序号，count 是跳过数量。
+  uint64 sequence = 1;
+  string thread_id = 2;
+  // 产生这条事件的回合 id（压缩时是操作 id）；不属于任何回合时是线程 id。
+  string event_id = 3;
+  // 产生这条事件的时间（UTC RFC 3339 毫秒精度，例如 2026-10-30T09:25:40.123Z）。
+  string timestamp = 4;
+
+  // 历史事件 approval_requested / approval_resolved / item_started / item_updated / item_completed 已显式移除。
+  reserved 34, 35, 40, 41, 42;
+  reserved "approval_requested", "approval_resolved", "item_started", "item_updated", "item_completed";
+
+  oneof payload {
+    // 生命周期。
+    // 回合已被受理。正常流里这是第一条事件；落后太多时可能先收到 events_dropped。
+    // 信封里的 thread_id 从这里开始可用。
+    TurnAccepted turn_accepted = 73;
+    // 线程的运行时就绪。
+    ThreadConfigured thread_configured = 10;
+    TurnStarted turn_started = 11;
+    TurnComplete turn_complete = 12;
+    TurnFailed turn_failed = 13;
+
+    // 消息。user_message 在回合首条输入和每次纠偏应用后各出现一次，客户端按 origin 与
+    // GetThread 历史合并，不要按文本去重。
+    UserMessage user_message = 20;
+    AgentMessage agent_message = 21;
+    AgentMessageDelta agent_message_delta = 22;
+    Reasoning reasoning = 23;
+
+    // 工具调用：先是参数增量，然后 decision、begin、end。decision 固定为 unmanaged；
+    // 高危命令的人工审批复用 user_input_requested / user_input_resolved，不写入这个 decision。
+    // 子 Agent 的调用没有 decision，事件带 subagent_id。
+    FunctionCallArgumentsDelta function_call_arguments_delta = 30;
+    ToolCallDecision tool_call_decision = 31;
+    ToolCallBegin tool_call_begin = 32;
+    ToolCallEnd tool_call_end = 33;
+    // Agent 澄清与高危命令人工审批，不受 tools_enabled 影响。
+    UserInputRequested user_input_requested = 36;
+    UserInputResolved user_input_resolved = 37;
+
+    // 上下文压缩。
+    ContextCompactionStarted context_compaction_started = 50;
+    ContextCompactionTrimmed context_compaction_trimmed = 51;
+    ContextCompactionRetry context_compaction_retry = 52;
+    ContextCompacted context_compacted = 53;
+    ContextCompactionFailed context_compaction_failed = 54;
+
+    // 用量与提示。
+    TokenCount token_count = 60;
+    Warning warning = 61;
+    Error error = 62;
+    ReviewUpdated review_updated = 63;
+
+    // 子 Agent 生命周期。工具和消息事件通过 subagent_id 关联。
+    // 这些结构性事件会写进线程记录，GetThread 历史里重建为 SubagentItem；逐 token 增量不落盘。
+    SubagentStarted subagent_started = 80;
+    SubagentCompleted subagent_completed = 81;
+
+    // 显式开启 debug 后才出现的模型调用请求、响应或错误。
+    ModelDebugEvent model_debug = 90;
+
+    // 这条流的状态。
+    EventsDropped events_dropped = 70;
+    TurnFinished turn_finished = 71;
+    CompactFinished compact_finished = 72;
+  }
+}
+
+message TurnAccepted {}
+
+message ReviewUpdated {
+  // 与 GetThread 历史一致的阶段摘要，包含 stage、status、technical_status、assurance 和读取计数。
+  // status=completed 表示审查流程完成，业务结论见最终报告。内部恢复检查点不进入此字段。
+  string summary_json = 1;
+}
+
+message ThreadConfigured {
+  string thread_id = 1;
+  string cwd = 2;
+  string model = 3;
+  bool tools_enabled = 4;
+  // 历史字段 sandbox_policy / sandbox_mode 已显式移除。
+  reserved 5, 6;
+  reserved "sandbox_policy", "sandbox_mode";
+  // 非致命问题，例如请求里的某个 MCP 服务器启动失败（只在这一次真正启动它时报告）。
+  repeated string warnings = 7;
+  // 这个回合的模型请求发往的网关，已规范化。
+  string gateway_url = 8;
+  // 实际生效的模式。旧内核未指定时不得据此确认审查已启用。
+  ExecutionMode execution_mode = 9;
+}
+
+message TurnStarted {
+  string turn_id = 1;
+}
+
+message TurnComplete {
+  string turn_id = 1;
+  optional string last_agent_message = 2;
+}
+
+message TurnFailed {
+  string turn_id = 1;
+  string message = 2;
+  bool cancelled = 3;
+}
+
+message UserMessage {
+  string message = 1;
+  // 输入来源：回合首条输入的 kind 为 submit，回合内纠偏（SteerTurn）的 kind 为 steer。旧内核不设置。
+  InputOrigin origin = 2;
+}
+
+message AgentMessage {
+  string message = 1;
+  optional string subagent_id = 2;
+  // 模型侧条目 id，与 AgentMessageDelta.item_id 同源：定稿延迟到落盘后广播，
+  // 客户端靠它精确认领自己的流式槽，多消息响应不再互相覆盖。
+  optional string item_id = 3;
+}
+
+message AgentMessageDelta {
+  string item_id = 1;
+  string delta = 2;
+  optional string subagent_id = 3;
+}
+
+message SubagentStarted {
+  string subagent_id = 1;
+  string parent_call_id = 2;
+  string task_id = 3;
+  string prompt = 4;
+  repeated string mcp_tools = 5;
+}
+
+message SubagentCompleted {
+  string subagent_id = 1;
+  string status = 2;
+  uint64 duration_ms = 3;
+  // 采样轮次。旧记录没有 model_request_attempts，保留原始调用计数。
+  uint64 model_calls = 4;
+  uint64 input_tokens = 5;
+  uint64 cached_input_tokens = 6;
+  uint64 output_tokens = 7;
+  uint64 total_tokens = 8;
+  optional string error = 9;
+  // 仅本 Agent 的 HTTP 尝试次数，含重试、压缩和命令审查。
+  optional uint64 model_request_attempts = 10;
+}
+
+message ModelDebugEvent {
+  string turn_id = 1;
+  string call_id = 2;
+  // 同一个逻辑调用的 HTTP 尝试序号，重试会从 1 开始递增。
+  uint64 attempt = 3;
+  // request / response / error。
+  string phase = 4;
+  string timestamp = 5;
+  string model = 6;
+  // 空表示主 Agent，否则是 <turn_id>:<父调用 call_id>:<task_id>。
+  optional string subagent_id = 7;
+  optional uint64 duration_ms = 8;
+  // 完整原始 JSON 文本。request 帧只有 request_json；response 帧是全部 SSE data JSON；
+  // error 帧包含错误类型、完整消息及可用的 HTTP/SSE 响应，不做长度裁剪。
+  optional string request_json = 9;
+  optional string response_json = 10;
+  optional string error_json = 11;
+}
+
+message Reasoning {
+  repeated string summary = 1;
+  // 模型侧推理条目 id（可选）：客户端据此把摘要插回对应回答之前。
+  optional string item_id = 2;
+}
+
+message FunctionCallArgumentsDelta {
+  string item_id = 1;
+  string delta = 2;
+  optional string subagent_id = 3;
+}
+
+message ToolCallDecision {
+  string call_id = 1;
+  string name = 2;
+  string cwd = 3;
+  // model 代表模型调用。kernel_review 代表内核派发独立复核或最终裁决。
+  // 旧历史中还可能有 kernel_review_page 和 kernel_review_status。
+  string source = 4;
+  string decision = 5;
+  // 历史字段 approval_policy 已显式移除。
+  reserved 6;
+  reserved "approval_policy";
+  // 执行边界标签：process_isolation=true 时，shell / exec_command / powershell / write_stdin /
+  // manage_exec_session 是 process（进程组或 Job Object），false 时为 unrestricted；
+  // apply_patch、Skills 读取、附件读取（view_attachment）与审查工具是 in-process，request_user_input 是
+  // interaction，MCP 是 external。
+  // process 只表示进程生命周期边界，不代表已施加 OS 文件系统沙箱。
+  string sandbox_policy = 7;
+}
+
+message UserInputOption {
+  string id = 1;
+  string label = 2;
+  optional string description = 3;
+  // 每个请求恰好一项为 true；超时由内核选择它，不由客户端决定。
+  bool recommended = 4;
+}
+
+message UserInputRequested {
+  string call_id = 1;
+  string question = 2;
+  repeated UserInputOption options = 3;
+  // 事件初始值为 600000（10 分钟），查询时返回剩余毫秒数。回合预算可能更早耗尽。
+  uint64 timeout_ms = 4;
+  // clarification：Agent 澄清，超时自动采用推荐项。
+  // approval：高危命令或 Windows 外部脚本的人工确认，展示执行意图、风险摘要、执行目录与完整命令；
+  // 超时拒绝执行。
+  // 旧内核不带此字段，按 clarification 处理。
+  string kind = 5;
+}
+
+message UserInputResolved {
+  string call_id = 1;
+  optional string answer = 2;
+  // 选择选项时为 option_id；自由文本和未回答时不设置。
+  optional string selected_option_id = 3;
+  // answered / timed_out / cancelled / deadline_exceeded / interrupted。
+  string status = 4;
+  // status=timed_out 时为 true，表示内核自动采用了推荐项。
+  bool automatic = 5;
+}
+
+message ToolCallBegin {
+  string call_id = 1;
+  string name = 2;
+  // JSON 字符串。
+  string arguments = 3;
+  optional string subagent_id = 4;
+}
+
+message ToolCallEnd {
+  string call_id = 1;
+  string name = 2;
+  string output = 3;
+  bool success = 4;
+  // success / failure / timeout / cancelled / denied / aborted / unrecorded。
+  // denied 和 aborted 表示没有执行；cancelled 不算工具失败。
+  // unrecorded 表示结果没有留下、跑没跑无从确认（可能改了工作区），也不算工具失败。
+  string status = 5;
+  uint64 duration_ms = 6;
+  optional string subagent_id = 7;
+  // 工具返回的媒体附件元数据。正文不内联，按 id 调 ReadAttachment 读取；纯文本工具为空。
+  repeated MediaAttachment attachments = 8;
+}
+
+message ContextCompactionStarted {
+  string operation_id = 1;
+  bool automatic = 2;
+}
+
+message ContextCompactionTrimmed {
+  string operation_id = 1;
+  uint64 removed_items = 2;
+  uint64 remaining_items = 3;
+}
+
+message ContextCompactionRetry {
+  string operation_id = 1;
+  uint64 attempt = 2;
+  string message = 3;
+}
+
+message ContextCompacted {
+  string operation_id = 1;
+  uint64 replacement_items = 2;
+}
+
+message ContextCompactionFailed {
+  string operation_id = 1;
+  string message = 2;
+}
+
+message TokenCount {
+  uint64 total_tokens = 1;
+  optional uint64 active_context_tokens = 2;
+}
+
+message Warning {
+  string message = 1;
+}
+
+message Error {
+  string message = 1;
+}
+
+// 这个观察者错过了一些事件（读得太慢，或者接上时它们已被淘汰）。回合不受影响，内容都已落盘：
+// 回合结束后 GetThread 能取回完整历史。
+message EventsDropped {
+  uint64 count = 1;
+}
+
+message TurnFinished {
+  string final_message = 1;
+  TokenUsage usage = 2;
+  uint64 model_calls = 3;
+  // 仅本 Agent 的 HTTP 尝试次数，含重试、压缩和命令审查。
+  optional uint64 model_request_attempts = 4;
+}
+
+message CompactFinished {
+  string summary = 1;
+}
+
+message TokenUsage {
+  uint64 input_tokens = 1;
+  uint64 cached_input_tokens = 2;
+  uint64 output_tokens = 3;
+  uint64 total_tokens = 4;
+}
+
+// ---------------------------------------------------------------------------
+// 界面条目
+// ---------------------------------------------------------------------------
+
+message TurnItem {
+  string id = 1;
+  // 所属回合 id，与 turn_started.turn_id 一致；回合外或缺少可关联的回合信息时为空。
+  string turn_id = 3;
+  // 该条目对应的落盘时间戳（UTC RFC 3339 毫秒精度，来自 rollout 行信封）；缺失时为空。
+  optional string timestamp = 2;
+
+  // 带 subagent_id 的条目来自子 Agent；主 Agent 的对应字段为空。
+  oneof kind {
+    UserMessageItem user_message = 10;
+    AgentMessageItem agent_message = 11;
+    ReasoningItem reasoning = 12;
+    CommandExecutionItem command_execution = 13;
+    FunctionCallOutputItem function_call_output = 14;
+    ContextCompactionItem context_compaction = 15;
+    TurnSummaryItem turn_summary = 16;
+    SubagentItem subagent = 17;
+    UserInputItem user_input = 18;
+    ReviewUpdated review_updated = 19;
+  }
+}
+
+message UserInputItem {
+  string call_id = 1;
+  string question = 2;
+  repeated UserInputOption options = 3;
+  uint64 timeout_ms = 4;
+  optional string answer = 5;
+  optional string selected_option_id = 6;
+  // pending / answered / timed_out / cancelled / deadline_exceeded / interrupted。
+  string status = 7;
+  // clarification 或 approval；旧记录缺省为 clarification。
+  string kind = 8;
+}
+
+message UserMessageItem {
+  repeated ContentItem content = 1;
+  // 与直播 user_message.origin 相同的输入来源；旧记录不设置。
+  InputOrigin origin = 2;
+}
+
+message ContentItem {
+  oneof kind {
+    string input_text = 1;
+    string output_text = 2;
+    string input_image_url = 3;
+  }
+}
+
+message AgentMessageItem {
+  string text = 1;
+  optional string subagent_id = 2;
+}
+
+message ReasoningItem {
+  repeated string summary = 1;
+}
+
+message CommandExecutionItem {
+  string call_id = 1;
+  string command = 2;
+  optional string aggregated_output = 3;
+  optional int32 exit_code = 4;
+  optional string subagent_id = 5;
+}
+
+message FunctionCallOutputItem {
+  string call_id = 1;
+  string name = 2;
+  string output = 3;
+  // 旧历史没有这些字段时保持未知，不能从 output 文本反推执行结果。
+  optional bool success = 4;
+  optional string status = 5;
+  optional uint64 duration_ms = 6;
+  optional string subagent_id = 7;
+  // 与 ToolCallEnd.attachments 相同；旧历史没有媒体时为空。
+  repeated MediaAttachment attachments = 8;
+}
+
+// 一个子 Agent 的派发与结果。status 为 running、子 Agent 的终态，或 interrupted（回合结束时没等到完成）。
+message SubagentItem {
+  string subagent_id = 1;
+  string task_id = 2;
+  string prompt = 3;
+  repeated string mcp_tools = 4;
+  string status = 5;
+  optional uint64 duration_ms = 6;
+  optional uint64 model_calls = 7;
+  optional uint64 total_tokens = 8;
+  optional string error = 9;
+  // 仅本 Agent 的 HTTP 尝试次数，含重试、压缩和命令审查。
+  optional uint64 model_request_attempts = 10;
+}
+
+message ContextCompactionItem {}
+
+// 正常完成的回合也可能包含失败工具；这与 turn_failed 的传输/状态机失败不同。
+// failed_tool_calls 只统计主 Agent 的工具失败，子 Agent 内部的失败不计入。
+message TurnSummaryItem {
+  string turn_id = 1;
+  string status = 2;
+  uint32 failed_tool_calls = 3;
+}
+
+// 工具返回的一个媒体附件的元数据。正文不在事件或历史里，按 id 调 ReadAttachment 读取。
+message MediaAttachment {
+  // 附件内容的 SHA-256，小写十六进制；同一内容重复返回时 id 相同。
+  string id = 1;
+  string mime_type = 2;
+  uint64 byte_size = 3;
+  // 仅图片有尺寸，其他媒体为 0。
+  uint32 width = 4;
+  uint32 height = 5;
+  // 图片、音频的名称是其来源工具名，内嵌资源是其 URI，资源链接沿用链接自带的名称；说明取该块之前
+  // 最近一段文本的前 384 个字符，资源链接沿用链接自带的说明。
+  string name = 6;
+  string description = 7;
+}
+
+// thread_id 必须属于当前实例，attachment_id 取事件或历史里的 MediaAttachment.id。
+// 只能读取该线程历史里引用过的附件；附件未被引用、文件缺失或校验不符返回 NOT_FOUND。
+message ReadAttachmentRequest {
+  string thread_id = 1;
+  string attachment_id = 2;
+}
+
+// 按序拼接全部 data 得到原始字节；mime_type 每块相同。
+message AttachmentChunk {
+  bytes data = 1;
+  string mime_type = 2;
+}

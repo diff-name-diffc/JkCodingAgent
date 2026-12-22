@@ -23,58 +23,54 @@ name = "jkcodingagent_lib"
 crate-type = ["cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.6.3", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
+protox = "0.10"
+tonic-prost-build = "0.14.11"
 
 [dependencies]
 encoding_rs = "0.8"
-tauri = { version = "2.11.3", features = ["protocol-asset"] }
-tauri-plugin-opener = "2.5.4"
-tauri-plugin-dialog = "2.7.1"
-tauri-plugin-window-state = "2.4.1"
-tauri-plugin-shell = "2.3.5"
-tauri-plugin-clipboard-manager = "2.4.1"
+tauri = { version = "2.13.1", features = ["protocol-asset"] }
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-window-state = "2.5.1"
+tauri-plugin-clipboard-manager = "2.5.0"
 percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-jsonschema = { version = "0.58", default-features = false }
 tokio = { version = "1", features = ["sync", "macros", "rt", "time", "process"] }
 portable-pty = "0.9"
-chrono = "0.4"
-base64 = "0.23"
+chrono = { version = "0.4.46", features = ["serde"] }
+base64 = "0.23.1"
 toml = "1.1"
-parking_lot = "0.12"
+parking_lot = "0.13"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
-uuid = { version = "1", features = ["v4", "serde"] }
-rusqlite = "0.40"
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+rusqlite = "0.43"
 async-trait = "0.1"
-glob = "0.3"
-walkdir = "2"
 futures = "0.3"
-tokio-util = { version = "0.7", features = ["compat"] }
 dirs = "7"
 anyhow = "1"
 thiserror = "2"
 ropey = "1"
-sha2 = "0.11"
-russh = "0.64"
+sha2 = "0.11.3"
+russh = "0.66.2"
 # SSH 交互终端的屏幕模型（VT 解析）：ssh_tool/term 用，依赖仅 rgb + unicode-width。
-avt = "0.18"
+avt = "0.21"
 # 格式白名单与运行时闸门严格对齐：mime_for_ext / sniff_image_mime 仅放行
 # png/jpeg/webp/gif 四类，bmp/ico/tiff 在所有入口（粘贴、fetch 魔数嗅探、
 # 保存登记）都被拒绝——文件浏览器预览直接流原始字节给 webview，不经本 crate
 # 解码，因此不需要其解码器。收窄后解码失败仍走既有降级路径（原样返回/报错）。
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-rmcp = { version = "3.4", default-features = false, features = ["client", "reqwest", "transport-child-process", "transport-streamable-http-client-reqwest", "transport-streamable-http-client-unix-socket"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+rmcp = { version = "3.16.0", default-features = false, features = ["client", "server", "reqwest", "transport-child-process", "transport-streamable-http-client-reqwest", "transport-streamable-http-client-unix-socket", "transport-streamable-http-server"] }
+prost = "0.14.6"
+tonic = { version = "0.14.11", default-features = false, features = ["channel", "codegen", "transport"] }
+tonic-prost = "0.14.11"
+tokio-stream = { version = "0.1.19", features = ["net"] }
+http = "1.6.0"
+hyper-util = "0.1.22"
 r2d2 = "0.8.10"
-r2d2_sqlite = "0.35"
+r2d2_sqlite = "0.38.0"
 libc = "0.2"
-agent-client-protocol = "3"
-# rig 0.43+ 移除了本项目 rig_ext/ 全运行时依赖的 0.42 portable contracts
-# （PortableDynamicTool/CompletionModel 等核心类型被 driver/operation 新架构整体替换），
-# 升级即运行时层重写，需单独立项设计，故锁定 0.42 线。
-rig = { package = "rig-core", version = "0.42" }
-# 编排器 PTC：进程内 QuickJS，只向程序暴露数据面绑定，不提供文件、网络或进程。
-rquickjs = { version = "0.14", features = ["futures", "macro", "parallel"] }
 
 # macOS 系统剪贴板的「文件」读写（platform/clipboard_files.rs）：
 # 让文件树选中条目经 ⌘C/⌘V 与 Finder 互拷真实文件。写剪贴板需要
@@ -88,15 +84,7 @@ objc2-app-kit = { version = "0.3.2", features = ["NSPasteboard"] }
 objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSString", "NSURL"] }
 
 [dev-dependencies]
-rmcp = { version = "3.4", default-features = false, features = ["server"] }
 tokio = { version = "1", features = ["test-util"] }
-# rig 官方 mock 模型（`test-utils`）：运行时循环的端到端测试用，仅测试构建启用。
-rig = { package = "rig-core", version = "0.42", features = ["test-utils"] }
-# tauri::test::mock_app：ACP 握手端到端测试的事件发射宿主，仅测试构建启用
-# （feature 只在测试目标并入，不影响产物构建）。
-tauri = { version = "2", features = ["test"] }
-# stub 执行器（examples/acp_stub_agent.rs）的 stdio 传输，仅测试目标启用。
-agent-client-protocol = { version = "3", features = ["stdio"] }
 
 [profile.dev]
 debug = 0

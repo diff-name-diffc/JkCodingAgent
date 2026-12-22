@@ -117,23 +117,20 @@ impl DispatcherDb {
         tx.commit().context("commit save projects")
     }
 
-    /// 列出项目全部会话 id（`project_delete` 的运行中守卫用：删除前检查
-    /// 这些会话是否有活动 run，运行中删除会让 run 向已清理 workspace
-    /// 幽灵写入，且项目运行期目录（browser-profile 等）会被连带移除）。
+    /// 列出项目关联的内核线程 id（`project_delete` 据此逐个清理日志快照阻断、
+    /// 浏览器会话、内核线程与交互终端，并回收命令历史台账）。
     pub fn project_session_ids(&self, project_id: &str) -> Result<Vec<String>> {
         let conn = self.conn()?;
-        let mut stmt = conn.prepare("SELECT id FROM dispatcher_sessions WHERE project_id = ?1")?;
+        let mut stmt =
+            conn.prepare("SELECT thread_id FROM kernel_threads WHERE project_id = ?1")?;
         let ids = stmt
             .query_map(params![project_id], |row| row.get::<_, String>(0))?
             .collect::<std::result::Result<Vec<_>, _>>()
-            .context("collect project session ids")?;
+            .context("collect project thread ids")?;
         Ok(ids)
     }
 
-    /// 删除项目及其全部关联数据：遍历该项目所有会话，在一个事务内执行与会话
-    /// 删除相同的级联清理（`purge_session_resources_tx` 的表集合），并删除项目行。
-    /// 返回被删会话 id 列表与提交后需要 best-effort 清理的文件资源清单。
-    pub fn delete_project(&self, project_id: &str) -> Result<ProjectCleanupPlan> {
+    pub(crate) fn delete_project(&self, project_id: &str) -> Result<ProjectCleanupPlan> {
         let mut conn = self.conn()?;
         let tx = conn.transaction()?;
 
@@ -149,25 +146,32 @@ impl DispatcherDb {
 
         let workspace_ids: Vec<String> = {
             let mut stmt = tx
-                .prepare("SELECT id FROM dispatcher_sessions WHERE project_id = ?1")
-                .context("load project sessions")?;
+                .prepare("SELECT thread_id FROM kernel_threads WHERE project_id = ?1")
+                .context("load project kernel threads")?;
             let ids = stmt
                 .query_map(params![project_id], |row| row.get::<_, String>(0))?
                 .collect::<std::result::Result<Vec<_>, _>>()
-                .context("collect project session ids")?;
+                .context("collect project kernel thread ids")?;
             ids
         };
 
         let mut image_dirs: Vec<PathBuf> = Vec::new();
         for workspace_id in &workspace_ids {
-            // 级联清单与会话删除共享单一出处（db/purge.rs）。
-            if let Some(dir) = super::purge::purge_session_resources_tx(&tx, workspace_id)? {
-                image_dirs.push(dir);
-            }
             tx.execute(
-                "DELETE FROM dispatcher_sessions WHERE id = ?1",
+                "DELETE FROM chat_images WHERE workspace_id = ?1",
                 params![workspace_id],
             )?;
+            tx.execute(
+                "DELETE FROM python_code_runs WHERE workspace_id = ?1",
+                params![workspace_id],
+            )?;
+            tx.execute(
+                "DELETE FROM kernel_threads WHERE thread_id = ?1",
+                params![workspace_id],
+            )?;
+            if let Ok(dir) = crate::chat_images::workspace_image_dir(workspace_id) {
+                image_dirs.push(dir);
+            }
         }
         tx.execute("DELETE FROM projects WHERE id = ?1", params![project_id])?;
         tx.commit().context("commit delete project")?;
@@ -273,17 +277,11 @@ mod tests {
         .unwrap();
 
         let conn = db.conn().unwrap();
-        for (session, project) in [("s1", "p1"), ("s2", "p1"), ("s3", "p2")] {
+        for (thread_id, project) in [("s1", "p1"), ("s2", "p1"), ("s3", "p2")] {
             conn.execute(
-                "INSERT INTO dispatcher_sessions (id, project_id, kind, title, category, created_at, updated_at)
-                 VALUES (?1, ?2, 'project', 't', '', '2026-01-01', '2026-01-01')",
-                params![session, project],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO dispatcher_messages (id, workspace_id, role, created_at, context_payload)
-                 VALUES (?1, ?2, 'user', '2026-01-01', '{}')",
-                params![format!("msg-{session}"), session],
+                "INSERT INTO kernel_threads (thread_id, kind, category_id, project_id, custom_title, cwd, created_at, updated_at)
+                 VALUES (?1, 'project', '', ?2, NULL, '/tmp', '2026-01-01', '2026-01-01')",
+                params![thread_id, project],
             )
             .unwrap();
         }
@@ -296,28 +294,22 @@ mod tests {
         cleanup_project_files(&plan);
 
         let conn = db.conn().unwrap();
-        let sessions: i64 = conn
+        let remaining_p1: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM dispatcher_sessions WHERE project_id = 'p1'",
+                "SELECT COUNT(*) FROM kernel_threads WHERE project_id = 'p1'",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(sessions, 0);
-        let messages: i64 = conn
+        assert_eq!(remaining_p1, 0);
+        let remaining_p2: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM dispatcher_messages WHERE workspace_id IN ('s1','s2')",
+                "SELECT COUNT(*) FROM kernel_threads WHERE project_id = 'p2'",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(messages, 0);
-        let kept: i64 = conn
-            .query_row("SELECT COUNT(*) FROM dispatcher_messages", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(kept, 1, "其他项目的会话消息不受影响");
+        assert_eq!(remaining_p2, 1, "其他项目的会话不受影响");
         drop(conn);
         assert!(db.find_project("p1").unwrap().is_none());
         assert!(db.find_project("p2").unwrap().is_some());

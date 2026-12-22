@@ -227,9 +227,14 @@ fn ansi_snapshot_preserves_cell_styles_wide_characters_and_colored_spaces() {
     let ansi = screen.snapshot_ansi();
     assert!(ansi.contains("38;5;1"));
     assert!(ansi.contains("38;2;1;2;3;48;5;240"));
-    let mut restored = Vt::new(30, 3);
-    restored.feed_str(&ansi.replace('\n', "\r\n"));
-    for (expected, actual) in screen.vt.view().zip(restored.view()) {
+    let mut restored = Terminal::new(30, 3).unwrap();
+    restored.feed(ansi.replace('\n', "\r\n"));
+    for (expected, actual) in screen
+        .vt
+        .screen()
+        .visible_rows()
+        .zip(restored.screen().visible_rows())
+    {
         assert_eq!(actual.cells(), expected.cells());
     }
 }

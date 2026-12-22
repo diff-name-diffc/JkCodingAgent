@@ -2,31 +2,29 @@
   <img src="docs/images/logo.png" alt="JKCodingAgent Logo" width="150" />
 </p>
 
-<h1 align="center">JKCodingAgent: AI 编程智能体桌面任务管理器</h1>
+<h1 align="center">JKCodingAgent: AI 编程智能体桌面工作台</h1>
 
 <p align="center">
-  面向 AI 编程智能体（Claude Code、Codex）的桌面任务管理器
+  以 `tnbs-agent` 内核为运行引擎的桌面 AI 智能体客户端
 </p>
 
 ---
 
-JKCodingAgent 是一款专为 AI 编程场景打造的桌面应用。它把多项目管理、任务生命周期追踪、原生终端体验、会话回放、代码浏览和完整 Git 工作流整合到同一个界面里，让你不必在终端、编辑器、Git 工具和会话记录之间来回切换。
+JKCodingAgent 是一款基于 Tauri 2 与 React 19 的桌面智能体应用。会话回合与多轮工具调用完全由外部 `tnbs-agent` 内核子进程执行（宿主经本地 gRPC 控制并订阅事件流）；桌面宿主通过进程内 HTTP MCP 服务向内核提供 SSH 运维、SSH 交互终端、日志快照检索、图片工具与内置浏览器打开能力，并整合项目文件浏览、Git 集成、Python 代码块运行器与 Excalidraw 架构画板。
 
 ## 功能特性
 
-- **多项目工作区** — 一键切换不同项目
-- **任务生命周期管理** — 创建、追踪和管理跨项目的 AI 编程任务
-- **原生终端** — 内置完整 PTY 支持的终端，直接与智能体交互
-- **会话回放** — 查看和回放智能体对话会话（JSONL 格式）
-- **Git 集成** — 暂存、提交、推送、拉取、查看差异，无需离开应用
-- **代码浏览器** — 语法高亮的项目文件查看和导航
-- **用量记录** — 会话级 token 用量记录在消息历史中
+- **内核会话运行时** — 流式回合、steer 追加指令、上下文压缩与上下文报告、内核子智能体块展示
+- **聊天分类与共享工作目录** — 按分类配置系统提示词、业务工具白名单与共享工程目录
+- **SSH 运维与交互终端** — fail-closed AI 命令安全审查、tmux/终端屏幕模型、目录同步与运维备忘录
+- **日志快照调查** — 代次快照与 SQLite FTS5 全文索引检索、分页精读与来源变更证据
+- **多项目工作区** — 文件树与编辑器、Git 暂存/提交/差异/历史、原生 PTY 终端
+- **Python 运行器与内置浏览器** — uv 虚拟环境隔离执行与教学解释、内置浏览器预览
+- **架构画布** — Excalidraw 画板管理，支持把画布快照与截图作为上下文送入内核会话
 
 ## 安装
 
-在使用 JKCodingAgent 之前，需要先安装好 Claude Code / Codex。
-
-初次安装在 macOS 上可能会遇到安全提示，执行以下命令即可：
+应用打包产物已内置 `tnbs-agent` 内核二进制（`resources/kernel/`）。macOS 初次安装若遇到安全提示，执行：
 
 ```bash
 xattr -rd com.apple.quarantine /Applications/JKCodingAgent.app
@@ -34,28 +32,37 @@ xattr -rd com.apple.quarantine /Applications/JKCodingAgent.app
 
 ## 开发
 
+需要 Node.js + pnpm 与 Rust 工具链。首次本地开发前，通过 `pnpm kernel:sync` 从内核仓库构建并同步 `tnbs-agent` 到 `src-tauri/resources/kernel/`（可用 `KERNEL_REPO_DIR` 指定内核仓库路径；也可用环境变量 `JK_TNBS_KERNEL_BIN=/path/to/tnbs-agent` 指定开发态内核二进制）。
+
 ```bash
 pnpm install          # 安装依赖
+pnpm kernel:sync      # 构建并同步 tnbs-agent 内核二进制
 pnpm dev              # 启动 Vite 开发服务器（端口 1420）
-pnpm typecheck        # TypeScript 类型检查（与打包解耦）
-pnpm build            # Vite 打包
-pnpm tauri dev        # 启动完整桌面应用（自动启动开发服务器）
-pnpm tauri build      # 构建生产环境桌面二进制包
-pnpm app:install      # 将构建产物覆盖安装到 /Applications
+pnpm typecheck        # TypeScript 类型检查
+pnpm build            # Vite 生产打包
+pnpm tauri dev        # 启动完整桌面应用（自动拉起开发服务器）
+pnpm tauri build      # 构建内置内核的生产环境 .app
+pnpm app:install      # 同步内核、构建、覆盖安装到 /Applications 并启动
 ```
 
-> **⚠️ 升级到 v16 schema 基线须重置本地数据。** 数据库 schema 基线已按工作流
-> 口径重建（v16），旧版本构建产生的本地库**不可迁移**，启动时会被直接拒开。
-> 请退出应用后删除 `~/.jkcodingagent/jkbot.sqlite3`（连同 `-wal` / `-shm`
-> 残留文件）再重启，应用会重建全新数据库。库中的全部本地数据——会话、设置、
-> SSH 服务器、MCP 注册表——将一并清空且不可恢复，如有需要请先备份该文件。
+常用检查命令：
+
+```bash
+pnpm lint / test / contract:check / styles:report
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --all-targets
+```
+
+## 本地数据
+
+应用数据存放在 `~/.jkcodingagent/`（SQLite `jkbot.sqlite3`、图片目录、`kernel-data/` 内核数据目录、SSH 备忘录、skills 与架构画板目录）。数据库当前 schema 版本为 **v20**：`v16`–`v19` 旧库启动时自动先备份再迁移；低于 `v16` 的旧开发库或 `user_version=0` 的非空库会被拒绝打开，按提示退出应用后删除 `jkbot.sqlite3`（连同 `-wal` / `-shm`）再重启即可。
 
 ## 技术栈
 
-- **前端**：React 19 + TypeScript + Vite
-- **桌面壳**：Tauri 2 + Rust
-- **终端**：xterm.js
-- **语法高亮**：Shiki + CodeMirror
+- **前端**：React 19 + TypeScript + Vite · Zustand · React Query · Tailwind CSS v4
+- **桌面壳**：Tauri 2 + Rust（tonic gRPC 客户端、rmcp HTTP MCP 服务、rusqlite）
+- **终端 / 编辑器 / 画布**：xterm.js · Monaco / Rope · Excalidraw
 
 ## 许可证
 

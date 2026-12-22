@@ -119,6 +119,8 @@ export interface SshAuditRecord {
   durationMs?: number | null;
   truncated: boolean;
   interactiveBlocked?: boolean;
+  /** 终止时尾部命中的交互提示符类别（只读诊断；null/缺省表示没有）。 */
+  promptHint?: string | null;
   /** 是否以 sudo 提权执行（命令审查记录）。 */
   elevated?: boolean;
   error?: string | null;

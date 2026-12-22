@@ -1,6 +1,6 @@
 # JKCodingAgent — AGENTS.md
 
-桌面智能体应用：以会话为核心，dispatcher 智能体运行时（多轮工具调用、子智能体、命令审查门禁；项目 Agent = 工作流编排器，节点经 ACP 子进程执行）+ RAG + Shell/浏览器/Python 运行器 + 文件浏览器 + Git，外壳 Tauri 2。技术栈：React 19 + TS + Vite · Tauri 2 + Rust · Tailwind v4 CSS-first + shadcn 风格 · Zustand + React Query · xterm.js · Shiki · rusqlite。
+桌面智能体应用：以会话为核心，dispatcher 智能体运行时（多轮工具调用、子智能体、命令审查门禁；项目 Agent = 工作流编排器，节点经 ACP 子进程执行）+ Shell/浏览器/Python 运行器 + 文件浏览器 + Git，外壳 Tauri 2。技术栈：React 19 + TS + Vite · Tauri 2 + Rust · Tailwind v4 CSS-first + shadcn 风格 · Zustand + React Query · xterm.js · Shiki · rusqlite。
 
 ## 命令
 
@@ -13,7 +13,6 @@ pnpm contract:check   # Tauri 命令双向契约（后端注册 ↔ 前端调用
 pnpm styles:report    # .ai-* 样式类双向 fail-closed 报告
 pnpm tauri dev / tauri build   # 桌面应用（bundle 只出 .app）
 pnpm app:install      # 退旧应用、覆盖安装 /Applications 并启动
-pnpm rag:dev / rag:sync / rag:build   # RAG sidecar（uv）
 ```
 
 Vitest 用例放被测模块旁 `*.test.ts(x)`（优先纯函数）。Rust 改后需重启 `tauri dev`。
@@ -23,7 +22,7 @@ Vitest 用例放被测模块旁 `*.test.ts(x)`（优先纯函数）。Rust 改�
 ### 前端 `src/`
 
 - `App.tsx` — 挂 WelcomePage / ProjectPage；跨视图状态 + Tauri 事件监听
-- `types/` — 契约类型权威子模块（architecture / chat / infrastructure / rag / ssh-terminal / sub-agent / workflow），`types.ts` 统一再导出；改结构先改子模块
+- `types/` — 契约类型权威子模块（architecture / chat / infrastructure / ssh-terminal / sub-agent / workflow），`types.ts` 统一再导出；改结构先改子模块
 - `styles/tailwind.css` — Tailwind v4 CSS-first 入口（`@theme inline`、`@custom-variant dark`）+ `.ai-*` 组件类；`App.css` — 设计令牌（`:root` / `.dark` 双套）
 - `lib/cn.ts`（clsx+tailwind-merge）· `lib/file-clipboard.ts`（文件剪贴板封装）· `lib/theme.ts`
 - `stores/` — Zustand：`ui-store` / `workspace-store` / `chat-files-store`
@@ -32,8 +31,8 @@ Vitest 用例放被测模块旁 `*.test.ts(x)`（优先纯函数）。Rust 改�
 - ProjectPage：`ContextNav`（会话/文件/变更/历史）· `SessionPanel` · `chat-page-v2`（dispatcher 工作台）· `workflow/`（工作流编排 UI，`workflow_plan_list_for_session` 拉轻量摘要）· `SubAgentExecutionView` · `file-explorer/` + `FileViewer`/`LargeFileViewer` · `GitChanges`/`GitHistory` · `ShellTerminalPanel` · `BrowserPanel` · `shell/StatusDockBar` · `AppSettingsDialog`
 - 分类文件面板：`chat-files/ChatCategoryFilesLayout`（chat-shell 内联）lazy 加载 `ChatCategoryFilesOpenLayout`（独立布局，复用 `project/main-tabs` 编辑器标签）；纯逻辑 `chat-files/chat-files-model.ts`；目标状态在 `chat-files-store`
 - 文件剪贴板（⌘C/⌘V 复制真实文件）：快捷键/落点纯逻辑 `file-explorer/file-clipboard-actions.ts`，接线 `use-file-tree-clipboard.ts`，粘贴落盘走 `copy_fs_entry`
-- 设置中心 `components/settings/`：`use-aha-settings.ts`（统一 store + debounce 自动保存）+ providers/ssh/tools/sub-agents/mcp/rag 各页；通知走 `components/Toast.tsx` 命令式 API
-- 事件契约（改动即破坏前端）：`AgentEvent`/`AgentTurn` ← `src-tauri/src/agent/rig_ext/events.rs`；`workflow-plan-updated`/`workflow-run-event` ← `agent/workflow/types.rs`。在用事件：`dispatcher-session-updated` `sub-agent-event` `workflow-plan-updated` `workflow-run-event` `python-run-event` `shell-output` `browser-frame`/`browser-log`/`browser-status` `rag-log`
+- 设置中心 `components/settings/`：`use-aha-settings.ts`（统一 store + debounce 自动保存）+ providers/ssh/tools/sub-agents/mcp 各页；通知走 `components/Toast.tsx` 命令式 API
+- 事件契约（改动即破坏前端）：`AgentEvent`/`AgentTurn` ← `src-tauri/src/agent/rig_ext/events.rs`；`workflow-plan-updated`/`workflow-run-event` ← `agent/workflow/types.rs`。在用事件：`dispatcher-session-updated` `sub-agent-event` `workflow-plan-updated` `workflow-run-event` `python-run-event` `shell-output` `browser-frame`/`browser-log`/`browser-status`
 - webview 重载后运行对账：`components/dispatcher-chat/run-state-reconciliation.ts`（配 `dispatcher_active_runs` 命令）
 
 ### 后端 `src-tauri/src/`
@@ -46,7 +45,7 @@ Vitest 用例放被测模块旁 `*.test.ts(x)`（优先纯函数）。Rust 改�
   - `workflow/`（定义/校验/执行引擎/acp_exec；`commands.rs::apply_draft_definition_update` 与前端 `workflow_plan_update` 同源）
   - `db/`（`schema.rs::SCHEMA_VERSION` = v18；settings/messages/sessions/summaries 等）
   - `commands/`（如 `chat_uploads.rs::chat_upload_file`）· `config.rs` · `chat_directories.rs`（分类共享目录校验）· `ssh_review.rs`（命令安全审查）· `state/`（`DispatcherState::session_run_is_active`、`ActiveRunStore`）· `common/message.rs::repair_tool_call_pairing`
-- `task_runtime/pty.rs` · `project/storage.rs`（项目/会话存储、`project_delete`）· `mcp/`（`McpScope{Global,Project}`，Project = 全局 ∪ 项目 `.jkcodingagent/mcp.json` 同名覆盖）· `scm/git.rs` · `workspace/fs.rs`（读写/列举/`copy_fs_entry`）/ `rope.rs` · `platform/`（`app_settings.rs`、`clipboard_files.rs` = `clipboard_write_files`/`clipboard_read_files`，NSPasteboard 文件 URL + 路径文本）· `rag/` · `ssh_tool/`（SSH 执行 + AI 审查门禁、连接池、TOFU、备忘录 `~/.jkcodingagent/ssh-memos/`；`command_stream.rs` 大日志有界流式落盘）· `browser.rs` + `browser/`（sidecar 宿主；通用工具仅 `browser_open_url`，browser-agent 经 `call_sub_agent` 委派）· `chat_images.rs::save_image` · `python_runner.rs` · `architecture_canvas.rs`（白名单画板 id 防穿越）
+- `task_runtime/pty.rs` · `project/storage.rs`（项目/会话存储、`project_delete`）· `mcp/`（`McpScope{Global,Project}`，Project = 全局 ∪ 项目 `.jkcodingagent/mcp.json` 同名覆盖）· `scm/git.rs` · `workspace/fs.rs`（读写/列举/`copy_fs_entry`）/ `rope.rs` · `platform/`（`app_settings.rs`、`clipboard_files.rs` = `clipboard_write_files`/`clipboard_read_files`，NSPasteboard 文件 URL + 路径文本）· `ssh_tool/`（SSH 执行 + AI 审查门禁、连接池、TOFU、备忘录 `~/.jkcodingagent/ssh-memos/`；`command_stream.rs` 大日志有界流式落盘）· `browser.rs` + `browser/`（sidecar 宿主；通用工具仅 `browser_open_url`，browser-agent 经 `call_sub_agent` 委派）· `chat_images.rs::save_image` · `python_runner.rs` · `architecture_canvas.rs`（白名单画板 id 防穿越）
 
 ### 数据与持久化
 
@@ -92,7 +91,12 @@ Vitest 用例放被测模块旁 `*.test.ts(x)`（优先纯函数）。Rust 改�
 新增四步：① `rig_ext/tools/<组>.rs` 实现（依赖经 `RigToolDeps`；参数提取 `common::{string_arg, usize_arg, boolish_arg}`、路径沙箱 `resolve_path`、错误 `ToolExecutionError` 以「错误：」开头 / `.with_retryable(true)` / `.with_code("fatal")`）→ ② 挂工具面（普通聊天 `plain_chat::build_surface`；编排器数据面另登记 `ORCHESTRATOR_RUNTIME_TOOL_NAMES`；子智能体 `runner::build`；协议壳 `project_tools.rs` + 协议拦截）→ ③ `spec.rs::TOOL_POLICY_TABLE` 登记（台账/审查/超时/压缩策略唯一来源，未收录 = fail-closed 兜底）→ ④ 需要配置则 `config.rs` + `load()`。
 
 - **配对不变量**：assistant 的 `tool_calls` 与 tool 结果必须成对进入 LLM 上下文（缺失则整轮 400）。写侧 `persist_skipped_tool_results`，读侧 `repair_tool_call_pairing`。
-- 超时：统一超时工具由策略层包（到点取消→宽限收敛→移交后台收口，绝不 drop future）；自管超时工具（`browser_open_url`/`call_sub_agent`/命令执行类，清单以策略表为准）自带预算与优雅终止，**必须登记 `self_managed_settle_ceiling_secs`**；`local_zsh` 走 yield/session 模型（超窗转后台返回 `run_id`、`wait_run_id` 收割；后台仍受 `exec_timeout_secs` 硬超时；审查在启动前）。调用可声明 `timeout_secs` 白名单仅 `generate_image`/`edit_image`/`fetch_image`，单一解析出处 `spec.rs::effective_timeout_secs`（策略层与工具内 HTTP 预算必须共用）；新增白名单须同步五处（match / schema 注入 / 设置中心默认 / `tools/deps.rs` 下传路由 / 守护测试）。
+- 超时：工具全部同步有界，**纯同步收口，不存在后台移交与跨 Run 完成通知**。统一超时工具由策略层包（到点取消→宽限收敛（`SETTLE_CEILING`）→仍不收敛则强制 drop future 释放守卫并按「结算未确认」不可重试收口；资源租约、并发 permit 与 ActiveRun 租约由 invocation 的 `ExecutionGuard` 随 future 持有，drop 即释放，会话不会被永久锁死）；自管超时工具（`browser_open_url`/`call_sub_agent`/命令执行类，清单以策略表为准）自带预算与优雅终止，**必须登记 `self_managed_settle_ceiling_secs`**；`local_zsh` 与其他业务工具均在当前批次内同步等待真实退出/超时/取消，结算后立即回灌最终结果（`local_zsh` 仍受 `exec_timeout_secs` 硬超时，审查在启动前，不暴露 `run_id`/`wait_run_id`）；同一模型批次声明多个工具时按资源约束并行执行，整批结算前不得开始下一次模型请求，不再暴露 `wait_for_tools`。调用可声明 `timeout_secs` 白名单仅 `generate_image`/`edit_image`/`fetch_image`，单一解析出处 `spec.rs::effective_timeout_secs`（策略层与工具内 HTTP 预算必须共用）；新增白名单须同步五处（match / schema 注入 / 设置中心默认 / `tools/deps.rs` 下传路由 / 守护测试）。需要区分第二条解析链：**自管超时工具的 `timeout_secs` 不走白名单**——`ssh_exec`/`ssh_tmux_install` 等由 schema 手写 `timeout_secs`（上限引用 `ssh_tool::MAX_COMMAND_TIMEOUT_SECS`），经准入门校验后在工具内 `clamp(1, MAX_COMMAND_TIMEOUT_SECS)`，策略层只按 `self_managed_settle_ceiling_secs` 等待结算，不消费 `effective_timeout_secs`；把这类工具加进白名单会同时被策略层与守护测试拒绝。
+- 交互阻塞证据判定（`ssh_tool/prompt_detect.rs` + `exec_drain.rs`）：`ssh_exec` 只在「输出停在提示符上（密码/y-n/指纹/按键）且此后连续 8s 无输出」时中止；**静默本身绝不作证据**——exec 通道启动即写 stdin 并 EOF，读 stdin 的程序不会无限阻塞，静默只可能是慢命令（由 `timeout_secs` 硬超时治理）。长静默命令由同步批次屏障等待真实终态，并受 `timeout_secs` 硬超时治理，不得再用「timeout/4 静默阈值」之类的启发式判交互。提示符词表与行尾形态单一出处 `prompt_rules.rs`，读屏（`term/interaction.rs`）与 exec 共用。
+- 模型超时：主模型建立流式请求 120s、流内连续无分片 120s，超时调用 `stream.cancel()` 并按 Failed 收口，不混淆为用户取消；子智能体沿用单次请求 120s + 整体 deadline。
+- 自管审查与执行锁：`local_zsh` / `ssh_exec` / `ssh_tmux_install` / `sync_directory` / `ssh_term_open` / `ssh_term_send` / `ssh_log_discover` / `ssh_log_snapshot_update` / MCP 在审查与用户确认期间不持资源锁或叶子 permit，副作用边界经 `with_execution_guard` 获取；日志快照更新经 `UpdateContext.invocation` 显式跨 `tokio::spawn` 传递该上下文。
+- 完成恢复：正常业务批次不跨模型轮次或 Run 后台执行，不提供 `tool_task_query` / `wait_for_tools`；worker 同步结算到台账（`settle_tool_completion` 幂等），协调器经批次屏障吸收并唯一应答（应答即交付，`reply_to_tool_task` 幂等）。异常收尾（drain 上限 / 调度器早退）发取消→短宽限→强制 abort 并补齐终态；截断应答消息会重置 `reply_message_id`，重建应答不重放执行。应用重启由 `recover_interrupted_tool_tasks` 按中断事实补齐，绝不重放副作用。
+- 并发资源：全局叶子执行额度保持 4；`generate_image` / `edit_image` / `analyze_image` / `fetch_image` 声明 `Independent`，仅受额度与超时约束，不与未知外部工具共用全局写锁；未知工具/MCP 仍按 `External` 保守互斥。
 - 压缩：`compress=true` + 阈值双条件（命令类 12000、默认 5000）；命令类整体截断前先行级截断（单行 >500 字符保行首）；截断标记带可执行恢复指引；工具产物仅供界面查看，模型不可再读。
 - 日志调查工具：`ssh_log_discover` → `ssh_log_snapshot_update`（首次创建/后续同 ID 覆盖更新，sources 可省略复用上一代，支持 Docker、SSH 文件、本地授权文件）→ `ssh_log_snapshot_status` / `cancel` → `ssh_log_search`（fixed 优先 FTS5 trigram，regex/短模式走有界 ripgrep）→ `ssh_log_read`（行/字节分页）。每次更新全量同步并自动建索引，全部成功才原子切换 generation，失败/取消保留旧代次；旧 cursor 不跨代次使用。先 files/count 收敛，再 matches 定位、read 精读，不默认全量日志进上下文。`LogSnapshotManager` 由 `AgentServices` 应用级共享，不随 run 重建；删除/清空先 `block_workspace`，活动更新拒绝清理，清理期间禁止新任务。
 - 日志观测与证据：`update.json` / manifest 记录 review/download/index/publish/total 耗时、索引行数/字节/比例及每来源采集速率；`SnapshotFile.evidence` 保存采集前后 device/inode/size/mtime 元数据指纹和 `sourceChanged`，变更来源进入 search/read 的 `warnings`。指纹不是内容哈希，false 仅表示观测元数据未变；Docker 改存冻结 since/until/tail 窗口，不伪造文件指纹。index.sqlite3 与 wal/shm 显式 `0600`。检索词和待排查字段只放 `pattern/patterns`，结果量只用 `max_matches/max_files/context/max_line_chars`，`max_output_tokens` / `max_tokens` 等模型参数不是日志工具参数。

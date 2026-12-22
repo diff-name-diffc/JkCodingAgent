@@ -121,33 +121,31 @@ where
             .preamble_for_iteration
             .as_mut()
             .and_then(|build| build(iteration));
-        // 在途任务快照：让模型对「等不等、等什么」有据可依（确定性生成，不调 LLM）。
-        let preamble = match wait::render_pending_snapshot(&coordinator.tasks.pending_tasks()) {
-            Some(snapshot) => Some(match preamble {
-                Some(base) => format!("{base}\n\n{snapshot}"),
-                None => snapshot,
-            }),
-            None => preamble,
-        };
         let request = build_completion_request(
             preamble,
             effective_messages,
-            {
-                let mut definitions = surface.definitions();
-                // 恒定携带等待工具：tools 数组是 provider 前缀缓存（Anthropic/
-                // OpenAI/DeepSeek 自动缓存）的第一段，按在途状态增删会让每次
-                // 「有在途 ↔ 无在途」切换都打断整段缓存（miss 成本可达命中的
-                // 十倍量级）。无在途任务时的空调用由 wait_for 的 NoPendingTasks
-                // 兜底（立即返回、结果带纠错反馈，不悬挂）。
-                definitions.push(wait::wait_tool_definition());
-                definitions
-            },
+            surface.definitions(),
             hooks.request_max_tokens,
             hooks.request_temperature,
             hooks.request_enable_thinking,
         );
 
-        let mut stream = match coordinator.tasks.drive(model.stream(request)).await? {
+        let stream = match tokio::time::timeout(
+            LLM_REQUEST_TIMEOUT,
+            coordinator.tasks.drive(model.stream(request)),
+        )
+        .await
+        {
+            Ok(result) => result?,
+            Err(_) => {
+                return Err(anyhow::anyhow!(
+                    "LLM 建立流式请求超时（model={}，{}秒）",
+                    current_model_name(hooks),
+                    LLM_REQUEST_TIMEOUT.as_secs()
+                ));
+            }
+        };
+        let mut stream = match stream {
             Ok(stream) => stream,
             Err(error) => {
                 let error_text = format!("{error}");
@@ -247,7 +245,7 @@ where
 
         coordinator.tasks.collect_ready().await?;
         if coordinator.tasks.ready.values().any(|r| r.fatal) {
-            anyhow::bail!("后台工具发生致命故障，停止新调用");
+            anyhow::bail!("工具发生致命故障，停止新调用");
         }
 
         if tool_calls.is_empty() {
@@ -279,21 +277,10 @@ where
             );
             coordinator.observed(iteration as u64).await?;
             if coordinator.unsettled() {
+                // 仅用于恢复历史 completion 或分批交付超预算结果；当前业务批次
+                // 已在 dispatch 的同步屏障内全部结算，不再隐式等待后台任务。
                 messages.push(Message::assistant(&visible_text));
                 message_ids.push(Some(reply.id.clone()));
-                // 答复已落库并发事件：等待期间被取消时直接以该答复收口，
-                // 不再经外层取消路径重复落一条「已停止」stub（幂等）。
-                // 隐式等待：任一任务结算即唤醒（渐进响应语义 + 合并宽限）。
-                let wait = coordinator
-                    .tasks
-                    .wait_for(&wait::WaitCondition::any_pending())
-                    .await;
-                if let Err(error) = wait {
-                    if error.is::<scheduler::RuntimeCancelled>() {
-                        return Ok(reply);
-                    }
-                    return Err(error);
-                }
                 continue;
             }
             return Ok(reply);
@@ -351,9 +338,6 @@ where
         message_ids.push(Some(tool_calls_record.id.clone()));
         coordinator.observed(iteration as u64).await?;
 
-        let has_wait = tool_calls
-            .iter()
-            .any(|c| c.function.name == wait::WAIT_TOOL_NAME);
         let terminal = tool_calls
             .iter()
             .any(|c| matches!(c.function.name.as_str(), "message" | "submit_workflow"));
@@ -367,73 +351,25 @@ where
         });
         let control_error = if mixed_protocol {
             Some("协议工具不能与业务工具混批")
-        } else if (has_wait || terminal) && tool_calls.len() != 1 {
-            Some(wait::EXCLUSIVE_BATCH_VIOLATION)
+        } else if terminal && tool_calls.len() != 1 {
+            Some("控制工具必须独占一批")
         } else if terminal && coordinator.unsettled() {
-            Some("pending_tasks_require_wait")
+            Some("pending_results_require_observation")
         } else {
             None
         };
-        if has_wait || control_error.is_some() {
-            // 纯 wait 批执行条件等待（wait_for_tools 独占一批已由 control_error
-            // 保证）；混批/独占/协议屏障违规不等待，直接以违规文案立即应答。
-            let waited = if control_error.is_none() {
-                Some(
-                    coordinator
-                        .tasks
-                        .wait_for(&wait::parse_wait_args(&tool_calls[0].function.arguments))
-                        .await,
-                )
-            } else {
-                None
-            };
-            // 与 DB 重载侧 `strip_delivered_wait_pairs` 同口径：结果 JSON 的
-            // ready 数组非空 = 等待交付了进展（原因不限 tools_ready——timeout
-            // 但部分就绪同样交付了进展，事实由循环顶部 deliver 的 runtime
-            // 消息承载），控制对不进入模型上下文，只留 DB 与前端事件。
-            let ready = match &waited {
-                Some(Ok(_)) => coordinator
-                    .tasks
-                    .ready
-                    .values()
-                    .filter(|c| c.delivery_message_id.is_none())
-                    .collect::<Vec<_>>(),
-                _ => Vec::new(),
-            };
-            let text = match &waited {
-                Some(Ok(reason)) => wait::render_wait_result(
-                    reason.as_str(),
-                    &ready,
-                    coordinator.tasks.unsettled_count(),
-                ),
-                Some(Err(_)) => wait::render_wait_result("cancelled_or_failed", &[], 0),
-                None => wait::render_wait_result(
-                    control_error.unwrap_or("control_rejected"),
-                    &[],
-                    coordinator.tasks.unsettled_count(),
-                ),
-            };
-            // 与 coordinator::dispatch 的拒绝路径同一收口：落库 + ToolFinished
-            // 事件（控制类调用不发 ToolStarted，与立即应答语义一致），保证
-            // 已发的 ToolPlanned 必有终态，前端不悬挂幽灵卡片。
+        if let Some(error) = control_error {
+            let text = serde_json::json!({
+                "reason": error,
+                "ready": [],
+                "pending_count": coordinator.tasks.unsettled_count(),
+            })
+            .to_string();
             let (results, last_result_id) = coordinator
                 .settle_unexecuted_batch(&tool_calls, &text, on_event)
                 .await?;
-            // 无进展（no_pending/timeout 空/违规拒绝）照常推入，作为模型的
-            // 纠错反馈，防止上下文不变导致退化式重复调用。
-            let made_progress = !ready.is_empty();
-            if made_progress {
-                // 成对回退此前推入的 assistant wait 调用消息，保持配对不变量
-                //（DB 侧两行均保留；重载装配由 strip_delivered_wait_pairs 同口径剔除）。
-                messages.pop();
-                message_ids.pop();
-            } else {
-                messages.push(Message::User { content: results });
-                message_ids.push(last_result_id);
-            }
-            if let Some(Err(error)) = waited {
-                return Err(error);
-            }
+            messages.push(Message::User { content: results });
+            message_ids.push(last_result_id);
             continue;
         }
         let is_protocol = hooks

@@ -89,9 +89,8 @@ async fn ssh_term_open_text(args: &Value, ctx: TermToolCtx) -> Result<String, To
         None => None,
     };
 
-    let payload = ctx
-        .registry
-        .open(
+    let payload =
+        crate::agent::rig_ext::r#loop::invocation::with_execution_guard(ctx.registry.open(
             &ctx.manager,
             TermOpenParams {
                 server_id: server_id.clone(),
@@ -102,8 +101,8 @@ async fn ssh_term_open_text(args: &Value, ctx: TermToolCtx) -> Result<String, To
                 tmux,
                 tmux_session,
             },
-        )
-        .await
+        ))
+        .await?
         .map_err(map_term_error)?;
 
     let audit_command = open_audit_command(

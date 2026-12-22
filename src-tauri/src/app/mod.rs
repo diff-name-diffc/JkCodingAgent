@@ -1,7 +1,7 @@
 use crate::agent::DispatcherState;
 use crate::{
-    agent, architecture_canvas, browser, chat_images, mcp, platform, project, python_runner, rag,
-    scm, shared::TaskManager, ssh_tool, task_runtime, workspace,
+    agent, architecture_canvas, browser, chat_images, mcp, platform, project, python_runner, scm,
+    shared::TaskManager, ssh_tool, task_runtime, workspace,
 };
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
@@ -37,27 +37,11 @@ pub fn run() {
             // MCP 注册表由 DispatcherState 内部基于共享 DB 构造，
             // 这里把同一实例注册给 Tauri 命令层（Clone 共享底层缓存与连接池）。
             app.manage(dispatcher_state.mcp_registry());
-            // RAG 配置权威源同样在全局库：注入读取入口（store 在 builder 链注册）。
-            app.state::<rag::RagConfigStore>()
-                .attach_db(dispatcher_state.db().clone());
             app.manage(dispatcher_state);
 
             // 后台预热 login shell 环境，避免第一次启动任务时阻塞
             std::thread::spawn(|| {
                 platform::get_login_shell_path();
-            });
-
-            // 自动启动 RAG sidecar（异步，不阻塞 setup；失败仅记日志，
-            // 用户可在「RAG 知识库」配置面板查看状态并手动重启）
-            let app_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                let manager = app_handle.state::<rag::RagManager>();
-                let store = app_handle.state::<rag::RagConfigStore>();
-                if let Err(error) = manager.ensure_started(&app_handle, store.inner()).await {
-                    let logs = app_handle.state::<rag::RagLogStore>();
-                    logs.append_system(&app_handle, format!("RAG sidecar 自动启动失败：{error:#}"));
-                    eprintln!("[rag] 自动启动失败：{error:#}");
-                }
             });
 
             Ok(())
@@ -66,9 +50,6 @@ pub fn run() {
         .manage(browser::BrowserManager::default())
         .manage(python_runner::PythonRunnerState::default())
         .manage(workspace::RopeManager::new())
-        .manage(rag::RagManager::default())
-        .manage(rag::RagConfigStore::default())
-        .manage(rag::RagLogStore::default())
         // 聊天图片唯一服务出口：`chat-image://{image_id}` 自定义协议，
         // <img src> 直接引用，前端不再有 invoke resolve 两阶段渲染。
         .register_asynchronous_uri_scheme_protocol(
@@ -95,15 +76,6 @@ pub fn run() {
             python_runner::commands::python_runner_start,
             python_runner::commands::python_runner_stop,
             python_runner::commands::python_runner_clear_result,
-            rag::commands::rag_restart,
-            rag::commands::rag_status,
-            rag::commands::rag_get_kb_config,
-            rag::commands::rag_save_kb_config,
-            rag::commands::rag_test_connection,
-            rag::commands::rag_logs_snapshot,
-            rag::commands::rag_logs_clear,
-            rag::commands::rag_ingest_files,
-            rag::commands::rag_ingest_job_status,
             browser::commands::browser_click_at,
             browser::commands::browser_go_back,
             browser::commands::browser_navigate,
@@ -212,25 +184,5 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app_handle, event| {
-            // 应用退出时优雅停止 RAG sidecar，避免孤儿进程。
-            // 退出回调是同步上下文，无法 await；这里只 take + kill，
-            // 进程退出由 OS 回收，端口随进程消失而释放。
-            //
-            // 必须同时挂 ExitRequested 与 Exit 两个事件：
-            // - macOS 的 Cmd+Q / Dock 退出走 applicationShouldTerminate，
-            //   tao 只发 LoopDestroyed（→ RunEvent::Exit），不发
-            //   ExitRequested（仅「最后一个窗口 Destroyed」与
-            //   app_handle.exit() 两条路径触发），只挂 ExitRequested
-            //   会在 macOS 正常退出时漏杀 sidecar（tauri#9198/#13778）。
-            // - RunEvent::Exit 在事件循环结束后、进程退出前必达，
-            //   是兜底清理点；stop_for_exit 内部 take() 幂等，重复触发无害。
-            if matches!(
-                event,
-                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-            ) {
-                let manager = app_handle.state::<rag::RagManager>();
-                manager.stop_for_exit();
-            }
-        });
+        .run(|_app_handle, _event| {});
 }

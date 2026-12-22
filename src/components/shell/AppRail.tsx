@@ -13,8 +13,6 @@ interface AppRailProps {
   /** 欢迎页内部切视图；项目工作台传 onNavigateHome 代替。 */
   onSpaceChange?: (space: HomeSpace) => void;
   onNavigateHome?: (space: HomeSpace) => void;
-  projectId?: string;
-  projectPath?: string;
 }
 
 const ENTRIES: {
@@ -33,13 +31,7 @@ const ENTRIES: {
  * 欢迎页与项目工作台共用同一组件，保证互转入口位置一致；
  * 常驻短标签支持直接识别，Tooltip 提供完整入口名称。
  */
-export function AppRail({
-  space,
-  onSpaceChange,
-  onNavigateHome,
-  projectId,
-  projectPath,
-}: AppRailProps) {
+export function AppRail({ space, onSpaceChange, onNavigateHome }: AppRailProps) {
   const activeKey: HomeSpace = space === "project" ? "projects" : space;
   const handle = (key: HomeSpace) => {
     if (space === "project") onNavigateHome?.(key);
@@ -75,7 +67,7 @@ export function AppRail({
       </nav>
 
       <div className="ai-app-rail-footer">
-        <SidebarFooterActions projectId={projectId} projectPath={projectPath} />
+        <SidebarFooterActions />
       </div>
     </div>
   );

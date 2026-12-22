@@ -4,7 +4,9 @@
 
 ## 1. 背景与目标
 
-`ssh_exec` 走 russh exec channel，stdin 启动时一次写入即 EOF（`command_exec.rs:136-144`），不支持中途喂入；交互检测（`PROMPT_IDLE_SECS=8` / `MAX_SILENT_IDLE_SECS=60`，`command_exec.rs:14-15`、`:245-249`）命中后只能中止并返回 `interactiveBlocked`，引导文案劝模型改写非交互命令。总有一类任务无法非交互化：REPL、全屏程序（top/htop/less/vi）、分步向导、未预见的确认提示。
+`ssh_exec` 走 russh exec channel，stdin 启动时一次写入即 EOF（`command_exec.rs:136-144`，行号以本基线为准），不支持中途喂入；交互检测命中后只能中止并返回 `interactiveBlocked`，引导文案劝模型改写非交互命令。总有一类任务无法非交互化：REPL、全屏程序（top/htop/less/vi）、分步向导、未预见的确认提示。
+
+> **2026-11-11 更正**：本节所述交互检测当时是「静默 timeout/4（8..60s）或提示符命中」两档，其中静默档会把 `setsid nohup ... & sleep 25` 这类正常安静命令误杀，已移除（`PROMPT_IDLE_SECS=8` 现仅用于提示符证据的停留窗口，`MAX_SILENT_IDLE_SECS` 已删除）。详见 `docs/ssh-exec-interactive-detection-2026-11-11.md`。
 
 **目标：把一台真实的远程终端暴露给 Agent**——agent 能打开终端、发送按键、读取屏幕，自主完成「读→决策→写」的交互循环。
 

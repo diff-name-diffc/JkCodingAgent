@@ -15,8 +15,8 @@ export type SaveStatus = "loading" | "saving" | "saved" | "error" | "unsaved";
 /**
  * 保存源的模式（UI-21 遗留领取，供 save-sources 注册表使用）：
  * - auto：debounce 自动保存——dirty 语义为「保存中」（等待中的 timer 或进行中的保存）；
- * - manual：手动保存（如 RAG 配置页）——dirty 语义为「未保存的修改」，
- *   指示器显示「未保存」而非谎报「保存中」。
+ * - manual：手动保存——dirty 语义为「未保存的修改」，指示器显示「未保存」
+ *   而非谎报「保存中」。
  */
 export type SaveSourceMode = "auto" | "manual";
 
@@ -34,7 +34,7 @@ export interface SaveSourceStatusInput {
  *
  * - 任一源失败即 error：失败不被「保存中」掩盖；
  * - saving：全局 dirty（=pending||saving）或任一 auto 源 dirty 或任一源保存进行中；
- * - unsaved：仅 manual 源（RAG）有未保存修改——与 saving 区分显示，不谎报；
+ * - unsaved：仅 manual 源有未保存修改——与 saving 区分显示，不谎报；
  * - 全部空闲即 saved（空 sources 时退化为 primary 单源派生，逐位一致）。
  */
 export function aggregateSaveStatuses(

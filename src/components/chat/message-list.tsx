@@ -18,6 +18,7 @@ import { buildItems, projectLiveMessageItems, type MessageDisplayItem } from "./
 import { OVERSCAN_ROWS, ROW_ESTIMATE_PX, shouldUseWindowing } from "./message-list-metrics";
 import { RowUiStateProvider, useRowUiStateStore } from "./row-ui-state";
 import { useCopyOnSelect } from "./use-copy-on-select";
+import { useFailedToolCopyShortcut } from "./use-failed-tool-copy-shortcut";
 import type { ToolActivityItem } from "../dispatcher-chat/tool-activity";
 
 /**
@@ -65,6 +66,14 @@ export interface MessageListProps {
   onConfigureModel?: (category?: ModelCategory) => void;
   /** 领域化空态文案（UI-15 A06）：不传则用通用聊天欢迎语。 */
   emptyState?: ChatEmptyStateContent;
+  /**
+   * 是否注册列表级应用快捷键（缺省 false，opt-in）。目前只有失败工具详情复制
+   * （`Mod+Shift+E`）。必须由「当前可见」的消息表面显式传 true；隐藏工作区
+   * （多项目保活）与保活隐藏 pane 一律 false——隐藏实例仍在渲染且 items 是
+   * 全量历史，不门控会让每个保活会话各挂一份 window 监听，同一次按键叠加
+   * 触发多次复制与 toast。
+   */
+  shortcutsEnabled?: boolean;
   className?: string;
 }
 
@@ -93,6 +102,7 @@ function MessageListInner({
   onPickPrompt,
   onConfigureModel,
   emptyState,
+  shortcutsEnabled,
   className,
 }: MessageListProps) {
   // 流式 live state 在此订阅（而非经 ChatShell 下传）：token 流的每帧
@@ -107,6 +117,11 @@ function MessageListInner({
   );
 
   const isStreaming = Boolean(liveState && (liveState.hasPendingRun || liveState.isLoading));
+
+  // 失败工具复制（Mod+Shift+E）：必须在 isEmpty 早退之前调用，保证 hooks
+  // 顺序稳定（空态/有消息两态都会走到这里）。items 每帧换新数组，
+  // hook 内部走 ref 存最新值。未显式开启的列表不注册（fail-safe）。
+  useFailedToolCopyShortcut(items, { enabled: shortcutsEnabled === true });
 
   const { containerRef, adjustScrollPosition } = useAutoScroll(sessionId);
   const handleCopyOnSelect = useCopyOnSelect();

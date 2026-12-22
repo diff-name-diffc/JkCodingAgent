@@ -10,15 +10,6 @@
     "opener:default",
     "dialog:default",
     "shell:default",
-    "clipboard-manager:allow-write-text",
-    {
-      "identifier": "shell:allow-execute",
-      "allow": [
-        {
-          "name": "binaries/rag-server",
-          "sidecar": true
-        }
-      ]
-    }
+    "clipboard-manager:allow-write-text"
   ]
 }

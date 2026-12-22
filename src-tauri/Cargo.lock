@@ -2877,6 +2877,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "dirs",
+ "encoding_rs",
  "futures",
  "glob",
  "image",

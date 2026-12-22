@@ -251,6 +251,8 @@ mod tests {
             root_request_message_id: "anchor".to_string(),
             cancel_rx,
             prepared_arguments: None,
+            execution_guard: None,
+            deferred_execution: None,
         };
 
         let (first, second) = context

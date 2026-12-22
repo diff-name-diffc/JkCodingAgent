@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import type { McpStatus, ModelCategory, Project } from "../../types";
+import type { McpStatus, ModelCategory } from "../../types";
 
 const AppSettingsDialog = lazy(() =>
   import("../AppSettingsDialog").then((module) => ({ default: module.AppSettingsDialog })),
@@ -8,7 +8,6 @@ const McpStatusDialog = lazy(() =>
   import("../McpStatusDialog").then((module) => ({ default: module.McpStatusDialog })),
 );
 interface ProjectOverlaysProps {
-  project: Project;
   showSettings: boolean;
   /** 「配置模型」深链携带的模型服务页初始分类（UI-25 遗留）；null 走缺省。 */
   settingsProvidersCategory?: ModelCategory | null;
@@ -23,7 +22,6 @@ interface ProjectOverlaysProps {
 }
 
 export function ProjectOverlays({
-  project,
   showSettings,
   settingsProvidersCategory,
   showMcpStatus,
@@ -42,8 +40,6 @@ export function ProjectOverlays({
           <AppSettingsDialog
             initialTab="providers"
             initialProvidersCategory={settingsProvidersCategory ?? undefined}
-            projectId={project.id}
-            projectPath={project.path}
             onClose={onCloseSettings}
           />
         </Suspense>

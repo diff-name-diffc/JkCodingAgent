@@ -148,7 +148,7 @@ export function createDispatcherEventChannel({
           ...state,
           assistantPlaceholder: "正在规划工具调用...",
           // 只有明确发起工具的这条消息属于阶段说明；下一次模型调用本身
-          // 不能降级已输出的无工具回复（后台任务等待期间可有多条渐进回复）。
+          // 不能降级已输出的无工具回复。
           streamingSegments: currentAssistantMessageId
             ? markAssistantTextAsProgress(state.streamingSegments, currentAssistantMessageId)
             : state.streamingSegments,
@@ -165,18 +165,11 @@ export function createDispatcherEventChannel({
           assistantPlaceholder:
             event.data.phase === "cleaning"
               ? "正在清理工具任务，请等待实际操作结束..."
-              : event.data.phase === "waiting"
-                ? "正在等待工具完成..."
+              : event.data.phase === "executing"
+                ? "正在等待工具执行完成..."
                 : event.data.phase === "cancelling"
                   ? "正在停止工具任务..."
                   : "正在思考...",
-        }));
-        break;
-      case "toolAccepted":
-        if (!isActiveRun) return;
-        updateLiveSessionState(targetSessionId, (state) => ({
-          ...state,
-          assistantPlaceholder: "工具已受理，正在继续处理...",
         }));
         break;
       case "toolStarted":

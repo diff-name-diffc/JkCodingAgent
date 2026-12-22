@@ -11,7 +11,6 @@ pub(super) struct ToolPolicyRow {
     pub(super) parallel_readonly: bool,
     pub(super) self_managed_timeout: bool,
     pub(super) resource: ClaimResource,
-    pub(super) dispatch_window_ms: u64,
 }
 
 struct ToolPolicyOptions {
@@ -19,7 +18,6 @@ struct ToolPolicyOptions {
     parallel_readonly: bool,
     self_managed_timeout: bool,
     force_compress_after_chars: usize,
-    dispatch_window_ms: u64,
 }
 
 impl ToolPolicyOptions {
@@ -28,21 +26,18 @@ impl ToolPolicyOptions {
         parallel_readonly: false,
         self_managed_timeout: false,
         force_compress_after_chars: DEFAULT_FORCE_COMPRESS_AFTER_CHARS,
-        dispatch_window_ms: DEFAULT_DISPATCH_WINDOW_MS,
     };
     const PARALLEL_READONLY: Self = Self {
         default_compress: false,
         parallel_readonly: true,
         self_managed_timeout: false,
         force_compress_after_chars: DEFAULT_FORCE_COMPRESS_AFTER_CHARS,
-        dispatch_window_ms: READONLY_DISPATCH_WINDOW_MS,
     };
     const SELF_MANAGED: Self = Self {
         default_compress: false,
         parallel_readonly: false,
         self_managed_timeout: true,
         force_compress_after_chars: DEFAULT_FORCE_COMPRESS_AFTER_CHARS,
-        dispatch_window_ms: DEFAULT_DISPATCH_WINDOW_MS,
     };
     /// 命令执行类工具（exec / local_zsh）：默认开启压缩，超时自管，
     /// 压缩阈值用命令类高阈值（内联截断兜不住的输出才值得摘要）。
@@ -51,7 +46,6 @@ impl ToolPolicyOptions {
         parallel_readonly: false,
         self_managed_timeout: true,
         force_compress_after_chars: COMMAND_FORCE_COMPRESS_AFTER_CHARS,
-        dispatch_window_ms: DEFAULT_DISPATCH_WINDOW_MS,
     };
     /// 命令执行类工具的「默认不压缩」预设（ssh_exec）：命令输出常需逐字核对，
     /// 压缩须由模型显式声明；声明后也只在超过命令类高阈值时才真正摘要。
@@ -60,7 +54,6 @@ impl ToolPolicyOptions {
         parallel_readonly: false,
         self_managed_timeout: true,
         force_compress_after_chars: COMMAND_FORCE_COMPRESS_AFTER_CHARS,
-        dispatch_window_ms: DEFAULT_DISPATCH_WINDOW_MS,
     };
 }
 
@@ -84,7 +77,6 @@ const fn policy_row(
         parallel_readonly: options.parallel_readonly,
         self_managed_timeout: options.self_managed_timeout,
         resource,
-        dispatch_window_ms: options.dispatch_window_ms,
     }
 }
 
@@ -192,7 +184,8 @@ pub(super) static TOOL_POLICY_TABLE: &[ToolPolicyRow] = &[
     // ── 图像生成 ──
     // 默认超时与调用可声明区间见 spec 顶部常量组（IMAGE_TOOL_*）：统一超时
     // 工具，Agent 可在调用参数中声明 timeout_secs 延长预算（见
-    // call_timeout_range / effective_timeout_secs）。
+    // call_timeout_range / effective_timeout_secs）。图片请求相互独立，不与未知
+    // 外部工具共用全局写锁；并发仅受全局叶子额度限制。
     policy_row(
         "generate_image",
         ToolCategory::Image,
@@ -200,7 +193,7 @@ pub(super) static TOOL_POLICY_TABLE: &[ToolPolicyRow] = &[
         ToolSafety::ReviewRequired,
         IMAGE_TOOL_TIMEOUT_SECS,
         ToolPolicyOptions::SERIAL,
-        ClaimResource::External,
+        ClaimResource::Independent,
     ),
     policy_row(
         "edit_image",
@@ -209,7 +202,7 @@ pub(super) static TOOL_POLICY_TABLE: &[ToolPolicyRow] = &[
         ToolSafety::ReviewRequired,
         IMAGE_TOOL_TIMEOUT_SECS,
         ToolPolicyOptions::SERIAL,
-        ClaimResource::External,
+        ClaimResource::Independent,
     ),
     // ── 图像分析 ──
     // 只读外部网络工具：读取本地/远端图片并调用视觉模型，不变更任何外部
@@ -229,13 +222,14 @@ pub(super) static TOOL_POLICY_TABLE: &[ToolPolicyRow] = &[
         ToolSafety::Safe,
         1500,
         ToolPolicyOptions::SELF_MANAGED,
-        ClaimResource::External,
+        ClaimResource::Independent,
     ),
     // ── 图片下载 ──
     // fetch_image 按给定 URL 下载图片入库：网络侧只读，落盘走应用自管的
     // 聊天图片库；下载内容在工具内做魔数校验（仅 png/jpg/webp/gif 二进制，
     // HTML/SVG/文本等非图片响应直接拒绝），无需 AI 审查。慢速图源可经调用
-    // 参数声明更长预算（FETCH_IMAGE_* 常量组）。
+    // 参数声明更长预算（FETCH_IMAGE_* 常量组）。图片 ID 由 UUID 唯一分配，
+    // 不与其它外部调用共享需要串行保护的宿主资源。
     policy_row(
         "fetch_image",
         ToolCategory::Image,
@@ -249,7 +243,7 @@ pub(super) static TOOL_POLICY_TABLE: &[ToolPolicyRow] = &[
         ToolSafety::Safe,
         FETCH_IMAGE_TIMEOUT_SECS,
         ToolPolicyOptions::SERIAL,
-        ClaimResource::External,
+        ClaimResource::Independent,
     ),
     // ── SSH ──
     // ssh_list_servers 只做本地配置的只读投影（不含凭据），安全声明为只读；
@@ -271,7 +265,7 @@ pub(super) static TOOL_POLICY_TABLE: &[ToolPolicyRow] = &[
         ToolCategory::Ssh,
         ToolAccess::EXTERNAL_EFFECTS,
         ToolSafety::ReviewRequired,
-        300,
+        600,
         ToolPolicyOptions::UNCOMPRESSED_SELF_MANAGED,
         ClaimResource::SshServer,
     ),
@@ -336,7 +330,7 @@ pub(super) static TOOL_POLICY_TABLE: &[ToolPolicyRow] = &[
         ToolCategory::Ssh,
         ToolAccess::EXTERNAL_EFFECTS,
         ToolSafety::ReviewRequired,
-        300,
+        600,
         ToolPolicyOptions::UNCOMPRESSED_SELF_MANAGED,
         ClaimResource::SshServer,
     ),

@@ -39,6 +39,7 @@ impl Fixture {
             ssh_manager: SshSessionManager::new(pool.clone()),
             review_context: RigReviewContext::unconfigured(),
             app_handle: None,
+            invocation: None,
         };
         let store = SnapshotStore::new(session_root, "session-one".into());
         Self {
@@ -99,6 +100,37 @@ impl Fixture {
             cursor: None,
         }
     }
+}
+
+#[tokio::test]
+async fn update_consumes_explicit_deferred_invocation() {
+    use crate::agent::rig_ext::r#loop::invocation::{DeferredExecution, ToolInvocationContext};
+    use crate::agent::rig_ext::r#loop::resources::{Claim, Resource};
+
+    let mut fixture = Fixture::new();
+    let (_cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+    fixture.context.invocation = Some(ToolInvocationContext {
+        workspace_id: "session-one".into(),
+        agent_run_id: "run".into(),
+        task_id: "task".into(),
+        tool_call_id: "call".into(),
+        root_request_message_id: "request".into(),
+        cancel_rx,
+        prepared_arguments: None,
+        execution_guard: None,
+        deferred_execution: Some(std::sync::Arc::new(DeferredExecution::new(
+            vec![Claim {
+                resource: Resource::Session("log-update-deferred-test".into()),
+                write: true,
+            }],
+            None,
+        ))),
+    });
+    let status = fixture
+        .update_ready(fixture.options().sources.clone())
+        .await;
+    assert_eq!(status.current.as_ref().unwrap().generation, 1);
+    assert_eq!(status.current.as_ref().unwrap().files.len(), 1);
 }
 
 #[tokio::test]

@@ -40,6 +40,8 @@ pub(crate) struct UpdateContext {
     pub ssh_manager: SshSessionManager,
     pub review_context: RigReviewContext,
     pub app_handle: Option<AppHandle>,
+    /// start_update 会跨 tokio::spawn，必须显式携带延迟执行上下文。
+    pub invocation: Option<crate::agent::rig_ext::r#loop::invocation::ToolInvocationContext>,
 }
 
 pub(crate) struct UpdateJob {
@@ -255,94 +257,103 @@ async fn execute_update_inner(
         let remaining = job.options.max_total_bytes.saturating_sub(raw_bytes).max(1);
         let source_started_at = Utc::now();
         let source_started = Instant::now();
-        let (bytes, evidence) = match source {
-            LogSource::LocalFile { path } => {
-                let source_path = PathBuf::from(path);
-                let copied = blocking({
-                    let source_path = source_path.clone();
-                    let destination = destination.clone();
-                    let cancel = reporter.cancel();
-                    let counter = reporter.raw_counter();
-                    move || {
-                        copy_local_file(
-                            &source_path,
-                            &destination,
+        let sync = crate::agent::rig_ext::r#loop::invocation::with_execution_guard(async {
+            let outcome = match source {
+                LogSource::LocalFile { path } => {
+                    let source_path = PathBuf::from(path);
+                    let copied = blocking({
+                        let source_path = source_path.clone();
+                        let destination = destination.clone();
+                        let cancel = reporter.cancel();
+                        let counter = reporter.raw_counter();
+                        move || {
+                            copy_local_file(
+                                &source_path,
+                                &destination,
+                                remaining,
+                                cancel,
+                                deadline,
+                                counter,
+                            )
+                        }
+                    })
+                    .await??;
+                    let bytes = copied.bytes;
+                    let collection = SourceMetrics::new(source_started_at, source_started, bytes);
+                    let evidence =
+                        SourceEvidence::file(copied.before, copied.after, bytes, collection);
+                    (bytes, evidence)
+                }
+                LogSource::Docker { .. } | LogSource::SshFile { .. } => {
+                    let command = source.remote_command(&window).unwrap_or_default();
+                    let result = context
+                        .ssh_manager
+                        .execute_stream(
+                            context.session_root.clone(),
+                            context.workspace_id.clone(),
+                            context.review_context.session_title.clone(),
+                            source.server_id().unwrap_or_default().to_string(),
+                            session_id.clone(),
+                            command.clone(),
+                            destination.clone(),
                             remaining,
-                            cancel,
-                            deadline,
-                            counter,
+                            remaining_secs(deadline),
+                            Some(reporter.cancel()),
+                            approvals[index].clone(),
+                            source.sudo(),
+                            reporter.raw_counter(),
                         )
+                        .await
+                        .map_err(|failure| UpdateFailure::failed(failure.message))?;
+                    command_history::record(
+                        &context.workspace_id,
+                        "ssh_log_snapshot_update",
+                        source.server_id().unwrap_or_default(),
+                        &command,
+                        CommandHistoryStatus::Executed,
+                        &format!(
+                            "snapshot={} generation={} bytes={} exit={}",
+                            job.snapshot_id,
+                            job.generation,
+                            result.bytes_written,
+                            result.execution.exit_code
+                        ),
+                    );
+                    // 取消优先于退出码判定：用户主动 cancel 应落 Cancelled 态而非
+                    // 失败（与 copy_local_file 的本地取消语义一致）。
+                    if result.execution.cancelled {
+                        return Err(UpdateFailure::cancelled(format!(
+                            "远程日志读取已取消（{}），当前暂存不会发布",
+                            source.label()
+                        )));
                     }
-                })
-                .await??;
-                let bytes = copied.bytes;
-                let collection = SourceMetrics::new(source_started_at, source_started, bytes);
-                let evidence = SourceEvidence::file(copied.before, copied.after, bytes, collection);
-                (bytes, evidence)
-            }
-            LogSource::Docker { .. } | LogSource::SshFile { .. } => {
-                let command = source.remote_command(&window).unwrap_or_default();
-                let result = context
-                    .ssh_manager
-                    .execute_stream(
-                        context.session_root.clone(),
-                        context.workspace_id.clone(),
-                        context.review_context.session_title.clone(),
-                        source.server_id().unwrap_or_default().to_string(),
-                        session_id.clone(),
-                        command.clone(),
-                        destination.clone(),
-                        remaining,
-                        remaining_secs(deadline),
-                        Some(reporter.cancel()),
-                        approvals[index].clone(),
-                        source.sudo(),
-                        reporter.raw_counter(),
-                    )
-                    .await
-                    .map_err(|failure| UpdateFailure::failed(failure.message))?;
-                command_history::record(
-                    &context.workspace_id,
-                    "ssh_log_snapshot_update",
-                    source.server_id().unwrap_or_default(),
-                    &command,
-                    CommandHistoryStatus::Executed,
-                    &format!(
-                        "snapshot={} generation={} bytes={} exit={}",
-                        job.snapshot_id,
-                        job.generation,
-                        result.bytes_written,
-                        result.execution.exit_code
-                    ),
-                );
-                // 取消优先于退出码判定：用户主动 cancel 应落 Cancelled 态而非
-                // 失败（与 copy_local_file 的本地取消语义一致）。
-                if result.execution.cancelled {
-                    return Err(UpdateFailure::cancelled(format!(
-                        "远程日志读取已取消（{}），当前暂存不会发布",
-                        source.label()
-                    )));
-                }
-                if result.execution.exit_code != 0 || result.execution.external_state_unknown {
-                    return Err(UpdateFailure::failed(format!(
-                        "远程日志读取失败（{}）：exit={} {}",
-                        source.label(),
-                        result.execution.exit_code,
-                        result.execution.stderr
-                    )));
-                }
-                let bytes = result.bytes_written;
-                let collection = SourceMetrics::new(source_started_at, source_started, bytes);
-                let evidence = match source {
-                    LogSource::SshFile { .. } => {
-                        let (before, after) = parse_fingerprints(&result.execution.stderr)?;
-                        SourceEvidence::file(before, after, bytes, collection)
+                    if result.execution.exit_code != 0 || result.execution.external_state_unknown {
+                        return Err(UpdateFailure::failed(format!(
+                            "远程日志读取失败（{}）：exit={} {}",
+                            source.label(),
+                            result.execution.exit_code,
+                            result.execution.stderr
+                        )));
                     }
-                    LogSource::Docker { .. } => SourceEvidence::docker(collection),
-                    LogSource::LocalFile { .. } => unreachable!(),
-                };
-                (bytes, evidence)
-            }
+                    let bytes = result.bytes_written;
+                    let collection = SourceMetrics::new(source_started_at, source_started, bytes);
+                    let evidence = match source {
+                        LogSource::SshFile { .. } => {
+                            let (before, after) = parse_fingerprints(&result.execution.stderr)?;
+                            SourceEvidence::file(before, after, bytes, collection)
+                        }
+                        LogSource::Docker { .. } => SourceEvidence::docker(collection),
+                        LogSource::LocalFile { .. } => unreachable!(),
+                    };
+                    (bytes, evidence)
+                }
+            };
+            Ok::<(u64, SourceEvidence), UpdateFailure>(outcome)
+        });
+        let (bytes, evidence) = if let Some(invocation) = context.invocation.clone() {
+            invocation.scope(sync).await.map_err(tool_failure)??
+        } else {
+            sync.await.map_err(tool_failure)??
         };
         blocking({
             let destination = destination.clone();

@@ -83,6 +83,11 @@ pub trait ToolExecutionPolicy: Send + Sync {
         Default::default()
     }
 
+    /// 自管审查工具是否在副作用边界自行取得执行守卫。
+    fn defer_resource_until_after_review(&self, _tool: &PortableDynamicTool) -> bool {
+        false
+    }
+
     /// 调用前置：门禁（审查/授权/参数准备）。
     async fn before_call(&self, _tool: &PortableDynamicTool, _call: &ToolCall) -> ToolCallGuard {
         ToolCallGuard { rejection: None }

@@ -1,7 +1,7 @@
 //! 应用级键值配置：app_config 表（key → value_json）。
 //!
 //! 承载不属于智能体领域但同属应用生命周期配置的条目：全局浏览器选项
-//! （browser）、RAG 知识库配置（rag）。外观主题已并入 `AhaSettingsV2`
+//! （browser）。外观主题已并入 `AhaSettingsV2`
 //! （dispatcher_settings.theme），不再占用本表。
 
 use anyhow::{Context, Result};
@@ -10,7 +10,6 @@ use rusqlite::{params, OptionalExtension, Transaction};
 use super::DispatcherDb;
 
 pub(crate) const BROWSER_KEY: &str = "browser";
-pub(crate) const RAG_KEY: &str = "rag";
 
 const APP_CONFIG_DDL: &str = "CREATE TABLE IF NOT EXISTS app_config (
     key TEXT PRIMARY KEY,
@@ -34,17 +33,6 @@ impl DispatcherDb {
         .optional()
         .context("load app_config")
     }
-
-    pub fn set_app_config_json(&self, key: &str, value_json: &str) -> Result<()> {
-        let conn = self.conn()?;
-        conn.execute(
-            "INSERT INTO app_config (key, value_json) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value_json = ?2",
-            params![key, value_json],
-        )
-        .with_context(|| format!("save app_config {key}"))?;
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -60,15 +48,8 @@ mod tests {
     }
 
     #[test]
-    fn roundtrips_json_values() {
+    fn missing_key_returns_none() {
         let (db, _root) = test_db();
-        const KEY: &str = "roundtrip-test";
-        assert!(db.get_app_config_json(KEY).unwrap().is_none());
-        db.set_app_config_json(KEY, r#"{"flag":true}"#).unwrap();
-        db.set_app_config_json(KEY, r#"{"flag":false}"#).unwrap();
-        assert_eq!(
-            db.get_app_config_json(KEY).unwrap().as_deref(),
-            Some(r#"{"flag":false}"#)
-        );
+        assert!(db.get_app_config_json("missing-key").unwrap().is_none());
     }
 }

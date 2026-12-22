@@ -1,22 +1,7 @@
-//! 应用重启只恢复事实与交付，绝不重放外部副作用。
+//! 应用重启只恢复中断事实，绝不重放外部副作用。
 use super::*;
 
 impl DispatcherDb {
-    pub(crate) fn pending_root_tool_completions(
-        &self,
-        workspace: &str,
-    ) -> Result<Vec<ToolCompletion>> {
-        let conn = self.conn()?;
-        let mut statement = conn.prepare(
-            "SELECT c.*, r.tool_name, r.tool_call_id, r.dispatch_round
-             FROM dispatcher_tool_completions c JOIN dispatcher_tool_runs r ON r.id=c.tool_run_id
-             WHERE r.workspace_id=?1 AND r.parent_run_id IS NULL AND c.observed_request_step IS NULL
-             ORDER BY c.event_id",
-        )?;
-        let rows = statement.query_map([workspace], map_completion)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-    }
-
     pub(crate) fn recover_interrupted_tool_tasks(&self) -> Result<()> {
         let tasks = {
             let conn = self.conn()?;
@@ -69,7 +54,7 @@ impl DispatcherDb {
                 // 部分批次可能在登记后崩溃，先补齐唯一 tool 应答，再交给新 run 观察。
                 let row = self.load_tool_run(&task)?;
                 if row.reply_message_id.is_none() {
-                    self.reply_to_tool_task(&workspace, &task, Some(event))?;
+                    self.reply_to_tool_task(&workspace, &task, event)?;
                 }
             } else {
                 // 子 scope 的中断由父调用报告；内部事实不混入主对话。
@@ -89,7 +74,7 @@ impl DispatcherDb {
             rows.collect::<rusqlite::Result<Vec<_>>>()?
         };
         for (workspace, task, event) in unpaired {
-            self.reply_to_tool_task(&workspace, &task, Some(event))?;
+            self.reply_to_tool_task(&workspace, &task, event)?;
         }
         self.conn()?.execute("UPDATE dispatcher_tool_completions SET observed_request_step=-1 WHERE observed_request_step IS NULL AND tool_run_id IN (SELECT id FROM dispatcher_tool_runs WHERE parent_run_id IS NOT NULL)", [])?;
         Ok(())

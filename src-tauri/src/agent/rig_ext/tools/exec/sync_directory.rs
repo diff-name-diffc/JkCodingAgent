@@ -314,9 +314,11 @@ async fn execute_inner(
         .await
         .unwrap_or_default();
 
-    let result = manager
-        .sync_directory(server, request.clone(), source, cancel_rx)
-        .await;
+    let result = crate::agent::rig_ext::r#loop::invocation::with_execution_guard(
+        manager.sync_directory(server, request.clone(), source, cancel_rx),
+    )
+    .await
+    .map_err(|error| SyncFailure::Recoverable(error.to_string()))?;
     let record = audit_record(
         &workspace,
         &workspace_id,
@@ -447,6 +449,7 @@ fn audit_record(
         }),
         review: Some(review),
         interactive_blocked: false,
+        prompt_hint: None,
         elevated: false,
         error: result.as_ref().err().cloned().or_else(|| {
             output.and_then(|r| {

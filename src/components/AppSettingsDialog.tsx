@@ -2,7 +2,6 @@ import { useCallback, useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   Cpu,
-  Database,
   Plug,
   Server,
   Settings2,
@@ -25,11 +24,10 @@ import { ProvidersPage } from "./settings/providers/ProvidersPage";
 import { PurposesPage } from "./settings/providers/PurposesPage";
 import { SshServersPage } from "./settings/ssh/SshServersPage";
 import { McpServersPage } from "./settings/mcp/McpServersPage";
-import { RagKbConfigPanel } from "./settings/rag/RagKbConfigPanel";
 import type { ModelCategory } from "../types";
 
 export type SettingsNavKey =
-  "general" | "providers" | "purposes" | "tools" | "workflow" | "subAgents" | "mcp" | "ssh" | "rag";
+  "general" | "providers" | "purposes" | "tools" | "workflow" | "subAgents" | "mcp" | "ssh";
 
 type NavItem = { key: SettingsNavKey; label: string; icon: LucideIcon };
 
@@ -54,7 +52,6 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
       { key: "subAgents", label: "子智能体", icon: Users },
       { key: "mcp", label: "MCP 服务器", icon: Plug },
       { key: "ssh", label: "SSH", icon: SquareTerminal },
-      { key: "rag", label: "RAG 知识库", icon: Database },
     ],
   },
 ];
@@ -71,7 +68,6 @@ function normalizeInitialTab(tab?: string): SettingsNavKey {
     case "subAgents":
     case "mcp":
     case "ssh":
-    case "rag":
     case "general":
       return tab;
     default:
@@ -83,15 +79,11 @@ export function AppSettingsDialog({
   onClose,
   initialTab,
   initialProvidersCategory,
-  projectId,
-  projectPath,
 }: {
   onClose: () => void;
   initialTab?: string;
   /** 打开「模型服务」页时的初始分类标签（UI-25 深链：对话/视觉等，缺省 text）。 */
   initialProvidersCategory?: ModelCategory;
-  projectId?: string;
-  projectPath?: string;
 }) {
   const store = useAhaSettingsStore();
   const [activeNav, setActiveNav] = useState<SettingsNavKey>(() => normalizeInitialTab(initialTab));
@@ -102,8 +94,8 @@ export function AppSettingsDialog({
     initialProvidersCategory ?? null,
   );
 
-  // 关闭脏检查聚合全局管线 + 各页注册源（SSH/MCP 自动保存、RAG 手动保存，
-  // UI-21 遗留领取）：任一在保存中/有未保存修改都先经确认框落盘再关闭。
+  // 关闭脏检查聚合全局管线 + 各页注册源（SSH/MCP 自动保存，UI-21 遗留领取）：
+  // 任一在保存中/有未保存修改都先经确认框落盘再关闭。
   const requestClose = useCallback(() => {
     if (store.dirty || hasDirtySaveSources()) setConfirmingClose(true);
     else onClose();
@@ -231,9 +223,6 @@ export function AppSettingsDialog({
                     {activeNav === "subAgents" && <SubAgentsPage />}
                     {activeNav === "mcp" && <McpServersPage />}
                     {activeNav === "ssh" && <SshServersPage />}
-                    {activeNav === "rag" && (
-                      <RagKbConfigPanel projectId={projectId} projectPath={projectPath} />
-                    )}
                   </>
                 )}
               </div>

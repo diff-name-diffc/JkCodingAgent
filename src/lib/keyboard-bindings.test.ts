@@ -350,10 +350,11 @@ describe("shouldSkipBinding", () => {
 
 // ── 键位注册表无歧义门禁（UI-23d）──────────────────────────────────────────
 //
-// 镜像 use-chat-shortcuts（Mod+K/N/B/L、Mod+Shift+A、Escape）与 ProjectPage
-// 工作区键位（Mod+1..4、Mod+J）的应用级注册表。新增/删改键位必须同步此清单——
-// 本用例穷举平台×修饰键组合，保证任一按键事件至多命中一个绑定（冲突审查的
-// 自动化门禁）。
+// 手工镜像的应用级注册表：use-chat-shortcuts（Mod+K/N/B/L、Mod+Shift+A、
+// Escape）、ProjectPage 工作区键位（Mod+1..4、Mod+J）与 MessageList 的失败
+// 工具复制（Mod+Shift+E）。清单不 import 真实注册点，因此「改了真实键位却
+// 忘了同步这里」不会被自动发现——新增/删改键位必须同步此清单。同步后本用例
+// 穷举平台×修饰键组合，保证任一按键事件至多命中一个绑定。
 
 const APP_SHORTCUT_REGISTRY: ShortcutModifiers[] = [
   { key: "k", mod: true },
@@ -361,6 +362,7 @@ const APP_SHORTCUT_REGISTRY: ShortcutModifiers[] = [
   { key: "b", mod: true },
   { key: "l", mod: true },
   { key: "a", mod: true, shift: true },
+  { key: "e", mod: true, shift: true },
   { key: "Escape", mod: false },
   { key: "1", mod: true },
   { key: "2", mod: true },
@@ -370,7 +372,7 @@ const APP_SHORTCUT_REGISTRY: ShortcutModifiers[] = [
 ];
 
 describe("应用级键位注册表无歧义", () => {
-  const KEYS = ["a", "b", "j", "k", "l", "n", "1", "2", "3", "4", "Escape"];
+  const KEYS = ["a", "b", "e", "j", "k", "l", "n", "1", "2", "3", "4", "Escape"];
 
   it("穷举平台×修饰键组合：任一事件至多命中一个绑定", () => {
     for (const mac of [true, false]) {

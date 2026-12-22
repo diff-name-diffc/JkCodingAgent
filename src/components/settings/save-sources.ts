@@ -4,8 +4,8 @@ import type { SaveSourceMode } from "./save-status";
  * 设置各页保存状态的统一注册表（UI-21 遗留领取）。
  *
  * 头部 SaveStatusIndicator 此前只反映 use-aha-settings 全局管线的状态；
- * SSH 服务器页与 MCP 页各自持有 400ms debounce 本地保存管线、RAG 配置页为
- * 手动保存，三者的保存进度不进入指示器——在 SSH 页保存失败时头部可能仍显示
+ * SSH 服务器页与 MCP 页各自持有 400ms debounce 本地保存管线，保存进度
+ * 不进入指示器——在 SSH 页保存失败时头部可能仍显示
  * 「已保存」。本注册表让各页把 {dirty/saving/hasError/mode} 快照发布到模块级
  * 单例（模式参照 use-aha-settings / workflow-store），由指示器与关闭脏检查聚合消费。
  *
@@ -15,9 +15,9 @@ import type { SaveSourceMode } from "./save-status";
  * 覆盖首个实例，首个清理函数凭 flush 引用识别「已被覆盖」而不误删后来者。
  *
  * 卸载语义：SSH/MCP 页卸载（切导航页）前自行 flush-then-clear（修复 400ms
- * 窗口内切页丢编辑的既有缺陷，见各自页面）；RAG 为 manual 模式——切页放弃
- * 未保存修改是其既有语义（与手动保存模型一致），仅关闭弹窗时经确认框
- * 「保存并关闭」走 flushAllSaveSources。
+ * 窗口内切页丢编辑的既有缺陷，见各自页面）；manual 模式源（手动保存页）切页
+ * 放弃未保存修改是其既有语义，仅关闭弹窗时经确认框「保存并关闭」走
+ * flushAllSaveSources。
  */
 
 export interface SaveSourceStatus {

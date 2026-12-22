@@ -230,14 +230,7 @@ export function ProjectPage({
     onOpen: openBrowserPanel,
   });
 
-  const railNode = (
-    <AppRail
-      space="project"
-      onNavigateHome={onNavigateHome}
-      projectId={project.id}
-      projectPath={project.path}
-    />
-  );
+  const railNode = <AppRail space="project" onNavigateHome={onNavigateHome} />;
 
   const sessionPanelNode =
     !sessionSidebarCollapsed && budget.navWidth > 0 ? (
@@ -387,7 +380,6 @@ export function ProjectPage({
 
   const overlayNode = (
     <ProjectOverlays
-      project={project}
       showSettings={showDispatcherSettings}
       settingsProvidersCategory={settingsProvidersCategory}
       showMcpStatus={showMcpStatus}

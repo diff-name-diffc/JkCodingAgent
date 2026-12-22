@@ -29,7 +29,6 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use rig::completion::Message;
-use rig::message::{ToolCall, ToolResult, ToolResultContent, UserContent};
 use rig::tool::PortableDynamicTool;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
@@ -341,18 +340,6 @@ impl RigSubAgentRuntime {
 /// 组装 assistant 消息 / 思考链拆分：与主对话循环共用 `r#loop` 的单一实现
 /// （历史上此处存在逐行等价的本地副本，已归一删除，勿再复制）。
 use crate::agent::rig_ext::r#loop::{build_assistant_message, split_choice};
-
-/// 构造工具结果消息（结果 / 重试提示 / 未执行说明共用）。
-fn tool_result_message(call: &ToolCall, content: String) -> Message {
-    Message::User {
-        content: vec![UserContent::ToolResult(ToolResult {
-            call: call.id.clone(),
-            provider: call.provider.clone(),
-            name: call.function.name.clone(),
-            content: vec![ToolResultContent::text(content)],
-        })],
-    }
-}
 
 /// 结果截断（头尾各留一半），保证子智能体结果不撑爆父上下文。
 fn truncate_tool_result(result: &str) -> String {

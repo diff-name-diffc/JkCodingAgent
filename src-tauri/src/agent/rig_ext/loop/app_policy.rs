@@ -107,6 +107,12 @@ impl ToolExecutionPolicy for AppToolExecutionPolicy {
         &self.config.filesystem_roots
     }
 
+    fn defer_resource_until_after_review(&self, tool: &PortableDynamicTool) -> bool {
+        let spec = self.spec_for(tool);
+        spec.review_self_managed
+            && crate::agent::rig_ext::tools::spec::defer_resource_until_after_review(&spec.name)
+    }
+
     async fn before_call(&self, tool: &PortableDynamicTool, call: &ToolCall) -> ToolCallGuard {
         let spec = self.spec_for(tool);
         let reject_with = |error: ToolExecutionError| ToolCallGuard {
@@ -183,8 +189,9 @@ impl ToolExecutionPolicy for AppToolExecutionPolicy {
         // 默认 > 表默认」，经 spec::effective_timeout_secs 夹紧；白名单外恒为
         // 表值）；自管工具（unified_timeout=false）用兜底上限 `settle_ceiling_secs`
         // （工具自身预算之外的最后防线，取值 = 最坏合法预算），策略层不夹紧其单次值。
-        // 两者共用同一套「到点 → 发取消 → 宽限收敛 → 交接后台」流程，差别只在文案与
-        // 「是否值得发取消」：统一超时工具恒发，自管工具按 `cancellable` 声明。
+        // 两者共用同一套纯同步收口流程「到点 → 发取消 → 宽限收敛 → 仍不收敛则
+        // 强制 drop 释放守卫」，差别只在文案与「是否值得发取消」：统一超时工具
+        // 恒发，自管工具按 `cancellable` 声明。工具全部同步有界，不存在后台移交。
         // `timeout_secs == 0` 维持文档语义（不设统一超时限制）；策略表内工具恒 > 0。
         let ceiling_mode = !spec.execution.unified_timeout;
         let deadline_secs = if ceiling_mode {
@@ -210,8 +217,6 @@ impl ToolExecutionPolicy for AppToolExecutionPolicy {
             .map(|context| context.cancel_rx.clone())
             .or_else(|| self.config.cancel_rx.clone());
         let (cancel, cancel_rx) = watch::channel(false);
-        // 在途执行需要能被移交（上限到达时交给后台继续跑），因此持有 owned 工具：
-        // `PortableDynamicTool::execute` 借 `&self`，借用无法移进 spawn 后的任务。
         let owned_tool = tool.clone();
         let execution = async move {
             if let Some(mut context) = invocation {
@@ -232,12 +237,12 @@ impl ToolExecutionPolicy for AppToolExecutionPolicy {
                 let Some(settled) = settle_in_flight(execution).await else {
                     return Err(if ceiling_mode {
                         ToolExecutionError::timeout(format!(
-                            "错误：工具 '{}' 自管预算上限（{}秒）已过，底层操作未确认收敛，已在后台继续等待其结算：本轮按「结算未确认」处理。",
+                            "错误：工具 '{}' 自管预算上限（{}秒）已过，底层操作未确认收敛，已强制收口释放资源：本轮按「结算未确认」处理，副作用状态未知，重跑前先核实。",
                             spec.name, deadline_secs
                         ))
                     } else {
                         ToolExecutionError::timeout(format!(
-                            "错误：工具 '{}' 执行超时（{}秒），发出取消信号后 {} 秒内底层操作仍未收敛，已在后台继续等待其结算：本轮按「结算未确认」处理。",
+                            "错误：工具 '{}' 执行超时（{}秒），发出取消信号后 {} 秒内底层操作仍未收敛，已强制收口释放资源：本轮按「结算未确认」处理，副作用状态未知，重跑前先核实。",
                             spec.name, deadline_secs, SETTLE_CEILING.as_secs()
                         ))
                     }
@@ -265,7 +270,7 @@ impl ToolExecutionPolicy for AppToolExecutionPolicy {
                 cancel.send_replace(true);
                 let Some(settled) = settle_in_flight(execution).await else {
                     return Err(ToolExecutionError::cancelled(format!(
-                        "错误：工具 '{}' 执行取消，发出取消信号后 {} 秒内底层操作仍未收敛，已在后台继续等待其结算：本轮按「结算未确认」处理。",
+                        "错误：工具 '{}' 执行取消，发出取消信号后 {} 秒内底层操作仍未收敛，已强制收口释放资源：本轮按「结算未确认」处理，副作用状态未知，重跑前先核实。",
                         spec.name, SETTLE_CEILING.as_secs()
                     )));
                 };
@@ -281,22 +286,15 @@ impl ToolExecutionPolicy for AppToolExecutionPolicy {
     }
 }
 
-/// 等待在途执行收敛：超过 `SETTLE_CEILING` 仍不收敛时，把执行移交后台任务继续跑完
-/// （不 drop、不中止在途 I/O，结果丢弃仅留日志），返回 `None` 表示本轮结算未确认。
+/// 等待在途执行收敛（纯同步）：工具全部有界且响应取消，宽限内必然结算。
+/// 超过 `SETTLE_CEILING` 仍不收敛的病态 future 直接 drop——ExecutionGuard
+/// 随 future 释放资源、并发额度与 Run 租约，会话不会被永久锁死。
+/// 返回 `None` 表示本轮结算未确认（副作用状态未知，调用方按不可重试收口）。
 async fn settle_in_flight<F>(execution: Pin<Box<F>>) -> Option<F::Output>
 where
     F: Future + Send + 'static,
 {
-    let mut execution = execution;
-    match tokio::time::timeout(SETTLE_CEILING, &mut execution).await {
-        Ok(output) => Some(output),
-        Err(_) => {
-            tokio::spawn(async move {
-                let _ = execution.await;
-            });
-            None
-        }
-    }
+    tokio::time::timeout(SETTLE_CEILING, execution).await.ok()
 }
 
 impl AppToolExecutionPolicy {

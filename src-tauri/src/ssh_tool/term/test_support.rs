@@ -37,6 +37,16 @@ pub(super) struct ServerBehavior {
     pub(super) history_omit_status: bool,
     pub(super) exec_reply_delay: Duration,
     pub(super) omit_terminal_reply: bool,
+    /// 普通 exec 命令「先静默这段时长再输出」：用于验证静默不会被判定为
+    /// 等待交互输入（`ssh_exec` 的 drain 行为）。
+    pub(super) command_delay: Option<Duration>,
+    /// 普通 exec 命令只发输出、既不发退出码也不关闭通道：模拟远端程序卡住
+    /// （典型是读不可见的 `/dev/tty` 提示）。用于验证「尾部停在提示符上但没等到
+    /// 证据窗口就被超时收口」时仍能给出诊断字段。
+    pub(super) command_hold: bool,
+    /// 普通 exec 命令不发送 ExitStatus（只有 EOF + Close）：验证「退出码未知」
+    /// 走 -2 + external_state_unknown，而不是被判成交互阻塞。
+    pub(super) command_omit_status: bool,
 }
 
 type TmuxSessions = Arc<parking_lot::Mutex<std::collections::HashSet<String>>>;
@@ -183,6 +193,10 @@ impl russh::server::Handler for LoopHandler {
                 session.data(channel, b"[tmux attached]\r\n".to_vec())?;
             }
         } else {
+            if let Some(delay) = self.behavior.command_delay {
+                // 服务端任务里直接 sleep：客户端观察到的就是「一段时间没有任何输出」。
+                tokio::time::sleep(delay).await;
+            }
             session.data(
                 channel,
                 self.behavior
@@ -200,6 +214,12 @@ impl russh::server::Handler for LoopHandler {
                     self.behavior.history_omit_status,
                     session,
                 )?;
+            } else if self.behavior.command_hold {
+                // 输出已发、通道保持打开：客户端看到的是「尾部停在提示符上 + 静默」。
+                return Ok(());
+            } else if self.behavior.command_omit_status {
+                session.eof(channel)?;
+                session.close(channel)?;
             } else {
                 session.exit_status_request(channel, 0)?;
                 session.eof(channel)?;

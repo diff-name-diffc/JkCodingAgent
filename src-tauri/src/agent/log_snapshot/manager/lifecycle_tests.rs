@@ -15,6 +15,7 @@ fn context(
         ssh_manager: SshSessionManager::new(std::sync::Arc::new(pool)),
         review_context: RigReviewContext::unconfigured(),
         app_handle: None,
+        invocation: None,
     }
 }
 

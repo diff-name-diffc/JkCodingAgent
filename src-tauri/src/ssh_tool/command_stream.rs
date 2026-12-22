@@ -7,7 +7,7 @@ use russh::client::Msg as ClientMsg;
 use russh::{Channel, ChannelMsg};
 use tokio::sync::{mpsc, watch};
 
-use super::command_exec::build_sudo_wrapped_command;
+use super::command_exec::{build_sudo_wrapped_command, with_setup_budget, SetupAbort};
 use super::{CommandFailure, CommandFailureKind, SshConnection, SshExecResult, SshServerConfig};
 use crate::ssh_tool::SshStreamResult;
 
@@ -54,27 +54,72 @@ pub(super) async fn run_command_to_file_on_connection(
     } else {
         command.to_string()
     };
-    let mut channel = connection
-        .handle
-        .channel_open_session()
-        .await
-        .map_err(|error| {
-            CommandFailure::other(format!("创建日志同步 SSH channel 失败：{error}"))
-        })?;
-    channel
-        .exec(true, wire_command.as_bytes())
-        .await
-        .map_err(|error| CommandFailure::other(format!("远程日志读取请求失败：{error}")))?;
-    if elevate {
-        let input = format!("{}\n", server.password);
-        if let Err(error) = channel.data(input.as_bytes()).await {
-            let _ = channel.close().await;
+    let mut channel =
+        match with_setup_budget(connection.handle.channel_open_session(), cancel.clone()).await {
+            Ok(Ok(channel)) => channel,
+            Ok(Err(error)) => {
+                return Err(CommandFailure::other(format!(
+                    "创建日志同步 SSH channel 失败：{error}"
+                )));
+            }
+            Err(SetupAbort::TimedOut) => {
+                // 命令尚未发出：连接疑似失效（半开），stale 让调用方回收出池。
+                return Err(CommandFailure {
+                    message: "创建日志同步 SSH channel 超时（连接可能已失效），缓存连接已回收"
+                        .into(),
+                    stale: true,
+                    kind: CommandFailureKind::Other,
+                });
+            }
+            Err(SetupAbort::Cancelled) => {
+                return Err(CommandFailure {
+                    message: "日志同步已取消，未发送远程命令".into(),
+                    stale: false,
+                    kind: CommandFailureKind::CancelledNotSent,
+                });
+            }
+        };
+    // exec 请求发出后取消：跳过口令写入，直接进 drain 按取消语义收口。
+    let mut setup_cancelled = false;
+    match with_setup_budget(channel.exec(true, wire_command.as_bytes()), cancel.clone()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
             return Err(CommandFailure::other(format!(
-                "写入 sudo 口令失败：{error}"
+                "远程日志读取请求失败：{error}"
             )));
         }
+        Err(SetupAbort::TimedOut) => {
+            return Err(CommandFailure {
+                message: "远程日志读取请求超时（无服务端确认），结果未知；连接疑似失效已回收"
+                    .into(),
+                stale: true,
+                kind: CommandFailureKind::Other,
+            });
+        }
+        Err(SetupAbort::Cancelled) => setup_cancelled = true,
     }
-    let _ = channel.eof().await;
+    if elevate && !setup_cancelled {
+        let input = format!("{}\n", server.password);
+        let write_result = with_setup_budget(channel.data(input.as_bytes()), cancel.clone()).await;
+        let write_error = match write_result {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(format!("写入 sudo 口令失败：{error}")),
+            Err(SetupAbort::TimedOut) => {
+                Some("写入 sudo 口令超时（远端未消费输入或连接已失效）".to_string())
+            }
+            Err(SetupAbort::Cancelled) => {
+                setup_cancelled = true;
+                None
+            }
+        };
+        if let Some(error) = write_error {
+            let _ = tokio::time::timeout(Duration::from_secs(5), channel.close()).await;
+            return Err(CommandFailure::other(error));
+        }
+    }
+    if !setup_cancelled {
+        let _ = with_setup_budget(channel.eof(), cancel.clone()).await;
+    }
 
     let (sender, receiver) = mpsc::channel::<Vec<u8>>(32);
     let writer_counter = Arc::clone(&written_counter);
@@ -95,10 +140,15 @@ pub(super) async fn run_command_to_file_on_connection(
     }
     // 写盘线程的失败不提前 return：归并进 outcome 收口，保留 exit_code/stderr
     // 与 OUTPUT_FAILURE 语义（提前 return 会把这层信息全部丢成一条连接错误）。
-    let writer_result = writer
-        .await
-        .map_err(|error| format!("日志文件写入任务失败：{error}"))
-        .and_then(|result| result);
+    // 收口必须有界：sender 已 drop，正常写盘毫秒级结束；磁盘/网络盘挂起时
+    // 裸 await 会把整个日志同步任务拖死。超时的写盘线程留在后台自然结束，
+    // 暂存文件按失败处理不发布。
+    let writer_result = match tokio::time::timeout(Duration::from_secs(30), writer).await {
+        Ok(joined) => joined
+            .map_err(|error| format!("日志文件写入任务失败：{error}"))
+            .and_then(|result| result),
+        Err(_) => Err("日志写盘任务 30s 未收口（磁盘可能挂起），暂存文件不发布".to_string()),
+    };
     let (bytes_written, mut write_failure) = match writer_result {
         Ok(bytes) => (bytes, None),
         Err(error) => (0, Some(error)),
@@ -156,6 +206,7 @@ pub(super) async fn run_command_to_file_on_connection(
             duration_ms: started.elapsed().as_millis(),
             truncated: stderr_capped,
             interactive_blocked: false,
+            prompt_hint: None,
             elevated: elevate,
         },
         bytes_written,

@@ -178,9 +178,8 @@ async fn execute_remote(
         cancel_rx: deps.effective_cancel(),
     })
     .await?;
-    let result = deps
-        .ssh_manager
-        .execute(
+    let result =
+        crate::agent::rig_ext::r#loop::invocation::with_execution_guard(deps.ssh_manager.execute(
             deps.session_root.clone(),
             deps.workspace_id.clone(),
             deps.review.session_title.clone(),
@@ -192,8 +191,8 @@ async fn execute_remote(
             deps.effective_cancel(),
             review,
             sudo,
-        )
-        .await
+        ))
+        .await?
         .map_err(|failure| other(failure.message))?;
     command_history::record(
         &deps.workspace_id,

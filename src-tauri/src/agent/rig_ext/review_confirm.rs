@@ -82,7 +82,7 @@ pub fn needs_user_confirmation(reason: &str, command: &str, elevated: bool) -> b
 }
 
 /// 不可经用户确认弹窗放行的命令模式（子串匹配，小写化后比对；与 local_zsh
-/// 内置黑名单的灾难子集同源，去掉了本地专属的 cd/sudo 等规则）。
+/// 内置黑名单的灾难子集同源，去掉了本地专属的 sudo 等规则）。
 const NEVER_CONFIRMABLE_PATTERNS: &[&str] = &[
     ":(){:|:&};:",
     "rm -rf /",

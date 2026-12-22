@@ -8,6 +8,9 @@ mod command_stream;
 pub(crate) mod commands;
 pub(crate) mod config_import;
 mod connection;
+mod exec_drain;
+mod prompt_detect;
+mod prompt_rules;
 mod stream;
 pub(crate) mod sync;
 mod types;
@@ -37,6 +40,9 @@ pub use types::{
     SshAuditLog, SshAuditRecord, SshAuditReview, SshAuthMethod, SshExecResult, SshMemoPayload,
     SshServerConfig, SshServerSummary, SshToolsConfig,
 };
+/// 单条命令 timeout_secs 的唯一定义（策略层夹紧、工具内夹紧、工具 schema
+/// 的 `maximum` 都引用它）。前端 `ssh-limits.ts` 镜像同一数值。
+pub(crate) use validation::MAX_TIMEOUT_SECS as MAX_COMMAND_TIMEOUT_SECS;
 use validation::{
     validate_command, validate_config, validate_session_id, MAX_OUTPUT_BYTES, MAX_TIMEOUT_SECS,
 };
@@ -302,6 +308,7 @@ impl SshSessionManager {
                 duration_ms: None,
                 truncated: false,
                 interactive_blocked: false,
+                prompt_hint: None,
                 elevated: false,
                 error: None,
                 review: Some(review),
@@ -342,6 +349,7 @@ impl SshSessionManager {
                 duration_ms: None,
                 truncated: false,
                 interactive_blocked: false,
+                prompt_hint: None,
                 elevated: false,
                 error: None,
                 review,
@@ -403,12 +411,13 @@ impl SshSessionManager {
             server_id: server.id.clone(),
             session_id: session_id.clone(),
         };
-        let started = Instant::now();
-
         let connection = self
             .connection_for(key.clone(), &server)
             .await
             .map_err(CommandFailure::other)?;
+        // 计时起点必须在建连之后：建连（TCP / 握手 / 认证 / channel open）
+        // 属于前置开销，算进命令预算会把慢链路的正常命令挤成超时。
+        let started = Instant::now();
         let result = match run_command_on_connection(
             &connection,
             &server_id,
@@ -431,6 +440,8 @@ impl SshSessionManager {
                     .connection_for(key.clone(), &server)
                     .await
                     .map_err(CommandFailure::other)?;
+                // 重试用全新预算：复用上一次的起点会让重试一进 drain 就撞上
+                // 已经耗尽的 deadline，被直接判超时。
                 run_command_on_connection(
                     &connection,
                     &server_id,
@@ -439,7 +450,7 @@ impl SshSessionManager {
                     stdin.as_deref(),
                     timeout_secs,
                     max_output_bytes,
-                    started,
+                    Instant::now(),
                     cancel_rx,
                     elevation.as_deref(),
                 )

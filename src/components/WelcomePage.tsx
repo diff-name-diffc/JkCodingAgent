@@ -96,7 +96,9 @@ export function WelcomePage({
               }}
             >
               <Suspense fallback={<WelcomePaneFallback />}>
-                <ArchitectureView />
+                {/* 显式可见性：隐藏保活的架构 pane 不注册应用级快捷键，
+                    避免与聊天 pane 的 MessageList 叠加触发（Mod+Shift+E）。 */}
+                <ArchitectureView visible={archKeepAlive.visible} />
               </Suspense>
             </div>
           )}

@@ -14,21 +14,6 @@ pub const DEFAULT_FORCE_COMPRESS_AFTER_CHARS: usize = 5_000;
 /// 才值得多付一次串行摘要 LLM 往返。
 pub const COMMAND_FORCE_COMPRESS_AFTER_CHARS: usize = 12_000;
 
-/// 派发后的默认共享直返窗口（毫秒）：窗口内结算的调用随本批内联交付，
-/// 未结算的转后台（accepted 回执 + 迟到 runtime 交付）。
-pub const DEFAULT_DISPATCH_WINDOW_MS: u64 = 200;
-
-/// 只读快工具（PARALLEL_READONLY 预设）的直返窗口（毫秒）：文件/搜索类
-/// 调用通常亚秒级完成，放宽窗口让扇出批次整体内联交付，避免被后台化后
-/// 模型被迫空转等待轮次。取值不超 1 秒：再慢的只读调用走后台 + 参数化
-/// 等待的路径同样廉价，不值得拉长每批派发的感知延迟。
-pub const READONLY_DISPATCH_WINDOW_MS: u64 = 1_000;
-
-/// 编译期保证只读窗口是对默认窗口的「放宽」：这是 PARALLEL_READONLY 预设
-/// 与整表一致性测试成立的设计前提，调参若出现倒置将静默破坏扇出批次
-/// 整体内联交付的意图（运行期测试只校验行值 ↔ 常量映射，不约束相对次序）。
-const _: () = assert!(READONLY_DISPATCH_WINDOW_MS >= DEFAULT_DISPATCH_WINDOW_MS);
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolCategory {
@@ -309,6 +294,8 @@ pub(crate) enum ClaimResource {
     /// SSH 服务器 + 本地工作区双域（sync_directory：远端目录与本地文件树
     /// 都会被改写，两侧都按写锁声明）。
     SshServerAndWorkspace,
+    /// 无宿主互斥资源：可独立执行，仅受全局叶子并发预算与工具自身超时约束。
+    Independent,
     /// 外部全局（最保守互斥，一律写锁）。
     External,
 }

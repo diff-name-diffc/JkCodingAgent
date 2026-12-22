@@ -423,7 +423,6 @@ export type DispatcherAgentEvent =
       event: "runPhaseChanged";
       data: { agentRunId: string; scopeId: string; workspaceId: string; phase: string };
     }
-  | { event: "toolAccepted"; data: { taskId: string; toolCallId: string; name: string } }
   | { event: "toolRunUpdated"; data: { run: DispatcherToolRunRecord } }
   | {
       event: "finished";

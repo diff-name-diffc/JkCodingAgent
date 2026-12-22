@@ -99,7 +99,7 @@ function ExecutionBadge({ record }: { record: SshAuditRecord }) {
     return <span className="ai-ssh-badge is-muted">未执行</span>;
   }
   if (record.interactiveBlocked) {
-    return <span className="ai-ssh-badge is-warning">交互阻塞</span>;
+    return <span className="ai-ssh-badge is-warning">提示符中止</span>;
   }
   if (record.error) {
     return <span className="ai-ssh-badge is-danger">执行失败</span>;
@@ -162,7 +162,12 @@ function executionText(record: SshAuditRecord): string {
     return "未执行：命令被审查 AI 拦截。";
   }
   if (record.interactiveBlocked) {
-    return "已中止：命令需要交互式输入，SSH 工具按非交互策略阻断。";
+    const hint = record.promptHint ? `（判据：${record.promptHint}）` : "";
+    return `已中止：输出停在交互提示符上${hint}。命令可能已发出，远端进程可能仍在运行，重跑前先核实。`;
+  }
+  if (record.promptHint) {
+    // 只读诊断：终止时尾部像提示符，但没等到证据窗口（多为硬超时/信号终止）。
+    return `终止时尾部停在疑似交互提示符上（${record.promptHint}），但未满足 8 秒证据窗口；按超时/异常结束处理，可考虑改用 ssh_term_* 交互终端。`;
   }
   if (record.error) {
     return `执行失败：${record.error}`;
@@ -178,7 +183,7 @@ function executionSummary(record: SshAuditRecord): string {
     record.review && !record.review.allowed
       ? "审查拦截(未执行)"
       : record.interactiveBlocked
-        ? "交互阻塞(已中止)"
+        ? "提示符中止(远端可能仍在运行)"
         : (record.exitCode ?? "error");
   const parts = [`exit=${exit}`, `duration=${record.durationMs ?? "-"}ms`];
   if (record.truncated) {

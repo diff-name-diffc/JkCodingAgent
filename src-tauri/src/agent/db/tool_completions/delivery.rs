@@ -55,21 +55,22 @@ impl DispatcherDb {
         Ok(())
     }
 
-    /// actual_event 指定窗口内的实际结果；None 为 accepted。重复调用返回同一消息。
+    /// 原调用的唯一应答：同步模型下结算先于应答，event_id 恒为实际终态。
+    /// 重复调用返回同一消息（幂等）。
     pub(crate) fn reply_to_tool_task(
         &self,
         workspace_id: &str,
         task_id: &str,
-        actual_event: Option<i64>,
+        event_id: i64,
     ) -> Result<DispatcherMessageRecord> {
         let mut conn = self.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (call_id, name, phase, reply): (String, String, Option<String>, Option<String>) = tx
+        let (call_id, name, reply): (String, String, Option<String>) = tx
             .query_row(
-                "SELECT tool_call_id, tool_name, COALESCE(phase, CASE WHEN status NOT IN ('planned','running') THEN 'completed' END), reply_message_id FROM dispatcher_tool_runs
+                "SELECT tool_call_id, tool_name, reply_message_id FROM dispatcher_tool_runs
              WHERE id = ?1 AND workspace_id = ?2",
                 params![task_id, workspace_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .context("读取工具应答身份")?;
         if let Some(reply) = reply {
@@ -77,18 +78,14 @@ impl DispatcherDb {
             tx.commit()?;
             return Ok(record);
         }
-        let (display, payload, mode): (String, String, String) = match actual_event {
-            Some(event_id) => tx.query_row(
+        let (display, payload, mode): (String, String, String) = tx
+            .query_row(
                 "SELECT display_content, context_payload, result_mode FROM dispatcher_tool_completions
                  WHERE event_id = ?1 AND tool_run_id = ?2 AND delivery_message_id IS NULL",
-                params![event_id, task_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            ).context("读取窗口内工具结果")?,
-            None => {
-                let phase = phase.context("accepted 任务缺少执行阶段")?;
-                let body = json!({"status":"accepted", "task_id":task_id, "state":phase}).to_string();
-                (body.clone(), body, "accepted".into())
-            }
-        };
+                params![event_id, task_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .context("读取工具终态结果")?;
         let id = insert_message(
             &tx,
             workspace_id,
@@ -100,11 +97,14 @@ impl DispatcherDb {
             &payload,
             &mode,
         )?;
-        tx.execute("UPDATE dispatcher_tool_runs SET reply_message_id = ?1, dispatch_mode = ?2 WHERE id = ?3",
-            params![id, if actual_event.is_some() { "immediate" } else { "accepted" }, task_id])?;
-        if let Some(event) = actual_event {
-            tx.execute("UPDATE dispatcher_tool_completions SET delivery_message_id = ?1 WHERE event_id = ?2", params![id, event])?;
-        }
+        tx.execute(
+            "UPDATE dispatcher_tool_runs SET reply_message_id = ?1, dispatch_mode = 'immediate' WHERE id = ?2",
+            params![id, task_id],
+        )?;
+        tx.execute(
+            "UPDATE dispatcher_tool_completions SET delivery_message_id = ?1 WHERE event_id = ?2",
+            params![id, event_id],
+        )?;
         let record = load_message(&tx, &id)?;
         tx.commit().context("提交工具唯一应答")?;
         Ok(record)

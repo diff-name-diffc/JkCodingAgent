@@ -67,7 +67,7 @@ fn ssh_exec_tool(
                 },
                 "command": {
                     "type": "string",
-                    "description": "要在远程服务器执行的非交互式 shell 命令。禁止依赖交互输入（密码提示、y/n 确认、分页器、REPL）；这类命令会被检测到并中止。"
+                    "description": "要在远程服务器执行的非交互式 shell 命令。禁止依赖交互输入（密码提示、y/n 确认、分页器、REPL）：输出停在这类提示符上超过 8 秒会被检测并中止。长时间无输出本身不会被中止。"
                 },
                 "sudo": {
                     "type": "boolean",
@@ -79,9 +79,9 @@ fn ssh_exec_tool(
                 },
                 "timeout_secs": {
                     "type": "integer",
-                    "description": "本次命令超时时间，单位秒，默认使用服务器配置（缺省 30s）。注意静默容忍联动：命令持续 timeout_secs/4 秒（最短 8s、最长 60s）无任何输出，会被判定为疑似交互阻塞而中止——扫描大目录、递归检索、备份等长时间无输出的命令请显式调大该值。",
+                    "description": "本次命令的硬超时时间，单位秒，默认使用服务器配置（缺省 120s），上限见后端 MAX_COMMAND_TIMEOUT_SECS（600）。只有到点才会中止；命令长时间没有任何输出**不会**被提前中止。预计会安静较久的命令（sleep 等待服务就绪、备份、大目录扫描、慢查询）请显式给足该值。",
                     "minimum": 1,
-                    "maximum": 300
+                    "maximum": crate::ssh_tool::MAX_COMMAND_TIMEOUT_SECS
                 }
             },
             "required": ["server_id", "session_id", "command"]
@@ -94,7 +94,7 @@ fn ssh_exec_tool(
         "ssh_exec",
         "在指定 SSH server 上执行单个非交互式命令，返回 stdout/stderr/退出码。复用 session_id 对应的 SSH 连接，但每次调用是一次独立命令（不保留 cd、环境变量等 shell 状态）。\n\
 需要 root 权限时设 sudo=true：后端会用配置的服务器登录密码通过 sudo 提权执行 command，你无需（也不要）在 command 中写 sudo，更不要提供密码。提权命令与普通命令一样经过安全审查；审查不通过时会请用户人工确认后再决定是否执行。sudo 失败（密码错误、账号无免密/无权、服务器要求 tty 等）时会把远端报错原样返回给你。\n\
-重要约束：命令必须是非交互式的——不得弹出密码、y/n 确认、分页器或进入 REPL。若命令疑似在等待输入，工具会主动中止并报错：输出末尾命中密码/确认等提示符时最快 8 秒中止；完全静默的命令（如 sleep、慢查询、写文件的备份）按 timeout_secs 放宽静默容忍（最长 60 秒）。改用非交互等价形式：需提权用 sudo=true；包管理/删除加 -y/--yes；分页器设 PAGER=cat、GIT_PAGER=cat；mysql/psql 用 -e/-c；需要向命令喂内容时用 stdin 参数（here-doc），不要指望终端回应交互提示。",
+重要约束与判定口径：命令必须是非交互式的——不得弹出密码、y/n 确认、分页器或进入 REPL。中止只有三种：① 命令结束并拿到退出码；② 到达 timeout_secs 硬超时；③ 输出**停在一个交互提示符上**（末尾出现 Password: / [y/n] / Are you sure? / Press any key 等）且此后连续 8 秒没有任何输出。长时间无输出本身（sleep、备份、大目录扫描、慢查询）不会被中止——除非命中上述提示符，所以不必为了「骗过超时」而加 echo/进度条。调用会同步等待命令结束或到达 timeout_secs；同一轮声明的多个独立工具可并行执行，不要重复提交同一条命令。启动常驻后台进程时把输出重定向到日志（如 `setsid nohup <cmd> >/var/log/x.log 2>&1 &`），再用单独的短命令核对（ps / ss / tail 日志），不要在同一次调用里长时间 sleep 等它就绪。若返回 interactive_blocked（命令已发出、可能已产生部分副作用），先核实远端状态再决定是否重跑。改用非交互等价形式：需提权用 sudo=true；包管理/删除加 -y/--yes；分页器设 PAGER=cat、GIT_PAGER=cat；mysql/psql 用 -e/-c；需要向命令喂内容时用 stdin 参数（here-doc），不要指望终端回应交互提示。",
         parameters,
         move |args| {
             let manager = manager.clone();
@@ -189,21 +189,20 @@ async fn ssh_exec_text(
     // 台账登记需要命令与目标标识，而下方 execute 会按值消费它们，先克隆留存。
     let history_server_id = server_id.clone();
     let history_command = command.clone();
-    match manager
-        .execute(
-            workspace,
-            workspace_id.clone(),
-            session_title,
-            server_id,
-            session_id,
-            command,
-            stdin,
-            u64_arg(args, "timeout_secs"),
-            cancel_rx,
-            review_outcome,
-            elevate,
-        )
-        .await
+    match crate::agent::rig_ext::r#loop::invocation::with_execution_guard(manager.execute(
+        workspace,
+        workspace_id.clone(),
+        session_title,
+        server_id,
+        session_id,
+        command,
+        stdin,
+        u64_arg(args, "timeout_secs"),
+        cancel_rx,
+        review_outcome,
+        elevate,
+    ))
+    .await?
     {
         Ok(result) => {
             let rendered = serde_json::to_string_pretty(&result).map_err(|error| {
@@ -258,10 +257,16 @@ fn classify_ssh_result(
             .with_code("external_state_unknown")
             .with_retryable(false))
     } else if result.interactive_blocked {
-        // 交互式命令被中止（command_exec 会同时置 external_state_unknown=true，
-        // 必须先于此分支判断）：工具描述引导模型改写为非交互命令后重试，
-        // 与「结果未知、禁止自动重跑」语义不同，归入 command_failed。
-        Err(ToolExecutionError::other(rendered).with_code("command_failed"))
+        // 输出停在交互提示符上被中止（command_exec 会同时置
+        // external_state_unknown=true，必须先于此分支判断）。
+        //
+        // 独立错误码 + 不可重试：命令已经发出，远端可能已产生部分副作用
+        // （`setsid nohup ... &` 这类启动器在 channel 关闭后几乎必然继续运行），
+        // 归入可重试的 command_failed 会诱导模型原样重跑，造成重复进程与
+        // 重复副作用。改写为非交互形式属于「换一条命令」，不是重试同一次调用。
+        Err(ToolExecutionError::other(rendered)
+            .with_code("interactive_blocked")
+            .with_retryable(false))
     } else if result.external_state_unknown {
         Err(ToolExecutionError::other(rendered)
             .with_code("external_state_unknown")

@@ -110,7 +110,16 @@ const ArchitectureCanvas = memo(function ArchitectureCanvas({
   );
 });
 
-export function ArchitectureView() {
+export interface ArchitectureViewProps {
+  /**
+   * 视图当前是否可见（缺省 true）。保活隐藏时（visibility:hidden 而非卸载）
+   * 传 false：内部架构助手的 MessageList 不注册应用级快捷键，避免与聊天
+   * pane 的 MessageList 叠加触发 `Mod+Shift+E`（失败工具详情复制）。
+   */
+  visible?: boolean;
+}
+
+export function ArchitectureView({ visible = true }: ArchitectureViewProps) {
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   /** 画布阻断原因：供执行监听器（architecture_run 回传）附加诊断上下文。 */
   const blockInfoRef = useRef<CanvasBlockInfo | null>(null);
@@ -273,7 +282,11 @@ export function ArchitectureView() {
               aria-label="调整架构助手面板宽度"
             />
             <aside className="ai-arch-chat-aside" style={{ width: effectiveWidth }}>
-              <ArchitectureChatPanel chat={chat} canvasShapeCount={shapeCount} />
+              <ArchitectureChatPanel
+                chat={chat}
+                canvasShapeCount={shapeCount}
+                shortcutsEnabled={visible}
+              />
             </aside>
           </>
         )}

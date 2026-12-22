@@ -461,6 +461,7 @@ export function ChatShell({
               onPickPrompt={(prompt) => onInputChange(prompt)}
               onConfigureModel={handleConfigureModel}
               emptyState={emptyState}
+              shortcutsEnabled={enabled}
             />
           </>
         )}

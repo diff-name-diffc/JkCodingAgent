@@ -4,7 +4,7 @@ use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-/// 在途执行的 drop 计数：上限到达后必须仍为 0（未丢弃）。
+/// 在途执行的 drop 计数：宽限内收敛不得丢弃；强制收口时必须丢弃释放守卫。
 struct DropFlag(Arc<AtomicUsize>);
 
 impl Drop for DropFlag {
@@ -109,10 +109,10 @@ async fn user_default_timeout_applies_without_declaration() {
     );
 }
 
-/// 上限只兜住真正卡死的工具：发出取消信号后仍不收敛时，不丢弃在途执行
-/// （移交后台继续收敛），调用方拿到明确的「结算未确认」错误而不是无限等待。
+/// 上限只兜住真正卡死的工具：发出取消信号后仍不收敛时，宽限耗尽即强制
+/// drop 释放守卫，调用方拿到明确的「结算未确认」错误而不是无限等待。
 #[tokio::test(start_paused = true)]
-async fn settle_ceiling_hands_off_stuck_execution_without_dropping_it() {
+async fn settle_ceiling_force_settles_stuck_execution() {
     let (policy, _dir) = policy();
     let dropped = Arc::new(AtomicUsize::new(0));
     let tool_dropped = dropped.clone();
@@ -151,15 +151,15 @@ async fn settle_ceiling_hands_off_stuck_execution_without_dropping_it() {
     tokio::task::yield_now().await;
     assert_eq!(
         dropped.load(Ordering::SeqCst),
-        0,
-        "上限到达不得丢弃仍在收敛的在途执行"
+        1,
+        "宽限耗尽必须丢弃病态 future 释放执行守卫"
     );
 }
 
 /// 自管工具（unified_timeout=false）自带预算，但仍受兜底上限约束：
-/// 到上限 → 按 `cancellable` 发取消 → 宽限收敛 → 仍不收则交接后台并按「结算未确认」收口。
+/// 到上限 → 按 `cancellable` 发取消 → 宽限收敛 → 仍不收则强制 drop 并按「结算未确认」收口。
 #[tokio::test(start_paused = true)]
-async fn self_managed_tool_hits_settle_ceiling_and_hands_off() {
+async fn self_managed_tool_hits_settle_ceiling_and_force_settles() {
     let (policy, _dir) = policy();
     let dropped = Arc::new(AtomicUsize::new(0));
     let tool_dropped = dropped.clone();
@@ -199,8 +199,8 @@ async fn self_managed_tool_hits_settle_ceiling_and_hands_off() {
     tokio::task::yield_now().await;
     assert_eq!(
         dropped.load(Ordering::SeqCst),
-        0,
-        "上限到达不得丢弃仍在收敛的在途执行"
+        1,
+        "宽限耗尽必须丢弃病态 future 释放执行守卫"
     );
 }
 
@@ -244,6 +244,8 @@ async fn execute_reuses_prepared_arguments_without_recompute() {
         root_request_message_id: "request".into(),
         cancel_rx,
         prepared_arguments: Some(prepared.clone()),
+        execution_guard: None,
+        deferred_execution: None,
     };
     PREPARE_ARGUMENTS_CALLS.with(|count| count.set(0));
     context
@@ -292,6 +294,8 @@ async fn before_call_reuses_prepared_arguments_without_recompute() {
         root_request_message_id: "request".into(),
         cancel_rx,
         prepared_arguments: Some(json!({ "paths": ["a.txt"], "offset": 1 })),
+        execution_guard: None,
+        deferred_execution: None,
     };
     PREPARE_ARGUMENTS_CALLS.with(|count| count.set(0));
     let guard = context.scope(policy.before_call(&tool, &call)).await;
@@ -330,4 +334,77 @@ async fn bare_before_call_prepares_arguments_exactly_once() {
         1,
         "裸路径 before_call 的台账与校验门应共用一次参数准备"
     );
+}
+
+/// 强制收口必须释放执行守卫：病态 future 被 drop 后，资源租约与执行额度
+/// 立即可用——会话不会被永久锁死（纯同步模型，无后台移交）。
+#[tokio::test(start_paused = true)]
+async fn force_settle_releases_resource_and_permit() {
+    use crate::agent::rig_ext::r#loop::invocation::{ExecutionGuard, ToolInvocationContext};
+    use crate::agent::rig_ext::r#loop::resources::{Claim, Resource, ResourceArbiter};
+    use tokio::sync::Semaphore;
+
+    let (policy, _dir) = policy();
+    let arbiter = Arc::new(ResourceArbiter::default());
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let claims = || {
+        vec![Claim {
+            resource: Resource::External,
+            write: true,
+        }]
+    };
+    let resource = arbiter
+        .acquire(
+            claims(),
+            cancel_rx.clone(),
+            tokio::time::Instant::now() + Duration::from_secs(1),
+        )
+        .await
+        .expect("取得首个资源租约");
+    let semaphore = Arc::new(Semaphore::new(1));
+    let permit = semaphore
+        .clone()
+        .acquire_owned()
+        .await
+        .expect("取得执行额度");
+    let execution_guard = Arc::new(ExecutionGuard::new(Some(resource), Some(permit), None));
+    let context = ToolInvocationContext {
+        workspace_id: "workspace".into(),
+        agent_run_id: "run".into(),
+        task_id: "task".into(),
+        tool_call_id: "call".into(),
+        root_request_message_id: "request".into(),
+        cancel_rx: cancel_rx.clone(),
+        prepared_arguments: Some(json!({})),
+        execution_guard: Some(execution_guard.clone()),
+        deferred_execution: None,
+    };
+    let tool = stuck_tool("read_file");
+    let call = ToolCall::from_wire(
+        "call",
+        ToolFunction {
+            name: "read_file".into(),
+            arguments: json!({}),
+        },
+    );
+    let task = tokio::spawn(async move { context.scope(policy.execute(&tool, &call)).await });
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(30)).await;
+    tokio::time::advance(SETTLE_CEILING + Duration::from_secs(1)).await;
+    let error = task.await.expect("join").expect_err("必须返回未确认错误");
+    assert!(error.message().contains("结算未确认"));
+    drop(execution_guard);
+
+    assert!(
+        semaphore.try_acquire().is_ok(),
+        "强制收口后执行额度必须释放"
+    );
+    arbiter
+        .acquire(
+            claims(),
+            cancel_rx,
+            tokio::time::Instant::now() + Duration::from_secs(1),
+        )
+        .await
+        .expect("强制收口后资源租约必须释放");
 }

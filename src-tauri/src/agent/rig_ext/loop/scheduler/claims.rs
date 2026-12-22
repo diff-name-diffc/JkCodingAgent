@@ -143,6 +143,9 @@ pub(super) fn claims(
         return workspace_claims(&scopes, false);
     }
     let spec = ToolSpec::new(name, "", tool.definition().parameters);
+    if resource_kind == ClaimResource::Independent {
+        return Vec::new();
+    }
     if resource_kind == ClaimResource::Workspace {
         // Shell 可通过绝对路径访问任一许可根；不能只锁当前 cwd。
         return workspace_claims(&scopes, !spec.access.readonly);
@@ -159,6 +162,7 @@ pub(super) fn claims(
             // 上方已按全部许可根提前返回；防御性兜底，分支顺序调整不得 panic。
             return workspace_claims(&scopes, true);
         }
+        ClaimResource::Independent => return Vec::new(),
         ClaimResource::External | ClaimResource::FilePath => Resource::External,
     };
     // Session / Ssh / External 的观察与变更无法在声明层区分，保守串行。

@@ -37,6 +37,7 @@ impl SshAuditRecord {
                 duration_ms: Some(output.duration_ms),
                 truncated: output.truncated,
                 interactive_blocked: output.interactive_blocked,
+                prompt_hint: output.prompt_hint.clone(),
                 elevated: output.elevated,
                 error: None,
                 review,
@@ -57,6 +58,7 @@ impl SshAuditRecord {
                 duration_ms: None,
                 truncated: false,
                 interactive_blocked: false,
+                prompt_hint: None,
                 elevated: elevated_requested,
                 error: Some(sanitize_error_text(&failure.message)),
                 review,
@@ -117,6 +119,10 @@ pub fn render_ssh_audit_record_markdown(record: &SshAuditRecord) -> String {
         "- 执行状态: `{}`\n",
         audit_execution_status(record)
     ));
+    if let Some(hint) = record.prompt_hint.as_deref() {
+        // 只读诊断：终止瞬间尾部停在提示符上（硬超时/信号终止时也会记录）。
+        output.push_str(&format!("- 终止时尾部提示符: `{hint}`\n"));
+    }
     output.push_str("\n### 命令\n\n```sh\n");
     output.push_str(&record.command);
     output.push_str("\n```\n");
@@ -147,7 +153,7 @@ fn audit_execution_status(record: &SshAuditRecord) -> String {
         return "审查拦截，未执行".to_string();
     }
     if record.interactive_blocked {
-        return "交互阻塞，已中止".to_string();
+        return "提示符中止（远端可能仍在运行）".to_string();
     }
     if record.error.is_some() {
         return "执行失败".to_string();

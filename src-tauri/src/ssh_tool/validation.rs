@@ -3,7 +3,9 @@ use std::path::PathBuf;
 
 use super::{SshAuthMethod, SshServerConfig, SshToolsConfig};
 
-pub(super) const MAX_TIMEOUT_SECS: u64 = 300;
+/// 单条命令 timeout_secs 的上限。600s 覆盖备份/构建/长装包等运维任务；
+/// 前端 `ssh-limits.ts` 与工具 schema 的 `maximum` 都镜像此值。
+pub(crate) const MAX_TIMEOUT_SECS: u64 = 600;
 pub(super) const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 pub(super) const ID_MAX_LEN: usize = 64;
 const NAME_MAX_LEN: usize = 64;

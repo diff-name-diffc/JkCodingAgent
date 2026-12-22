@@ -72,6 +72,7 @@ impl LogToolDeps {
             ssh_manager: self.ssh_manager.clone(),
             review_context: self.review.clone(),
             app_handle: self.app_handle.clone(),
+            invocation: crate::agent::rig_ext::r#loop::invocation::ToolInvocationContext::current(),
         }
     }
 }

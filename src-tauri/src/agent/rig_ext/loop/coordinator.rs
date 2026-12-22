@@ -21,10 +21,6 @@ pub(crate) struct Coordinator {
     host: super::host::LoopHost,
 }
 
-/// 单批派发窗口的上限：批窗口取成员工具策略窗口的最大值（只读快工具放宽到
-/// 秒级，见 `spec::dispatch_window`），封顶防止混批被长窗口成员拖住。
-const MAX_BATCH_DISPATCH_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
-
 impl Coordinator {
     pub fn new(tasks: TaskScheduler, host: super::host::LoopHost) -> Self {
         Self {
@@ -33,9 +29,7 @@ impl Coordinator {
             host,
         }
     }
-    /// 是否存在未结算或未交付的工作：已交付但未经 `observed()` 清出的
-    /// `ready` 条目不算——事实已进入本轮请求上下文，把 wait 工具注入这样的
-    /// 轮次只会让空调用拿到 NoPendingTasks（结构性消除空调用的意图）。
+    /// 是否存在未结算或未交付的工作。
     pub fn unsettled(&self) -> bool {
         self.tasks.pending()
             || self
@@ -57,13 +51,7 @@ impl Coordinator {
         let mut chars = 0;
         let mut delivered = Vec::new();
         for completion in self.tasks.ready.values_mut() {
-            let in_history = completion
-                .delivery_message_id
-                .as_ref()
-                .is_some_and(|id| ids.iter().any(|entry| entry.as_ref() == Some(id)));
-            if completion.delivery_message_id.is_none()
-                || (self.tasks.recovered.contains(&completion.event_id) && !in_history)
-            {
+            if completion.delivery_message_id.is_none() {
                 let size = completion.context_payload.chars().count();
                 if chars > 0 && chars + size > 32_000 {
                     break;
@@ -129,7 +117,6 @@ impl Coordinator {
         }
         for id in self.snapshot.drain(..) {
             self.tasks.ready.remove(&id);
-            self.tasks.recovered.remove(&id);
         }
         Ok(())
     }
@@ -137,7 +124,7 @@ impl Coordinator {
     /// 整批不执行、统一文本立即应答：逐调用落库 + 发 `ToolFinished`（G9-07：
     /// 已发 `ToolPlanned` 的调用必须可达终态，否则前端 live-tool-activity
     /// 悬挂幽灵卡片）+ 回灌 rig 消息。既用于 dispatch 的准入/登记拒绝，
-    /// 也用于决策层的控制类调用（wait_for_tools / 混批与独占批拒绝）。
+    /// 也用于决策层的协议混批与独占批拒绝。
     pub(super) async fn settle_unexecuted_batch(
         &self,
         calls: &[ToolCall],
@@ -189,17 +176,6 @@ impl Coordinator {
             .iter()
             .map(|call| surface.policy_for(&call.function.name))
             .collect::<Vec<_>>();
-        // 批窗口 = 成员工具策略窗口的最大值（封顶）：只读快工具的扇出批次
-        // 在窗口内整体内联交付，慢工具批次仍快速转后台（accepted 回执）。
-        // 空批是防御分支（决策层已保证非空）：兜底取零等待，按最长窗口
-        // 空等只会把决策循环凭空拖住。
-        let window = calls
-            .iter()
-            .map(|call| crate::agent::rig_ext::tools::spec::dispatch_window(&call.function.name))
-            .max()
-            .unwrap_or(std::time::Duration::ZERO)
-            .min(MAX_BATCH_DISPATCH_WINDOW);
-        let deadline = tokio::time::Instant::now() + window;
         let ids = match self
             .tasks
             .enqueue(calls, &tools, policy, &policies, round, anchor)
@@ -222,8 +198,9 @@ impl Coordinator {
                 return Err(error);
             }
         };
-        // 即使窗口内取消/基础设施失败，也先配齐已登记批次的唯一应答。
-        let window_error = self.tasks.window(deadline).await.err();
+        // 并行 worker 已全部结算后再按模型声明顺序应答；取消/基础设施失败也先
+        // 配齐本批最终工具结果，不再产生 accepted 或迟到的 runtime 完成通知。
+        let execution_error = self.tasks.wait_for_batch(&ids).await.err();
         let mut contents = Vec::new();
         let mut last = None;
         for (id, call) in ids.iter().zip(calls) {
@@ -232,43 +209,32 @@ impl Coordinator {
                 .ready
                 .values()
                 .find(|r| &r.tool_run_id == id)
-                .map(|r| r.event_id);
+                .map(|r| r.event_id)
+                .ok_or_else(|| anyhow::anyhow!("工具批次缺少最终结算：{id}"))?;
+            let completion = self
+                .tasks
+                .ready
+                .get(&event)
+                .ok_or_else(|| anyhow::anyhow!("工具结算事件缺失：{event}"))?;
             let record = self
                 .host
-                .reply(
-                    &self.tasks.db,
-                    &self.tasks.workspace,
-                    id,
-                    call,
-                    event.and_then(|id| self.tasks.ready.get(&id)),
-                )
+                .reply(&self.tasks.db, &self.tasks.workspace, id, call, completion)
                 .await?;
             contents.push(tool_reply(
                 call,
                 record.context_payload.as_deref().unwrap_or_default(),
             ));
             last = Some(record.id.clone());
-            if let Some(event) = event {
-                if let Some(row) = self.tasks.ready.get_mut(&event) {
-                    row.delivery_message_id = Some(record.id.clone());
-                    if let Some(json) = row.usage_json.take() {
-                        usage.record(&serde_json::from_str(&json)?);
-                    }
+            if let Some(row) = self.tasks.ready.get_mut(&event) {
+                row.delivery_message_id = Some(record.id.clone());
+                if let Some(json) = row.usage_json.take() {
+                    usage.record(&serde_json::from_str(&json)?);
                 }
-                self.tasks.delivered(id);
-                finish(events, call, &record);
-            } else {
-                emit(
-                    events,
-                    AgentEvent::ToolAccepted {
-                        task_id: id.clone(),
-                        tool_call_id: call.wire_call_id().into(),
-                        name: call.function.name.clone(),
-                    },
-                );
             }
+            self.tasks.delivered(id);
+            finish(events, call, &record);
         }
-        if let Some(error) = window_error {
+        if let Some(error) = execution_error {
             return Err(error);
         }
         Ok((contents, last))
@@ -307,4 +273,48 @@ fn finish(events: &Channel<AgentEvent>, call: &ToolCall, record: &DispatcherMess
             detail_refs: record.tool_artifacts.clone(),
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn undelivered_completion_blocks_closing() {
+        let dir = crate::test_util::TempDirGuard::new("coordinator-undelivered");
+        let db = crate::agent::db::DispatcherDb::new(dir.path().join("jkbot.sqlite3")).unwrap();
+        let (_cancel_tx, cancel) = tokio::sync::watch::channel(false);
+        let mut scheduler = TaskScheduler::new(
+            db,
+            "workspace".into(),
+            cancel,
+            crate::agent::rig_ext::tool_result::prepare::raw_preparer(),
+            Channel::new(|_| Ok(())),
+            None,
+        );
+        let completion = crate::agent::db::tool_completions::ToolCompletion {
+            event_id: 1,
+            tool_run_id: "task".into(),
+            tool_name: "read_file".into(),
+            tool_call_id: "call".into(),
+            dispatch_round: 0,
+            agent_run_id: "run".into(),
+            scope_id: "scope".into(),
+            status: "succeeded".into(),
+            error_kind: None,
+            fatal: false,
+            retryable: false,
+            display_content: "done".into(),
+            context_payload: "done".into(),
+            result_mode: "raw".into(),
+            usage_json: None,
+            delivery_message_id: None,
+            observed_request_step: None,
+        };
+        scheduler.ready.insert(1, completion);
+        let mut coordinator = Coordinator::new(scheduler, super::super::host::LoopHost::Memory);
+        assert!(coordinator.unsettled());
+        coordinator.tasks.ready.remove(&1);
+        assert!(!coordinator.unsettled());
+    }
 }

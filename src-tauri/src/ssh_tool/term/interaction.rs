@@ -1,4 +1,13 @@
 //! 读屏的输入提示：仅依据当前光标行，不把旧日志或单纯静默当作等待输入。
+//!
+//! 词表与行尾形态来自 `ssh_tool::prompt_rules`（与 exec 通道的证据判定同源），
+//! 本模块只额外补读屏特有的部分：应答模板文案、主机指纹红线、编辑器/分页器
+//! 提示、shell/REPL 提示符。
+
+use crate::ssh_tool::prompt_rules::{
+    contains_any, ends_with_prompt_mark, CHOICE_TOKENS, CONFIRM_NEEDLES, CREDENTIAL_NEEDLES,
+    ENTER_NEEDLES, HOST_KEY_NEEDLES,
+};
 
 const PROMPT_IDLE_MS: u64 = 1_000;
 
@@ -15,60 +24,28 @@ pub(super) fn input_hint(
     if line.is_empty() {
         return None;
     }
-    if [
-        "password",
-        "passphrase",
-        "密码",
-        "口令",
-        "verification code",
-        "one-time password",
-    ]
-    .iter()
-    .any(|needle| line.contains(needle))
-        && (line.ends_with(':') || line.ends_with('：') || line.ends_with('?'))
-    {
+    if contains_any(&line, CREDENTIAL_NEEDLES) && ends_with_prompt_mark(&line) {
         return Some("疑似等待密码/口令/验证码；禁止通过终端发送凭据，请改用 ssh_exec sudo=true 等非交互路径或由用户介入");
     }
-    if line.contains("(yes/no/[fingerprint])")
-        || line.contains("continue connecting")
-        || line.contains("host key verification")
-    {
+    if contains_any(&line, HOST_KEY_NEEDLES) {
         return Some("疑似 SSH 主机指纹确认；先由用户通过可信渠道核对指纹，不可套用普通 y/n 模板自动接受。未核实时可用 ssh_term_send text=\"\\u0003\" 取消");
     }
-    if ["[y/n]", "(y/n)", "[yes/no]", "(yes/no)"]
-        .iter()
-        .any(|needle| line.contains(needle))
-    {
+    if contains_any(&line, CHOICE_TOKENS) {
         return Some("疑似等待确认或按键；应答模板：ssh_term_send 使用 text=\"y\"（yes/no 提示用 \"yes\"）或 text=\"n\"（\"no\"），text_mode=\"literal\"、enter=true，并填写 intent。先结合任务与 screen 决定是否同意，每次应答仍需审查");
     }
-    if [
-        "press enter",
-        "press return",
-        "press <enter>",
-        "press <return>",
-        "hit enter",
-        "hit return",
-        "hit <enter>",
-        "hit <return>",
-        "按回车",
-    ]
-    .iter()
-    .any(|needle| line.contains(needle))
-    {
+    if contains_any(&line, ENTER_NEEDLES) {
         return Some("疑似等待确认或按键；回车应答模板：ssh_term_send 使用 text=\"\"、text_mode=\"literal\"、enter=true，并填写 intent。不要发送字面 \\r；先确认继续操作符合任务，每次应答仍需审查");
     }
-    if [
-        "(yes/no",
-        "are you sure",
-        "continue?",
-        "press any key",
-        "save modified buffer",
-        "(e)dit anyway",
-        "按任意键",
-        "是否继续",
-    ]
-    .iter()
-    .any(|needle| line.contains(needle))
+    if contains_any(&line, CONFIRM_NEEDLES)
+        || [
+            "(yes/no",
+            "press any key",
+            "按任意键",
+            "save modified buffer",
+            "(e)dit anyway",
+        ]
+        .iter()
+        .any(|needle| line.contains(needle))
         || (line.contains("save changes") && line.ends_with('?'))
     {
         return Some("疑似等待确认或按键；请结合 screen 与本轮任务判断输入内容");

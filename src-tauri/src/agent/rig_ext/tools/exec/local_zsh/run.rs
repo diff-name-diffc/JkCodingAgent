@@ -1,18 +1,13 @@
-//! 单次本机命令：参数、审查、经监督器执行（yield/后台/收割）与审计。
+//! 单次本机命令：参数、审查、进程监督与审计。
 //!
-//! 执行模型参考 codex shell：`yield_time_ms` 软等待窗口内结束走同步渲染；
-//! 未结束返回 run_id 转后台（监督器继续收集输出、受 `exec_timeout_secs`
-//! 硬超时约束），后续调用用 `wait_run_id` 继续等待或收割。
-use super::super::super::common::{boolish_arg, u64_arg, usize_arg};
+//! 调用侧同步等待进程真实退出、硬超时或取消，保证工具终态覆盖全部本机进程副作用；
+//! 同一模型批次的多个命令由统一调度器按资源约束并行执行。
+use super::super::super::common::{boolish_arg, usize_arg};
 use super::*;
 
 #[cfg(test)]
 mod tests;
 
-/// yield_time_ms 声明区间（与 schema 文案一致，两处不许各自漂移）。
-const YIELD_MIN_MS: u64 = 250;
-const YIELD_MAX_MS: u64 = 30_000;
-const YIELD_DEFAULT_MS: u64 = 10_000;
 /// max_output_chars 声明区间。
 const MAX_OUTPUT_CHARS_MIN: usize = 1_000;
 const MAX_OUTPUT_CHARS_MAX: usize = 32_000;
@@ -31,74 +26,12 @@ pub(super) async fn run_local_zsh(
 ) -> Result<String, ToolExecutionError> {
     let command = string_arg(args, "command")
         .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    let wait_run_id = string_arg(args, "wait_run_id").filter(|value| !value.trim().is_empty());
-    if command.is_none() && wait_run_id.is_none() {
-        return Err(ToolExecutionError::invalid_args(
-            "错误：必须提供 command（要执行的命令）或 wait_run_id（等待既有后台运行）",
-        ));
-    }
-    let yield_ms = u64_arg(args, "yield_time_ms")
-        .unwrap_or(YIELD_DEFAULT_MS)
-        .clamp(YIELD_MIN_MS, YIELD_MAX_MS);
-    let yield_window = std::time::Duration::from_millis(yield_ms);
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ToolExecutionError::invalid_args("错误：必须提供非空 command"))?;
     let max_output_chars = usize_arg(args, "max_output_chars")
         .unwrap_or(MAX_RESULT_CHARS)
         .clamp(MAX_OUTPUT_CHARS_MIN, MAX_OUTPUT_CHARS_MAX);
     let tty = boolish_arg(args, "tty").unwrap_or(false);
-
-    // ── 收割路径：等待既有后台运行，不重复审查（启动时已审）。──
-    if let Some(run_id) = wait_run_id {
-        if command.is_some() {
-            return Err(ToolExecutionError::invalid_args(
-                "错误：wait_run_id 与 command 不可同时提供；等待后台运行时只传 wait_run_id",
-            ));
-        }
-        let Some(run) = sessions::lookup(&run_id, &workspace_id) else {
-            return Err(ToolExecutionError::invalid_args(format!(
-                "错误：未找到运行 {run_id}（仅同一会话内可等待；已收割或不存在的 run_id 按不存在处理）"
-            )));
-        };
-        return match sessions::wait_for(&run, yield_window).await {
-            sessions::RunSnapshot::Running {
-                elapsed_ms,
-                stdout,
-                stderr,
-                output_truncated,
-                ..
-            } => Ok(render_still_running(
-                &run_id,
-                &run.command,
-                elapsed_ms,
-                &stdout,
-                &stderr,
-                output_truncated,
-                max_output_chars,
-                exec_timeout_secs,
-            )),
-            sessions::RunSnapshot::Finished(finished) => {
-                sessions::reap(&run_id, &workspace_id);
-                let text = render_command_result(
-                    &unknown_run_dir_hint(&run_id),
-                    &unknown_run_dir_hint(&run_id),
-                    &run.command,
-                    &finished.stdout,
-                    &finished.stderr,
-                    finished.exit_code,
-                    finished.timed_out,
-                    finished.cancelled,
-                    finished.duration_ms,
-                    finished.output_truncated,
-                    None,
-                    command_contains_ssh(&run.command),
-                    &finished.history,
-                    max_output_chars,
-                );
-                classify_finished(&finished, text)
-            }
-        };
-    }
-    let command = command.unwrap_or_default();
 
     let working_directory = match args.get("working_directory") {
         None => None,
@@ -123,7 +56,6 @@ pub(super) async fn run_local_zsh(
         )));
     }
 
-    let timeout_secs = exec_timeout_secs.max(1);
     let session_id = workspace_id;
     // 审查载荷需要工作区绝对路径；workspace 随后被移入 spawn_blocking 闭包。
     let workspace_for_review = workspace.clone();
@@ -296,7 +228,6 @@ pub(super) async fn run_local_zsh(
         ));
     }
 
-    // ── 启动监督器：窗口内结束走同步渲染；否则转后台。──
     let context = sessions::SupervisorContext {
         workspace_id: session_id.clone(),
         command: command.clone(),
@@ -308,100 +239,31 @@ pub(super) async fn run_local_zsh(
         cancel_rx: cancel_rx.clone(),
         history_with_cwd: chat_workspace.is_some(),
     };
-    let run = sessions::start_command(context, tty).map_err(ToolExecutionError::other)?;
-
-    match sessions::wait_for(&run, yield_window).await {
-        sessions::RunSnapshot::Finished(finished) => {
-            sessions::reap(&run.run_id, &session_id);
-            let text = render_command_result(
-                &run_dir,
-                &audit_dir,
-                &command,
-                &finished.stdout,
-                &finished.stderr,
-                finished.exit_code,
-                finished.timed_out,
-                finished.cancelled,
-                finished.duration_ms,
-                finished.output_truncated,
-                Some(&review),
-                command_contains_ssh(&command),
-                &finished.history,
-                max_output_chars,
-            );
-            classify_finished(&finished, text)
-        }
-        sessions::RunSnapshot::Running {
-            run_id,
-            elapsed_ms,
-            stdout,
-            stderr,
-            output_truncated,
-            ..
-        } => Ok(render_still_running(
-            &run_id,
-            &command,
-            elapsed_ms,
-            &stdout,
-            &stderr,
-            output_truncated,
-            max_output_chars,
-            timeout_secs,
-        )),
-    }
-}
-
-/// 收割路径没有 run_dir 上下文（目录信息在审计条目里），渲染头用 run_id
-/// 占位说明。保持 render_command_result 的签名统一。
-fn unknown_run_dir_hint(run_id: &str) -> PathBuf {
-    PathBuf::from(format!("(后台运行 {run_id}，目录见审计)"))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_still_running(
-    run_id: &str,
-    command: &str,
-    elapsed_ms: u128,
-    stdout: &str,
-    stderr: &str,
-    output_truncated: bool,
-    max_output_chars: usize,
-    timeout_secs: u64,
-) -> String {
-    let mut result = String::new();
-    result.push_str("## local_zsh 执行结果\n\n");
-    result.push_str("- 状态: `仍在后台运行`\n");
-    result.push_str(&format!("- run_id: `{run_id}`\n"));
-    result.push_str(&format!("- 已运行: `{elapsed_ms}ms`\n"));
-    result.push_str(&format!(
-        "- 硬超时: 启动后 `{timeout_secs}s` 强制终止并落审计\n"
-    ));
-    if output_truncated {
-        result.push_str("- 已有输出: `已截断`\n");
-    }
-    result.push_str("\n### 命令\n\n");
-    result.push_str("```zsh\n");
-    result.push_str(command);
-    result.push_str("\n```\n");
-    if !stdout.trim().is_empty() {
-        result.push_str("\n### 已有输出（stdout）\n\n");
-        result.push_str("```text\n");
-        result.push_str(&super::audit::truncate_chars(stdout, max_output_chars));
-        result.push_str("\n```\n");
-    }
-    if !stderr.trim().is_empty() {
-        result.push_str("\n### 已有输出（stderr）\n\n");
-        result.push_str("```text\n");
-        result.push_str(&super::audit::truncate_chars(stderr, max_output_chars));
-        result.push_str("\n```\n");
-    }
-    if stdout.trim().is_empty() && stderr.trim().is_empty() {
-        result.push_str("\n[命令仍在运行，暂无输出]\n");
-    }
-    result.push_str(&format!(
-        "\n继续等待：再次调用 local_zsh，只传 `wait_run_id=\"{run_id}\"`（可再设 yield_time_ms，命令无需重复提供）。\n"
-    ));
-    result
+    let command_session = session_id.clone();
+    let finished = crate::agent::rig_ext::r#loop::invocation::with_execution_guard(async move {
+        let run = sessions::start_command(context, tty).map_err(ToolExecutionError::other)?;
+        let finished = sessions::wait_for_completion(&run).await;
+        sessions::reap(&run.run_id, &command_session);
+        Ok::<sessions::FinishedRun, ToolExecutionError>(finished)
+    })
+    .await??;
+    let text = render_command_result(
+        &run_dir,
+        &audit_dir,
+        &command,
+        &finished.stdout,
+        &finished.stderr,
+        finished.exit_code,
+        finished.timed_out,
+        finished.cancelled,
+        finished.duration_ms,
+        finished.output_truncated,
+        Some(&review),
+        command_contains_ssh(&command),
+        &finished.history,
+        max_output_chars,
+    );
+    classify_finished(&finished, text)
 }
 
 fn classify_finished(

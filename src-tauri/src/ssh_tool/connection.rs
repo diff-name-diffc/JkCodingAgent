@@ -112,6 +112,9 @@ impl ConnectError {
 
 /// 全新建连瞬态失败的退避间隔：路由抖动窗口（Wi-Fi 切换、VPN 重建路由、
 /// 唤醒后网络栈就绪）通常几秒内自愈，1.5s 足以跨过大多数窗口。
+/// TCP 建连 + 密钥交换 + 认证 + channel open 的总上限（与命令预算无关）。
+/// 30s 足以覆盖弱网握手，同时保证不可达主机快速失败。
+const CONNECT_TIMEOUT_SECS: u64 = 30;
 const TRANSIENT_CONNECT_RETRY_DELAY: Duration = Duration::from_millis(1_500);
 
 /// 判定为瞬态、值得重试一次的 errno 集合。
@@ -223,11 +226,23 @@ async fn connect_once(
     let config = Arc::new(client::Config {
         // 空闲回收由连接池自己管理，禁用 russh 的非活动断开。
         inactivity_timeout: None,
+        // 半开连接（NAT 表项过期 / 休眠唤醒 / 网络静默切换）不会触发 TCP 错误，
+        // 没有 keepalive 时会话任务永远感知不到断开，is_closed() 恒为 false，
+        // 池里的僵尸连接会让后续 channel open/exec 无限挂起。15s×3 未应答即断开，
+        // 与 rsync 外部 OpenSSH 的 ServerAliveInterval=15/CountMax=2 同口径。
+        keepalive_interval: Some(Duration::from_secs(15)),
+        keepalive_max: 3,
         nodelay: true,
         ..Default::default()
     });
-    let connect_timeout =
-        Duration::from_secs(server.default_timeout_secs.clamp(1, MAX_TIMEOUT_SECS));
+    // 建连超时与「命令预算」解耦：default_timeout_secs 同时是单条命令的硬超时
+    // （默认 120s），拿它当握手超时会让不可达主机迟迟不报错。握手给独立的
+    // 短上限，用户把命令预算调大不影响故障发现速度。
+    let connect_timeout_secs = server
+        .default_timeout_secs
+        .clamp(1, MAX_TIMEOUT_SECS)
+        .min(CONNECT_TIMEOUT_SECS);
+    let connect_timeout = Duration::from_secs(connect_timeout_secs);
     let mut handle = match tokio::time::timeout(
         connect_timeout,
         client::connect(config, address, handler),
@@ -239,7 +254,7 @@ async fn connect_once(
             // 再等一个完整超时窗口，且慢/丢包链路下大概率同样超时。
             return Err(ConnectError::permanent(format!(
                 "连接 SSH server {} 超时（{}s 内未完成握手）",
-                server.id, server.default_timeout_secs
+                server.id, connect_timeout_secs
             )));
         }
         Ok(Err(error)) => {
@@ -256,62 +271,78 @@ async fn connect_once(
         Ok(Ok(handle)) => handle,
     };
 
-    match server.auth_method {
-        SshAuthMethod::Password => {
-            let result = handle
-                .authenticate_password(server.username.clone(), server.password.clone())
+    // 认证与握手分属两个独立超时窗口：服务端 PAM/LDAP 挂起时握手早已完成，
+    // 认证回包永远不来，裸 await 会让建连（及其调用方工具）无限挂起。
+    let auth_result = tokio::time::timeout(connect_timeout, async {
+        match server.auth_method {
+            SshAuthMethod::Password => {
+                let result = handle
+                    .authenticate_password(server.username.clone(), server.password.clone())
+                    .await
+                    .map_err(|error| {
+                        ConnectError::permanent(sanitize_ssh_error("SSH 密码认证失败", error))
+                    })?;
+                if !result.success() {
+                    return Err(ConnectError::permanent(format!(
+                        "SSH server {} 密码认证被拒绝",
+                        server.id
+                    )));
+                }
+            }
+            SshAuthMethod::Key => {
+                let key_path = expand_key_path(&server.private_key_path);
+                let passphrase = if server.private_key_passphrase.is_empty() {
+                    None
+                } else {
+                    Some(server.private_key_passphrase.clone())
+                };
+                let display_path = server.private_key_path.clone();
+                let key = tokio::task::spawn_blocking(move || {
+                    russh::keys::load_secret_key(key_path, passphrase.as_deref())
+                })
                 .await
+                .map_err(|error| ConnectError::permanent(error.to_string()))?
                 .map_err(|error| {
-                    ConnectError::permanent(sanitize_ssh_error("SSH 密码认证失败", error))
+                    ConnectError::permanent(format!(
+                        "加载私钥文件 {display_path} 失败：{}",
+                        sanitize_error_text(&error.to_string())
+                    ))
                 })?;
-            if !result.success() {
-                return Err(ConnectError::permanent(format!(
-                    "SSH server {} 密码认证被拒绝",
-                    server.id
-                )));
+                // RSA 密钥需要按服务端能力选择 hash 算法；其它算法忽略该参数。
+                let hash_alg = handle
+                    .best_supported_rsa_hash()
+                    .await
+                    .ok()
+                    .flatten()
+                    .flatten();
+                let result = handle
+                    .authenticate_publickey(
+                        server.username.clone(),
+                        PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg),
+                    )
+                    .await
+                    .map_err(|error| {
+                        ConnectError::permanent(sanitize_ssh_error("SSH 密钥认证失败", error))
+                    })?;
+                if !result.success() {
+                    return Err(ConnectError::permanent(format!(
+                        "SSH server {} 密钥认证被拒绝",
+                        server.id
+                    )));
+                }
             }
         }
-        SshAuthMethod::Key => {
-            let key_path = expand_key_path(&server.private_key_path);
-            let passphrase = if server.private_key_passphrase.is_empty() {
-                None
-            } else {
-                Some(server.private_key_passphrase.clone())
-            };
-            let display_path = server.private_key_path.clone();
-            let key = tokio::task::spawn_blocking(move || {
-                russh::keys::load_secret_key(key_path, passphrase.as_deref())
-            })
-            .await
-            .map_err(|error| ConnectError::permanent(error.to_string()))?
-            .map_err(|error| {
-                ConnectError::permanent(format!(
-                    "加载私钥文件 {display_path} 失败：{}",
-                    sanitize_error_text(&error.to_string())
-                ))
-            })?;
-            // RSA 密钥需要按服务端能力选择 hash 算法；其它算法忽略该参数。
-            let hash_alg = handle
-                .best_supported_rsa_hash()
-                .await
-                .ok()
-                .flatten()
-                .flatten();
-            let result = handle
-                .authenticate_publickey(
-                    server.username.clone(),
-                    PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg),
-                )
-                .await
-                .map_err(|error| {
-                    ConnectError::permanent(sanitize_ssh_error("SSH 密钥认证失败", error))
-                })?;
-            if !result.success() {
-                return Err(ConnectError::permanent(format!(
-                    "SSH server {} 密钥认证被拒绝",
-                    server.id
-                )));
-            }
+        Ok::<(), ConnectError>(())
+    })
+    .await;
+    match auth_result {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => return Err(error),
+        Err(_elapsed) => {
+            return Err(ConnectError::permanent(format!(
+                "SSH server {} 认证超时（{}s 内未完成，服务端认证模块可能挂起）",
+                server.id, connect_timeout_secs
+            )));
         }
     }
     let key = accepted_key

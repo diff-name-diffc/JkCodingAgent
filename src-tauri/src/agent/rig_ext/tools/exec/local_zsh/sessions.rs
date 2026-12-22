@@ -1,14 +1,10 @@
-//! local_zsh 命令会话：运行注册表 + 命令监督器（codex shell 的
-//! yield/session 模型：软等待窗口 → 转后台继续跑 → 按 run_id 收割）。
+//! local_zsh 命令会话：运行注册表 + 命令监督器。
 //!
 //! 一次命令启动后由监督任务全权负责：流式收集输出（有界缓冲）、等待退出 /
-//! 硬超时 / 取消、按进程组终止、写审计与命令台账。工具调用侧只在
-//! `yield_time_ms` 窗口内等结果：窗口内结束走同步路径渲染；未结束返回
-//! run_id 转后台，后续用 `wait_run_id` 继续等待。
+//! 硬超时 / 取消、按进程组终止、写审计与命令台账。调用侧等待真实终态；
+//! Agent 调度器在批次屏障内等待监督任务结算。
 //!
-//! 硬超时沿用 `exec_timeout_secs`（构造期配置）：后台运行同样受其约束，
-//! 到点由监督器终止并落审计——后台不是无限寿命，只是把「等它结束」从
-//! 工具调用里解耦。
+//! 硬超时沿用 `exec_timeout_secs`（构造期配置），到点由监督器终止并落审计。
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -53,23 +49,10 @@ struct RunState {
 pub(super) struct BackgroundRun {
     pub(super) run_id: String,
     pub(super) workspace_id: String,
-    pub(super) command: String,
     started_at: Instant,
     state: Mutex<RunState>,
     done_tx: watch::Sender<bool>,
     done_rx: watch::Receiver<bool>,
-}
-
-/// 等待窗口后的运行快照：仍在跑（含已有输出）或已结束的终态。
-pub(super) enum RunSnapshot {
-    Running {
-        run_id: String,
-        elapsed_ms: u128,
-        stdout: String,
-        stderr: String,
-        output_truncated: bool,
-    },
-    Finished(Box<FinishedRun>),
 }
 
 pub(super) struct FinishedRun {
@@ -110,7 +93,6 @@ pub(super) fn start_command(
     let run = Arc::new(BackgroundRun {
         run_id: format!("zsh-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
         workspace_id: context.workspace_id.clone(),
-        command: context.command.clone(),
         started_at: Instant::now(),
         state: Mutex::new(RunState {
             finished: false,
@@ -146,50 +128,18 @@ pub(super) fn start_command(
     Ok(run)
 }
 
-/// 在等待窗口内观察运行；窗口耗尽仍运行时返回 `Running` 快照。
-pub(super) async fn wait_for(run: &Arc<BackgroundRun>, window: Duration) -> RunSnapshot {
+/// 等待进程退出、硬超时或取消，且审计已经写完；不得提前产生工具终态。
+pub(super) async fn wait_for_completion(run: &Arc<BackgroundRun>) -> FinishedRun {
     let mut done = run.done_rx.clone();
-    if !*done.borrow() {
-        let changed = tokio::time::timeout(window, async {
-            loop {
-                match done.changed().await {
-                    // 发送端随监督器结束而 drop：同样视为完成。
-                    Ok(()) if *done.borrow() => return,
-                    Ok(()) => {}
-                    Err(_) => return,
-                }
-            }
-        })
-        .await;
-        if changed.is_err() {
-            return snapshot_running(run);
+    while !*done.borrow() {
+        match done.changed().await {
+            Ok(()) => {}
+            Err(_) => break,
         }
     }
-    snapshot_finished(run)
-}
-
-fn snapshot_running(run: &Arc<BackgroundRun>) -> RunSnapshot {
-    let state = run.state.lock();
-    // 截断判定用原始缓冲长度：文本快照经 trim 后长度回推会误报截断。
-    let output_truncated = state.total_bytes > state.stdout.len() + state.stderr.len();
-    RunSnapshot::Running {
-        run_id: run.run_id.clone(),
-        elapsed_ms: run.started_at.elapsed().as_millis(),
-        stdout: String::from_utf8_lossy(&state.stdout)
-            .trim_end()
-            .to_string(),
-        stderr: String::from_utf8_lossy(&state.stderr)
-            .trim_end()
-            .to_string(),
-        output_truncated,
-    }
-}
-
-fn snapshot_finished(run: &Arc<BackgroundRun>) -> RunSnapshot {
     let mut state = run.state.lock();
-    // 监督器置位 finished 前已完成审计写入；此处仅做数据搬移。
     debug_assert!(state.finished, "完成信号先于 finished 标记：监督器顺序违约");
-    let finished = FinishedRun {
+    FinishedRun {
         exit_code: state.exit_code,
         timed_out: state.timed_out,
         cancelled: state.cancelled,
@@ -203,8 +153,7 @@ fn snapshot_finished(run: &Arc<BackgroundRun>) -> RunSnapshot {
         output_truncated: state.output_truncated,
         history: state.history.take().unwrap_or_default(),
         audit_error: state.audit_error.clone(),
-    };
-    RunSnapshot::Finished(Box::new(finished))
+    }
 }
 
 // ── 注册表 ────────────────────────────────────────────────────────────
@@ -228,7 +177,7 @@ fn register(run: &Arc<BackgroundRun>) -> Result<(), String> {
         .count();
     if active >= MAX_ACTIVE_RUNS_PER_SESSION {
         return Err(format!(
-            "错误：当前会话已有 {active} 条并行后台命令（上限 {MAX_ACTIVE_RUNS_PER_SESSION}），请先用 wait_run_id 等待或收割既有运行"
+            "错误：当前会话已有 {active} 条并行后台命令（上限 {MAX_ACTIVE_RUNS_PER_SESSION}），请等待既有命令完成"
         ));
     }
     if session_runs.len() >= MAX_TRACKED_RUNS_PER_SESSION {
@@ -251,6 +200,7 @@ fn is_finished(run: &Arc<BackgroundRun>) -> bool {
 }
 
 /// 查找运行；只允许同一会话（workspace）收割，跨会话探测按不存在处理。
+#[cfg(test)]
 pub(super) fn lookup(run_id: &str, workspace_id: &str) -> Option<Arc<BackgroundRun>> {
     registry()
         .lock()
@@ -587,10 +537,18 @@ async fn wait_child(child: &mut SupervisedChild) -> std::io::Result<ExitOutcome>
     }
 }
 
+/// 终止信号后的收尸宽限：SIGKILL 正常立即回收，但 D 状态（不可中断睡眠，
+/// 如挂起的 NFS/FUSE）进程短期不会退出。裸 wait 会让监督器永不结算——
+/// 占住会话活跃配额、工具永久挂起，进而拖死移交守卫持有的 run 租约。
+const REAP_GRACE: Duration = Duration::from_secs(10);
+
 async fn wait_child_reap(child: &mut SupervisedChild) -> ExitOutcome {
-    wait_child(child)
-        .await
-        .unwrap_or(ExitOutcome { exit_code: None })
+    // 超时按「退出码未知」收口：等待侧（TTY 的 spawn_blocking / tokio 孤儿
+    // 回收队列）留在后台随进程真实退出自然收尸，不阻塞监督器结算。
+    match tokio::time::timeout(REAP_GRACE, wait_child(child)).await {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(_)) | Err(_) => ExitOutcome { exit_code: None },
+    }
 }
 
 fn kill_child(child: &mut SupervisedChild) {

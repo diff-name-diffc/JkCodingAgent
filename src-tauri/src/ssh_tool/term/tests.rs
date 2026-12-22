@@ -19,6 +19,11 @@ mod tmux_history_integration;
 #[path = "startup_integration_tests.rs"]
 mod startup_integration;
 
+// ssh_exec（exec channel）的 drain 判定集成测试复用同一回环 server 与 fixture；
+// 放在 term 测试内是因为循环 fixture 的归属在这里。
+#[path = "exec_drain_integration_tests.rs"]
+mod exec_drain_integration;
+
 use support::{fixture, fixture_with, open_params, ServerBehavior};
 
 // ---------------------------------------------------------------------------

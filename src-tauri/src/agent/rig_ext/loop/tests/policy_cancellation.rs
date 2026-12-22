@@ -52,6 +52,8 @@ async fn unified_timeout_signals_callback_and_waits_for_actual_settlement() {
         root_request_message_id: "request".into(),
         cancel_rx,
         prepared_arguments: None,
+        execution_guard: None,
+        deferred_execution: None,
     };
     let call = ToolCall::from_wire(
         "call",

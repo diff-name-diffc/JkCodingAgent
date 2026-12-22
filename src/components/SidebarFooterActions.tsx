@@ -6,13 +6,7 @@ const AppSettingsDialog = lazy(() =>
   import("./AppSettingsDialog").then((module) => ({ default: module.AppSettingsDialog })),
 );
 
-export function SidebarFooterActions({
-  projectId,
-  projectPath,
-}: {
-  projectId?: string;
-  projectPath?: string;
-} = {}) {
+export function SidebarFooterActions() {
   const [showAppSettings, setShowAppSettings] = useState(false);
 
   return (
@@ -51,11 +45,7 @@ export function SidebarFooterActions({
 
       {showAppSettings && (
         <Suspense fallback={null}>
-          <AppSettingsDialog
-            projectId={projectId}
-            projectPath={projectPath}
-            onClose={() => setShowAppSettings(false)}
-          />
+          <AppSettingsDialog onClose={() => setShowAppSettings(false)} />
         </Suspense>
       )}
     </>

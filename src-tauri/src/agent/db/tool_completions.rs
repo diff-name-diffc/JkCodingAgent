@@ -188,7 +188,7 @@ impl DispatcherDb {
 #[cfg(test)]
 mod tests;
 
-fn map_completion(row: &rusqlite::Row<'_>) -> rusqlite::Result<ToolCompletion> {
+pub(crate) fn map_completion(row: &rusqlite::Row<'_>) -> rusqlite::Result<ToolCompletion> {
     Ok(ToolCompletion {
         event_id: row.get("event_id")?,
         tool_run_id: row.get("tool_run_id")?,

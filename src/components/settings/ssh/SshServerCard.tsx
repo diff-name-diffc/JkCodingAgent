@@ -9,6 +9,7 @@ import { FieldLabel } from "../FieldLabel";
 import { TestButton } from "../TestButton";
 import type { ProviderTestRecord } from "../providers/provider-prefs";
 import { SshMemoDialog } from "./SshMemoDialog";
+import { SSH_DEFAULT_COMMAND_TIMEOUT_SECS, SSH_MAX_COMMAND_TIMEOUT_SECS } from "./ssh-limits";
 import {
   CommitInput,
   CommitNumberInput,
@@ -242,14 +243,14 @@ export function SshServerCard({
             </Field>
             <Field
               label="超时时间（秒）"
-              tip="单条命令的最长执行时间，超时后自动中止。"
+              tip="单条命令的硬超时。命令长时间没有输出不会提前中止；只有输出停在密码 / y-n 确认等交互提示符上超过 8 秒才会提前中止。"
               error={fieldError("defaultTimeoutSecs")}
             >
               <CommitNumberInput
                 value={server.defaultTimeoutSecs}
                 min={1}
-                max={300}
-                fallback={30}
+                max={SSH_MAX_COMMAND_TIMEOUT_SECS}
+                fallback={SSH_DEFAULT_COMMAND_TIMEOUT_SECS}
                 onCommit={(next) =>
                   onUpdate(
                     (draft) => ({ ...draft, defaultTimeoutSecs: next }),

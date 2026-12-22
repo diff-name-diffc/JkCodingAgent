@@ -369,7 +369,7 @@ pub(super) fn spawn(
             }
         }
         // stderr 的致命尾部（Python traceback 等）常滞后于 stdout EOF；
-        // 先给诊断环 drain 宽限再快照退出原因（对齐 rag 的做法）。
+        // 先给诊断环 drain 宽限再快照退出原因。
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         reader.abort(&reader.exit_message());
     });

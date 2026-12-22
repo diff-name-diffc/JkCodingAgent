@@ -256,6 +256,20 @@ fn sync_directory_claims_both_ssh_and_workspace_domains() {
 }
 
 #[test]
+fn image_tools_are_independent_of_the_global_external_lock() {
+    let workspace = Workspace::new();
+    for name in [
+        "generate_image",
+        "edit_image",
+        "analyze_image",
+        "fetch_image",
+    ] {
+        let claims = declared(name, serde_json::json!({}), &workspace.root);
+        assert!(claims.is_empty(), "{name} 不应与未知外部工具共享全局写锁");
+    }
+}
+
+#[test]
 fn unregistered_tools_fail_closed_to_external_write_lock() {
     let workspace = Workspace::new();
     // write_file 已随旧工具层删除：作为未登记名字必须走 External 写锁兜底。

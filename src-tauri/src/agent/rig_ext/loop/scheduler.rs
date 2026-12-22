@@ -1,4 +1,5 @@
-//! 受管工具任务：worker 只结算 outbox，协调器负责唯一应答与结果交付。
+//! 受管工具任务：worker 同步执行并结算，协调器负责唯一应答与结果交付。
+//! 纯同步模型：没有后台移交、没有跨 Run 完成通知；异常收尾强制收口并补齐终态。
 use super::{
     batch::classify_tool_error,
     invocation::ToolInvocationContext,
@@ -27,57 +28,27 @@ mod claims;
 mod dispatch;
 use claims::claims;
 
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
-use tokio::{
-    sync::{watch, Semaphore},
-    task::JoinSet,
-    time::Instant,
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use tokio::{sync::watch, task::JoinSet, time::Instant};
 
-static LEAF_LIMIT: OnceLock<Arc<Semaphore>> = OnceLock::new();
-
-/// 叶子执行全局并发上限：生产为单机单应用的 4。测试进程内数十个 run 循环
-/// 共用此静态信号量——4 个额度会被少数闸门慢测试挤占，让无关测试的 worker
-/// 排队错过派发窗口（flaky 根源）；测试构建放宽到与每 run 叶子预算
-/// （`budgets.rs` 的 32）同量级。
-#[cfg(not(test))]
-const LEAF_CONCURRENCY: usize = 4;
-#[cfg(test)]
-const LEAF_CONCURRENCY: usize = 32;
-
-/// 任务级控制块：派发轮次、任务取消通道、是否已进入实际执行、入队时刻
-/// （在途快照需要入队时刻计算已耗时）。
+/// 任务级控制块：派发轮次、任务取消通道、是否已进入实际执行。
 pub(crate) struct TaskControl {
     pub round: u64,
     pub cancel_tx: watch::Sender<bool>,
     pub active: Arc<std::sync::atomic::AtomicBool>,
-    pub enqueued_at: Instant,
-}
-
-/// 在途任务快照行（注入每轮 preamble 的数据源；渲染见 `wait::render_pending_snapshot`）。
-pub(crate) struct PendingTask {
-    pub task_id: String,
-    pub tool_name: String,
-    pub running: bool,
-    pub elapsed: Duration,
 }
 
 /// 取消/超时信号发出后，在途 worker 收敛的兜底上限（app_policy 的统一超时
 /// 收口与此处共用同一上限，单一出处防止两层数值漂移）。
 ///
-/// 正常路径由工具自身的统一超时（`tools/spec.rs` 策略表最长 60 秒）与取消通道
-/// 即时收口，远早于此即已收敛。选 600 秒是「最大统一超时的 10 倍」，只为兜住真正
-/// 卡死的 worker，而不是把正常的慢工具误判为未收敛；到达上限不丢弃在途调用
-/// （见 `hand_off`），只把监督权转交后台。
+/// 工具全部同步有界：正常路径由工具自身的统一超时（`tools/spec.rs` 策略表）
+/// 与取消通道即时收口，远早于此即已收敛。选 600 秒是「最大合法预算」量级的
+/// 最后防线；到达上限即强制收口（drop/abort 释放执行守卫）并补齐终态，
+/// 不存在后台移交与跨 Run 通知。
 pub(super) const SETTLE_CEILING: Duration = Duration::from_secs(600);
 
-/// wait 唤醒条件满足后的合并宽限：把近同时完成的结算一次性吸收交付，
-/// 避免 fan-out 批次被拆成多次唤醒（每次唤醒都是一轮完整模型请求）。
-const WAIT_COALESCE_GRACE: Duration = Duration::from_millis(250);
+/// 强制收口前给取消信号的短宽限：响应取消的工具在此窗口内真实终止并结算。
+const CANCEL_SETTLE_GRACE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 #[error("Agent 运行已取消")]
@@ -92,7 +63,6 @@ pub(crate) struct TaskScheduler {
     pub calls: BTreeMap<String, ToolCall>,
     jobs: JoinSet<Result<i64>>,
     pub ready: BTreeMap<i64, ToolCompletion>,
-    pub recovered: std::collections::BTreeSet<i64>,
     /// 本 run 内已结算（拿到终态 completion）的任务 id 全集：含失败/取消终态，
     /// 交付与观察确认后仍保留——wait 条件判定的唯一事实来源。
     settled: std::collections::BTreeSet<String>,
@@ -137,7 +107,6 @@ impl TaskScheduler {
             calls: BTreeMap::new(),
             jobs: JoinSet::new(),
             ready: BTreeMap::new(),
-            recovered: Default::default(),
             settled: Default::default(),
             cancel,
             prepare,
@@ -148,21 +117,6 @@ impl TaskScheduler {
             run_events,
             run_lease: ActiveRunHandle::current(),
         }
-    }
-    pub(crate) async fn recover_completions(&mut self) -> Result<()> {
-        let (db, workspace) = (self.db.clone(), self.workspace.clone());
-        let rows =
-            tokio::task::spawn_blocking(move || db.pending_root_tool_completions(&workspace))
-                .await??;
-        for mut completion in rows {
-            // 历史致命故障作为观察交付，不取消新 run；旧用量不重复累计到本轮。
-            completion.fatal = false;
-            completion.usage_json = None;
-            self.recovered.insert(completion.event_id);
-            self.settled.insert(completion.tool_run_id.clone());
-            self.ready.insert(completion.event_id, completion);
-        }
-        Ok(())
     }
 
     pub(crate) fn pending(&self) -> bool {
@@ -175,30 +129,7 @@ impl TaskScheduler {
         self.calls.remove(task);
     }
 
-    /// 尚未结算（无终态 completion）的在途任务快照，供 wait 条件判定与
-    /// preamble 在途清单使用。
-    pub(crate) fn pending_tasks(&self) -> Vec<PendingTask> {
-        let now = Instant::now();
-        self.calls
-            .iter()
-            .filter(|(id, _)| !self.settled.contains(*id))
-            .map(|(id, call)| {
-                let control = self.controls.get(id);
-                PendingTask {
-                    task_id: id.clone(),
-                    tool_name: call.function.name.clone(),
-                    running: control.is_some_and(|control| {
-                        control.active.load(std::sync::atomic::Ordering::Acquire)
-                    }),
-                    elapsed: control.map_or(Duration::ZERO, |control| {
-                        now.saturating_duration_since(control.enqueued_at)
-                    }),
-                }
-            })
-            .collect()
-    }
-
-    /// 尚未结算的在途任务数（wait 结果 JSON 的 pending_count）。
+    /// 尚未结算的在途任务数（控制批拒绝文案的 pending_count）。
     pub(crate) fn unsettled_count(&self) -> usize {
         self.calls
             .keys()
@@ -247,20 +178,6 @@ impl TaskScheduler {
         Ok(())
     }
 
-    /// 唤醒条件满足后的合并宽限：排空近同时完成的结算，一次唤醒交付一批，
-    /// 避免 fan-out 批次被拆成多次唤醒。无在途 job 时立即返回。
-    async fn coalesce_ready(&mut self) -> Result<()> {
-        let deadline = Instant::now() + WAIT_COALESCE_GRACE;
-        while !self.jobs.is_empty() {
-            tokio::select! {
-                job = self.jobs.join_next() => {
-                    if let Some(job) = job { self.absorb(job.context("工具 worker 退出异常")??).await?; }
-                }
-                _ = tokio::time::sleep_until(deadline) => break,
-            }
-        }
-        Ok(())
-    }
     pub(crate) async fn drive<F: std::future::Future>(&mut self, future: F) -> Result<F::Output> {
         self.ensure_no_fatal()?;
         self.runtime.phase("deciding");
@@ -301,69 +218,6 @@ impl TaskScheduler {
         }
         Ok(())
     }
-    /// 条件等待（`wait_for_tools` 显式等待与答复后隐式等待的唯一实现）：
-    /// 挂起决策直到目标任务结算、取消或超时；事件驱动，无轮询。条件满足后
-    /// 经合并宽限排空近同时完成的结算，一次唤醒交付一批。
-    pub(crate) async fn wait_for(
-        &mut self,
-        condition: &super::wait::WaitCondition,
-    ) -> Result<super::wait::WaitReason> {
-        use super::wait::{WaitMode, WaitReason};
-        self.runtime.phase("waiting");
-        // 目标集：显式 task_ids 取与已知任务的交集（幻觉 id 被过滤）；缺省为
-        // 当前全部未交付任务（已结算未交付的即刻满足条件，不会阻塞）。
-        let targets: Vec<String> = match &condition.targets {
-            Some(ids) => ids
-                .iter()
-                .filter(|id| self.calls.contains_key(*id))
-                .cloned()
-                .collect(),
-            None => self.calls.keys().cloned().collect(),
-        };
-        let deadline = condition.timeout.map(|timeout| Instant::now() + timeout);
-        let mut cancel = self.cancel.clone();
-        loop {
-            self.collect_ready().await?;
-            self.ensure_no_fatal()?;
-            if targets.is_empty() {
-                return Ok(WaitReason::NoPendingTasks);
-            }
-            let met = match condition.mode {
-                WaitMode::All => targets.iter().all(|id| self.settled.contains(id)),
-                WaitMode::Any => targets.iter().any(|id| self.settled.contains(id)),
-            };
-            if met {
-                self.coalesce_ready().await?;
-                self.ensure_no_fatal()?;
-                return Ok(WaitReason::Ready);
-            }
-            // 条件未满足但已无在途 worker（如结算监督已移交后台）：不悬空等待，
-            // 交回决策权，由循环顶部交付现有结果。以独立原因如实上报，避免
-            // 渲染出 reason=tools_ready 而 ready 为空的自相矛盾反馈。
-            if self.jobs.is_empty() {
-                return Ok(WaitReason::NoActiveWorkers);
-            }
-            if *cancel.borrow() {
-                return Err(RuntimeCancelled.into());
-            }
-            tokio::select! {
-                job = self.jobs.join_next() => {
-                    if let Some(job) = job { self.absorb(job.context("工具 worker 退出异常")??).await?; }
-                }
-                _ = cancel.changed() => return Err(RuntimeCancelled.into()),
-                _ = async {
-                    match deadline {
-                        Some(deadline) => tokio::time::sleep_until(deadline).await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    self.collect_ready().await?;
-                    self.ensure_no_fatal()?;
-                    return Ok(WaitReason::Timeout);
-                }
-            }
-        }
-    }
     pub(crate) fn cancel_all(&self) {
         for control in self.controls.values() {
             control.cancel_tx.send_replace(true);
@@ -389,8 +243,8 @@ impl TaskScheduler {
     }
     /// 收敛全部在途 worker。正常路径受工具自身的统一超时/取消通道约束；整次收敛共用
     /// 一条 `SETTLE_CEILING` 上限（不随单个 worker 结算顺延，避免长尾把收尾拖成小时
-    /// 级），到达上限时交接监督权并报「结算未确认」，让调用方明确知道本轮没有等到
-    /// 全部结算（而不是无限等下去）。
+    /// 级）。到达上限：发取消 → 短宽限收敛 → 仍不收敛则强制 abort 并补齐终态，
+    /// 报「结算未确认」——纯同步收口，不存在后台移交。
     pub(crate) async fn drain(&mut self) -> Result<()> {
         self.drain_until(Instant::now() + SETTLE_CEILING).await
     }
@@ -399,18 +253,16 @@ impl TaskScheduler {
         let mut failure = None;
         loop {
             // 单独一条语句取值：让 `join_next` 的借用在本语句结束时收束，
-            // 后续 absorb/交接才能再借 `self`。
+            // 后续 absorb/收口才能再借 `self`。
             let next = tokio::time::timeout_at(deadline, self.jobs.join_next()).await;
             let job = match next {
                 Ok(job) => job,
                 Err(_) => {
-                    // 不丢弃在途 worker：先让它们感知取消，再把监督权交给后台任务
-                    // 跑完（结算与日志仍落在本 worker 内），调用方拿到明确错误。
                     let pending = self.jobs.len();
                     self.cancel_all();
-                    hand_off(&mut self.jobs);
+                    self.force_settle(&mut failure).await;
                     let unconfirmed = anyhow::anyhow!(
-                        "工具结算未确认：发出取消信号后 {} 秒内仍有 {pending} 个工具调用未收敛，已转交后台继续等待其结算（结果可能在本轮之后交付）。",
+                        "工具结算未确认：发出取消信号后仍有 {pending} 个工具调用未在 {} 秒内收敛，已强制收口并补齐终态（副作用状态未知，禁止自动重跑）。",
                         SETTLE_CEILING.as_secs()
                     );
                     return Err(match failure {
@@ -437,6 +289,56 @@ impl TaskScheduler {
         }
         Ok(())
     }
+
+    /// 取消信号已发出后的强制收口：短宽限内等待真实结算，到期 abort 剩余
+    /// worker（释放执行守卫），并为缺失结算的调用补齐明确终态。
+    async fn force_settle(&mut self, failure: &mut Option<anyhow::Error>) {
+        let grace = Instant::now() + CANCEL_SETTLE_GRACE;
+        while !self.jobs.is_empty() {
+            match tokio::time::timeout_at(grace, self.jobs.join_next()).await {
+                Ok(Some(job)) => match job {
+                    Ok(Ok(event)) => {
+                        if let Err(error) = self.absorb(event).await {
+                            *failure = Some(error);
+                        }
+                    }
+                    Ok(Err(error)) => *failure = Some(error),
+                    Err(error) => *failure = Some(error.into()),
+                },
+                Ok(None) => break,
+                Err(_) => {
+                    self.jobs.abort_all();
+                    // abort 后已完成的 worker 仍正常返回结算；被中止的返回 JoinError。
+                    while let Some(job) = self.jobs.join_next().await {
+                        if let Ok(Ok(event)) = job {
+                            if let Err(error) = self.absorb(event).await {
+                                *failure = Some(error);
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        let missing: Vec<String> = self
+            .calls
+            .keys()
+            .filter(|id| !self.settled.contains(*id))
+            .cloned()
+            .collect();
+        if let Err(error) = self
+            .backfill_missing(
+                &missing,
+                "failed",
+                "external_state_unknown",
+                false,
+                "错误：工具收尾超时，已强制终止；执行结果未知，禁止自动重跑副作用。",
+            )
+            .await
+        {
+            failure.get_or_insert(error);
+        }
+    }
     pub(crate) async fn shutdown(&mut self) -> Result<()> {
         if self.jobs.is_empty() {
             return Ok(());
@@ -460,33 +362,18 @@ impl TaskScheduler {
     }
 }
 
-/// 把剩余 job 的监督权交给后台任务：worker 继续跑完并落下结算与日志，既不 abort
-/// future（丢结算），也不阻塞调用方（对齐 `Drop` 的既有做法）。
-fn hand_off(jobs: &mut JoinSet<Result<i64>>) {
-    let mut jobs = std::mem::replace(jobs, JoinSet::new());
-    if jobs.is_empty() {
-        return;
-    }
-    tokio::spawn(async move {
-        while let Some(result) = jobs.join_next().await {
-            match result {
-                Ok(Ok(_)) => {}
-                Ok(Err(error)) => eprintln!("工具结算失败：{error:#}"),
-                Err(error) => eprintln!("清理工具 worker 失败：{error}"),
-            }
-        }
-    });
-}
-
 impl Drop for TaskScheduler {
     fn drop(&mut self) {
-        // JoinSet 默认 Drop 会 abort future；转移监督权，worker 租约保留到真实结算。
+        // 异常早退（panic/提前 return）：先发取消再 abort，立即释放执行守卫。
+        // 正常路径已由 shutdown/drain 收敛；此处缺失的结算由应用重启时的
+        // recover_interrupted_tool_tasks 按中断事实补齐。
         if !self.jobs.is_empty() {
             if let Some(lease) = &self.run_lease {
                 lease.request_cancel();
             }
+            self.cancel_all();
+            self.jobs.abort_all();
         }
-        hand_off(&mut self.jobs);
     }
 }
 
@@ -502,37 +389,6 @@ fn is_composite(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    /// 交接监督权不等于丢弃：后台任务仍会把 job 跑完（结算不丢），
-    /// 且调度器不再持有它们（后续 Drop 不会 abort）。
-    #[tokio::test]
-    async fn hand_off_lets_detached_jobs_finish() {
-        let settled = Arc::new(AtomicUsize::new(0));
-        let (done, done_rx) = tokio::sync::oneshot::channel();
-        let mut jobs = JoinSet::new();
-        let flag = settled.clone();
-        jobs.spawn(async move {
-            flag.fetch_add(1, Ordering::SeqCst);
-            done.send(()).ok();
-            Ok(1)
-        });
-        hand_off(&mut jobs);
-        assert!(jobs.is_empty(), "交接后调度器不得再持有 job");
-        tokio::time::timeout(Duration::from_secs(5), done_rx)
-            .await
-            .expect("交接的 job 必须在后台跑完")
-            .expect("worker 结算路径不得被丢弃");
-        assert_eq!(settled.load(Ordering::SeqCst), 1);
-    }
-
-    /// 空集合交接是空操作（`Drop` 路径也会走到）。
-    #[tokio::test]
-    async fn hand_off_is_noop_for_empty_set() {
-        let mut jobs: JoinSet<Result<i64>> = JoinSet::new();
-        hand_off(&mut jobs);
-        assert!(jobs.is_empty());
-    }
 
     fn completion(event_id: i64, tool_run_id: &str) -> ToolCompletion {
         ToolCompletion {
@@ -589,8 +445,6 @@ mod tests {
         assert!(!scheduler.has_jobs(), "未入队时没有在途 job");
     }
 
-    use super::super::wait::{WaitCondition, WaitMode, WaitReason};
-
     /// 返回的 cancel sender 必须由调用方持有：sender 一掉线，接收端的
     /// `changed()` 立即按「通道关闭 = 取消」收口。
     #[allow(clippy::type_complexity)]
@@ -625,81 +479,92 @@ mod tests {
         )
     }
 
-    /// 无在途任务时立即返回 NoPendingTasks（竞态兜底：工具面只在有未结算
-    /// 任务时才注入 wait_for_tools，此处守卫幻觉调用与竞态）。
-    #[tokio::test]
-    async fn wait_for_without_tasks_returns_no_pending() {
-        let (_dir, _cancel_tx, mut scheduler) = wait_scheduler("rig-wait-empty");
-        let reason = scheduler
-            .wait_for(&WaitCondition::any_pending())
-            .await
-            .expect("空等待应立即返回");
-        assert_eq!(reason, WaitReason::NoPendingTasks);
-    }
-
-    /// 目标子集全部结算即满足 join 条件——即便仍有其它在途任务也不阻塞。
-    #[tokio::test]
-    async fn wait_for_subset_returns_ready_when_targets_settled() {
-        let (_dir, _cancel_tx, mut scheduler) = wait_scheduler("rig-wait-subset");
-        for id in ["a", "b", "c"] {
-            scheduler.calls.insert(id.into(), pending_call(id));
-        }
-        scheduler.settled.insert("a".into());
-        scheduler.settled.insert("b".into());
-        let condition = WaitCondition {
-            targets: Some(["a".to_string(), "b".to_string()].into_iter().collect()),
-            mode: WaitMode::All,
-            timeout: None,
-        };
-        let reason = scheduler
-            .wait_for(&condition)
-            .await
-            .expect("目标子集已结算应满足条件");
-        assert_eq!(reason, WaitReason::Ready);
-        // any 模式：任一目标结算即满足。
-        let condition = WaitCondition {
-            targets: Some(["c".to_string(), "b".to_string()].into_iter().collect()),
-            mode: WaitMode::Any,
-            timeout: None,
-        };
-        let reason = scheduler
-            .wait_for(&condition)
-            .await
-            .expect("任一结算即满足");
-        assert_eq!(reason, WaitReason::Ready);
-    }
-
-    /// 显式幻觉 id 被过滤：全部不在已知任务中时视为无在途任务。
-    #[tokio::test]
-    async fn wait_for_unknown_targets_returns_no_pending() {
-        let (_dir, _cancel_tx, mut scheduler) = wait_scheduler("rig-wait-unknown");
-        let condition = WaitCondition {
-            targets: Some(["ghost".to_string()].into_iter().collect()),
-            mode: WaitMode::All,
-            timeout: None,
-        };
-        let reason = scheduler
-            .wait_for(&condition)
-            .await
-            .expect("幻觉 id 被过滤");
-        assert_eq!(reason, WaitReason::NoPendingTasks);
-    }
-
-    /// 声明 timeout_secs 到点返回 Timeout 并交回决策权（虚拟时间下立即推进）。
+    /// 回归：排队预算从审查完成后起算。通用审查 + 用户确认最长可达 180s，
+    /// 若 deadline 从 enqueue 起算，用户确认放行时预算可能已耗尽，工具会在
+    /// 资源空闲的情况下莫名报「排队超时」。
     #[tokio::test(start_paused = true)]
-    async fn wait_for_timeout_returns_timeout() {
-        let (_dir, _cancel_tx, mut scheduler) = wait_scheduler("rig-wait-timeout");
-        scheduler.calls.insert("a".into(), pending_call("a"));
-        // 永不结算的在途 worker：保证等待真正挂起，直到超时兜底。
-        scheduler
-            .jobs
-            .spawn(async { std::future::pending::<Result<i64>>().await });
-        let condition = WaitCondition {
-            targets: None,
-            mode: WaitMode::All,
-            timeout: Some(Duration::from_secs(1)),
-        };
-        let reason = scheduler.wait_for(&condition).await.expect("超时应返回");
-        assert_eq!(reason, WaitReason::Timeout);
+    async fn queue_deadline_starts_after_review_completes() {
+        use crate::agent::rig_ext::r#loop::surface::ToolCallGuard;
+
+        #[derive(Clone)]
+        struct SlowReviewPolicy;
+        #[async_trait::async_trait]
+        impl ToolExecutionPolicy for SlowReviewPolicy {
+            async fn before_call(
+                &self,
+                _tool: &PortableDynamicTool,
+                _call: &ToolCall,
+            ) -> ToolCallGuard {
+                tokio::time::sleep(Duration::from_secs(90)).await;
+                ToolCallGuard { rejection: None }
+            }
+        }
+
+        let (_dir, _cancel_tx, mut scheduler) = wait_scheduler("rig-queue-after-review");
+        let tool = PortableDynamicTool::new(
+            "read_file",
+            "test",
+            serde_json::json!({"type": "object"}),
+            |_| Box::pin(async { Ok(rig::tool::ToolOutput::text("ok")) }),
+        );
+        let ids = scheduler
+            .enqueue(
+                &[pending_call("review")],
+                &[tool],
+                &SlowReviewPolicy,
+                &[RigToolResultPolicy::new(false)],
+                1,
+                "anchor",
+            )
+            .await
+            .unwrap();
+        scheduler.wait_for_batch(&ids).await.unwrap();
+        let completion = scheduler.take_completion(&ids[0]).expect("必须产生结算");
+        assert_eq!(
+            completion.status, "succeeded",
+            "审查耗时不得挤占排队预算：{:?}",
+            completion.error_kind
+        );
+    }
+
+    /// 纯同步强制收口：忽略取消且永不结算的病态 worker，drain 上限到达后
+    /// 必须被 abort 并补齐明确终态——不残留后台任务，不永久占用执行守卫。
+    #[tokio::test(start_paused = true)]
+    async fn drain_force_settles_pathological_worker() {
+        let (_dir, _cancel_tx, mut scheduler) = wait_scheduler("rig-drain-force");
+        let tool = PortableDynamicTool::new(
+            "read_file",
+            "卡死工具",
+            serde_json::json!({"type": "object"}),
+            |_| {
+                Box::pin(async {
+                    std::future::pending::<Result<rig::tool::ToolOutput, ToolExecutionError>>()
+                        .await
+                })
+            },
+        );
+        let ids = scheduler
+            .enqueue(
+                &[pending_call("stuck")],
+                &[tool],
+                &super::super::surface::DirectToolExecution,
+                &[RigToolResultPolicy::new(false)],
+                1,
+                "anchor",
+            )
+            .await
+            .unwrap();
+        let error = scheduler.drain().await.expect_err("必须报结算未确认");
+        assert!(
+            format!("{error:#}").contains("结算未确认"),
+            "错误应说明结算未确认：{error:#}"
+        );
+        assert!(!scheduler.has_jobs(), "强制收口后不得残留在途 worker");
+        let completion = scheduler.take_completion(&ids[0]).expect("必须补齐终态");
+        assert_eq!(completion.status, "failed");
+        assert_eq!(
+            completion.error_kind.as_deref(),
+            Some("external_state_unknown")
+        );
     }
 }

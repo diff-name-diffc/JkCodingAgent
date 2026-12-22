@@ -53,7 +53,7 @@ impl LoopHost {
         workspace: &str,
         task: &str,
         call: &ToolCall,
-        completion: Option<&ToolCompletion>,
+        completion: &ToolCompletion,
     ) -> Result<DispatcherMessageRecord> {
         match self {
             Self::Conversation => {
@@ -61,40 +61,21 @@ impl LoopHost {
                     db.clone(),
                     workspace.to_string(),
                     task.to_string(),
-                    completion.map(|c| c.event_id),
+                    completion.event_id,
                 );
                 tokio::task::spawn_blocking(move || db.reply_to_tool_task(&workspace, &task, event))
                     .await?
             }
-            Self::Memory => {
-                let (display, payload, mode) = match completion {
-                    Some(c) => (
-                        c.display_content.clone(),
-                        c.context_payload.clone(),
-                        c.result_mode.clone(),
-                    ),
-                    None => {
-                        let (db, task_id) = (db.clone(), task.to_string());
-                        let row = tokio::task::spawn_blocking(move || db.load_tool_run(&task_id))
-                            .await??;
-                        let phase = row.phase.unwrap_or_else(|| "completed".into());
-                        let body =
-                            serde_json::json!({"status":"accepted","task_id":task,"state":phase})
-                                .to_string();
-                        (body.clone(), body, "accepted".into())
-                    }
-                };
-                Ok(memory_record(
-                    workspace,
-                    task,
-                    "tool",
-                    Some(call.wire_call_id()),
-                    &call.function.name,
-                    display,
-                    payload,
-                    mode,
-                ))
-            }
+            Self::Memory => Ok(memory_record(
+                workspace,
+                task,
+                "tool",
+                Some(call.wire_call_id()),
+                &call.function.name,
+                completion.display_content.clone(),
+                completion.context_payload.clone(),
+                completion.result_mode.clone(),
+            )),
         }
     }
     pub(crate) async fn deliver(

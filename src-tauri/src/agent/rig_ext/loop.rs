@@ -1,10 +1,11 @@
-//! rig 多轮决策入口：共享协调器交付完成事件，工具跨模型轮次执行。
+//! rig 多轮决策入口：同一模型批次的工具并行执行，整批结算后才继续决策。
 //! `decision` 维护模型决策，`coordinator` 保证唯一应答与观察确认，
 //! `scheduler` 管理 worker、资源和取消收敛；子 Agent 使用同一调度底座。
 //! 成功/取消只在全部实际操作收尾后发布 Finished，基础设施失败发布 Failed。
 
 use anyhow::Result;
 use rig::completion::{CompletionModel, Message};
+use std::time::Duration;
 use tauri::ipc::Channel;
 use tokio::sync::watch;
 
@@ -41,13 +42,15 @@ mod support;
 mod surface;
 #[cfg(test)]
 mod tests;
-pub(crate) mod wait;
 
 /// 上下文超限（400）收缩重试上限：每次预算减半，重试耗尽后错误照常上抛。
 const MAX_CONTEXT_OVERFLOW_RETRIES: usize = 2;
 /// 收缩重试的预算下限（字符）：低于此值继续减半已无意义（头+尾都放不下），
 /// 避免除二把预算压成 0。
 const MIN_CONTEXT_BUDGET_CHARS: usize = 16_000;
+/// 主模型建立流式请求与流内连续无分片的上限；与子智能体请求预算一致。
+const LLM_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+const LLM_STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub use app_policy::{AppToolExecutionPolicy, AppToolPolicyConfig};
 pub use protocol::{ProtocolToolHandler, RigProtocolAction, RigProtocolResult};
@@ -104,7 +107,6 @@ where
         ),
         host::LoopHost::Conversation,
     );
-    coordinator.tasks.recover_completions().await?;
     let result = run_loop_inner(
         db,
         workspace_id,

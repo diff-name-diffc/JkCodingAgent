@@ -2,10 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::json;
 
-use super::{
-    claim_resource, dispatch_window, ClaimResource, ToolCategory, ToolSafety, ToolSpec,
-    DEFAULT_DISPATCH_WINDOW_MS, READONLY_DISPATCH_WINDOW_MS, TOOL_POLICY_TABLE,
-};
+use super::{claim_resource, ClaimResource, ToolCategory, ToolSafety, ToolSpec, TOOL_POLICY_TABLE};
 
 fn spec_for(name: &str) -> ToolSpec {
     ToolSpec::new(
@@ -194,9 +191,12 @@ fn ssh_exec_is_review_required_and_self_managed() {
         spec.result_policy.force_compress_after_chars,
         super::COMMAND_FORCE_COMPRESS_AFTER_CHARS
     );
-    // 审查由工具内部带服务器上下文自管；超时按每次调用参数自管（≤300s）
+    // 审查由工具内部带服务器上下文自管；超时按每次调用参数自管（≤600s）
     assert!(spec.review_self_managed);
     assert!(!spec.execution.unified_timeout);
+    // 静默长命令由同步批次屏障等待真实终态；自管预算上限要能覆盖显式声明的
+    // 600s 超时，并保留审查、建连与 channel drain 的收敛余量。
+    assert_eq!(spec.execution.settle_ceiling_secs, 900);
 }
 
 #[test]
@@ -208,8 +208,8 @@ fn tmux_install_reuses_ssh_execution_policy() {
     assert!(spec.review_self_managed);
     assert!(!spec.execution.parallelizable);
     assert!(!spec.execution.unified_timeout);
-    assert_eq!(spec.execution.timeout_secs, 300);
-    assert_eq!(spec.execution.settle_ceiling_secs, 600);
+    assert_eq!(spec.execution.timeout_secs, 600);
+    assert_eq!(spec.execution.settle_ceiling_secs, 900);
     assert_eq!(claim_resource("ssh_tmux_install"), ClaimResource::SshServer);
 }
 
@@ -323,36 +323,6 @@ fn resource_column_matches_domain_expectations() {
     assert_eq!(claim_resource("write_file"), ClaimResource::External);
 }
 
-/// 派发窗口列：只读并行工具放宽窗口（扇出批次整体内联交付），
-/// 其余工具一律默认短窗口；未登记名 fail-closed 回退默认值。
-#[test]
-fn dispatch_window_column_matches_parallel_readonly() {
-    for row in TOOL_POLICY_TABLE {
-        let expected = if row.parallel_readonly {
-            READONLY_DISPATCH_WINDOW_MS
-        } else {
-            DEFAULT_DISPATCH_WINDOW_MS
-        };
-        assert_eq!(
-            row.dispatch_window_ms, expected,
-            "{}：派发窗口与并行只读预设不一致",
-            row.name
-        );
-    }
-    assert_eq!(
-        dispatch_window("read_file"),
-        std::time::Duration::from_millis(READONLY_DISPATCH_WINDOW_MS)
-    );
-    assert_eq!(
-        dispatch_window("local_zsh"),
-        std::time::Duration::from_millis(DEFAULT_DISPATCH_WINDOW_MS)
-    );
-    assert_eq!(
-        dispatch_window("no_such_tool"),
-        std::time::Duration::from_millis(DEFAULT_DISPATCH_WINDOW_MS)
-    );
-}
-
 /// 自管工具的兜底上限（策略层的最后防线）必须在策略表里显式登记：
 /// 新增自管工具忘了登记 `self_managed_settle_ceiling_secs` 会在这里失败；
 /// 统一超时工具不得带兜底上限。
@@ -441,7 +411,7 @@ fn effective_timeout_secs_resolution_order_and_clamping() {
     );
     assert_eq!(
         effective_timeout_secs("ssh_exec", Some(300), Some(300)),
-        300
+        600
     );
     // 未登记名走 fail-closed 兜底值。
     assert_eq!(effective_timeout_secs("no_such_tool", None, None), 60);

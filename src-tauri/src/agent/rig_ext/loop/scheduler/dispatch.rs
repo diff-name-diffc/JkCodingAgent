@@ -1,7 +1,88 @@
-//! 整批登记后再启动 owned worker，执行结果只结算到 outbox。
+//! 整批登记后再启动 owned worker，同步执行并结算终态；协调器经批次屏障吸收。
 use super::*;
 
 impl TaskScheduler {
+    /// 同步批次屏障：worker 仍并行执行，但所有 worker 结算后才交回模型决策权。
+    /// 正常等待不设额外的批次超时；单工具超时、排队上限与运行取消仍在原路径生效。
+    pub(crate) async fn wait_for_batch(&mut self, ids: &[String]) -> Result<()> {
+        self.runtime.phase("executing");
+        let mut failure = None;
+        while let Some(job) = self.jobs.join_next().await {
+            match job {
+                Ok(Ok(event)) => {
+                    if let Err(error) = self.absorb(event).await {
+                        failure.get_or_insert(error);
+                    }
+                }
+                Ok(Err(error)) => {
+                    failure.get_or_insert(error);
+                }
+                Err(error) => {
+                    failure.get_or_insert_with(|| error.into());
+                }
+            }
+        }
+
+        // worker panic / 结算异常不能留下无终态的调用：补齐明确的内部错误终态，
+        // 保证 assistant 本批 tool_calls 全部获得最终应答。
+        let detail = failure
+            .as_ref()
+            .map(|error| format!("：{error:#}"))
+            .unwrap_or_default();
+        let text = format!("错误：工具 worker 未产生结算结果{detail}");
+        if let Err(error) = self
+            .backfill_missing(ids, "internal_error", "internal_error", true, &text)
+            .await
+        {
+            failure.get_or_insert(error);
+        }
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// 为缺失结算的调用补齐明确终态（worker panic / 强制收口兜底）。
+    /// settle 幂等：已有终态的调用直接返回原事件，不产生重复结算。
+    pub(super) async fn backfill_missing(
+        &mut self,
+        ids: &[String],
+        status: &str,
+        error_kind: &str,
+        fatal: bool,
+        text: &str,
+    ) -> Result<()> {
+        for id in ids {
+            if self
+                .ready
+                .values()
+                .any(|completion| completion.tool_run_id == *id)
+            {
+                continue;
+            }
+            let Some(call) = self.calls.get(id) else {
+                anyhow::bail!("工具批次缺少调用身份：{id}");
+            };
+            let draft = CompletionDraft {
+                tool_run_id: id.clone(),
+                status: status.into(),
+                error_kind: Some(error_kind.into()),
+                fatal,
+                retryable: false,
+                display_content: text.to_string(),
+                context_payload: text.to_string(),
+                result_mode: "raw".into(),
+                usage_json: None,
+                artifact: ToolArtifactDraft::raw_tool_output(&call.function.name, text),
+            };
+            let db = self.db.clone();
+            let event =
+                tokio::task::spawn_blocking(move || db.settle_tool_completion(draft)).await??;
+            self.absorb(event).await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn enqueue<P: ToolExecutionPolicy + Clone + 'static>(
         &mut self,
         calls: &[ToolCall],
@@ -11,7 +92,6 @@ impl TaskScheduler {
         round: u64,
         anchor: &str,
     ) -> Result<Vec<String>> {
-        let queue_deadline = Instant::now() + Duration::from_secs(60);
         let mut capacity = tools
             .iter()
             .map(|tool| self.budgets.reserve(is_composite(tool.name())))
@@ -112,6 +192,8 @@ impl TaskScheduler {
                 root_request_message_id: anchor.clone(),
                 cancel_rx: self.cancel.clone(),
                 prepared_arguments: Some(prepared_arguments),
+                execution_guard: None,
+                deferred_execution: None,
             })
             .collect::<Vec<_>>();
         capacity.reverse();
@@ -139,7 +221,6 @@ impl TaskScheduler {
                     round,
                     cancel_tx: task_cancel.clone(),
                     active: active.clone(),
-                    enqueued_at: tokio::time::Instant::now(),
                 },
             );
             let mut root_cancel = context.cancel_rx.clone();
@@ -165,11 +246,12 @@ impl TaskScheduler {
             let events = self.events.clone();
             let run_events = self.run_events.clone();
             let composite = is_composite(tool.name());
+            let defer = policy.defer_resource_until_after_review(&tool);
             let declaration = declarations.next().expect("整批资源声明已完成");
-            let reservation = if composite {
+            let reservation = if composite || defer {
                 None
             } else {
-                Some(ResourceArbiter::shared().reserve(declaration))
+                Some(ResourceArbiter::shared().reserve(declaration.clone()))
             };
             let lease = self.run_lease.clone();
             let runtime = self.runtime.clone();
@@ -184,10 +266,14 @@ impl TaskScheduler {
                     if let Some(error) = guard.rejection {
                         return Err(error);
                     }
+                    // 排队预算从审查完成后起算：通用审查 + 用户确认最长可达
+                    // 180s，若从 enqueue 起算，用户确认放行时 deadline 可能已
+                    // 过期，工具会在资源空闲的情况下莫名报「排队超时」。
+                    let queue_deadline = Instant::now() + Duration::from_secs(60);
                     update_phase(&db, &context.task_id, "queued")
                         .await
                         .map_err(|e| ToolExecutionError::other(e.to_string()).with_code("fatal"))?;
-                    let _resource = if let Some(reservation) = reservation {
+                    let resource = if let Some(reservation) = reservation {
                         Some(
                             reservation
                                 .wait(context.cancel_rx.clone(), queue_deadline)
@@ -206,12 +292,10 @@ impl TaskScheduler {
                     } else {
                         None
                     };
-                    let _permit = if composite {
+                    let permit = if composite || defer {
                         None
                     } else {
-                        let semaphore = LEAF_LIMIT
-                            .get_or_init(|| Arc::new(Semaphore::new(LEAF_CONCURRENCY)))
-                            .clone();
+                        let semaphore = super::super::budgets::leaf_execution_limit();
                         Some(tokio::select! {
                             permit = semaphore.acquire_owned() => permit
                                 .map_err(|e| ToolExecutionError::other(e.to_string()))?,
@@ -270,7 +354,24 @@ impl TaskScheduler {
                             arguments: call.function.arguments.to_string(),
                         },
                     );
-                    policy.execute(&tool, &call).await
+                    if defer {
+                        context.deferred_execution = Some(Arc::new(
+                            super::super::invocation::DeferredExecution::new(
+                                declaration,
+                                lease.clone(),
+                            ),
+                        ));
+                    } else {
+                        context.execution_guard = Some(Arc::new(
+                            super::super::invocation::ExecutionGuard::new(
+                                resource,
+                                permit,
+                                lease.clone(),
+                            ),
+                        ));
+                    }
+                    // 执行前重新 scope：task-local 中的旧克隆尚未包含执行守卫。
+                    context.clone().scope(policy.execute(&tool, &call)).await
                 });
                 let result = std::panic::AssertUnwindSafe(async {
                     match &lease {
@@ -316,7 +417,9 @@ impl TaskScheduler {
                         .transpose()?,
                     artifact: ToolArtifactDraft::raw_tool_output(tool.name(), &raw),
                 };
-                tokio::task::spawn_blocking(move || db.settle_tool_completion(draft)).await?
+                let event = tokio::task::spawn_blocking(move || db.settle_tool_completion(draft))
+                    .await??;
+                Ok(event)
             });
         }
         Ok(ids)

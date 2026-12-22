@@ -11,6 +11,21 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 /// 跨轮唯一——两处必须引用本常量，任何调整都不得再引入字面量副本。
 pub(super) const LEAF_ADMISSION_CAP: usize = 32;
 
+static LEAF_LIMIT: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+/// 叶子执行全局并发上限：生产为单机单应用的 4。测试构建放宽，避免无关慢测试
+/// 共用少量额度而让派发窗口产生时序抖动。
+#[cfg(not(test))]
+const LEAF_CONCURRENCY: usize = 4;
+#[cfg(test)]
+const LEAF_CONCURRENCY: usize = 32;
+
+pub(crate) fn leaf_execution_limit() -> Arc<Semaphore> {
+    LEAF_LIMIT
+        .get_or_init(|| Arc::new(Semaphore::new(LEAF_CONCURRENCY)))
+        .clone()
+}
+
 pub(super) struct RunBudgets {
     leaves: Arc<Semaphore>,
     composites: Arc<Semaphore>,

@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-pub(super) const DEFAULT_TIMEOUT_SECS: u64 = 30;
+/// 单条命令的默认硬超时。取 120：静默不再提前中止后，慢计数/备份/安装
+/// 全靠这个预算兜底；短命令仍由退出码即时结束，不必为它调小。
+pub(super) const DEFAULT_TIMEOUT_SECS: u64 = 120;
 pub(super) const DEFAULT_MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -97,6 +99,10 @@ pub struct SshExecResult {
     /// 是否以 sudo 提权执行（审计与前端展示用）。
     #[serde(default)]
     pub elevated: bool,
+    /// 终止瞬间尾部命中的交互提示符类别（None = 输出没有停在提示符上）。
+    /// 只读诊断：区分「因提示符中止」与「硬超时/信号终止，但尾部其实像提示符」。
+    #[serde(default)]
+    pub prompt_hint: Option<String>,
 }
 
 #[derive(Debug)]
@@ -143,6 +149,9 @@ pub struct SshAuditRecord {
     pub truncated: bool,
     #[serde(default)]
     pub interactive_blocked: bool,
+    /// 终止时尾部命中的提示符类别（只读诊断；None 表示没有）。
+    #[serde(default)]
+    pub prompt_hint: Option<String>,
     /// 是否以 sudo 提权执行（拦截记录为 false）。
     #[serde(default)]
     pub elevated: bool,

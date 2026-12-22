@@ -40,6 +40,9 @@ async fn spawn_mock_endpoint(observation: Arc<parking_lot::Mutex<MockObservation
                 let mut read = 0usize;
                 // 读到请求体完整为止（简化：一次 read 后按 Content-Length 补齐）。
                 loop {
+                    if read == buffer.len() {
+                        buffer.resize(buffer.len() * 2, 0);
+                    }
                     let Ok(n) = socket.read(&mut buffer[read..]).await else {
                         return;
                     };
@@ -262,9 +265,21 @@ async fn static_catalog_lists_candidate_tools() {
         .iter()
         .map(|tool| tool.name.as_str())
         .collect::<Vec<_>>();
-    assert!(tool_names.contains(&"local_zsh"));
-    assert!(tool_names.contains(&"ssh_exec"));
-    assert!(tool_names.contains(&"ssh_tmux_install"));
+    for tool_name in [
+        "local_zsh",
+        "ssh_exec",
+        "ssh_tmux_install",
+        "read_file",
+        "list_dir",
+        "glob",
+        "grep",
+        "apply_patch",
+    ] {
+        assert!(
+            tool_names.contains(&tool_name),
+            "聊天工具清单缺少 {tool_name}"
+        );
+    }
     assert!(
         !tool_names.contains(&"call_sub_agent"),
         "未配置子智能体管理器时不出现子智能体工具"

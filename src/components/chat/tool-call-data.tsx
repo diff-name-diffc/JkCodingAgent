@@ -3,6 +3,11 @@ import { highlightCodeToHtml } from "../../utils/shiki";
 import { shikiCacheKey, shikiHighlightCache } from "../../utils/shiki-cache";
 import { useIsDarkTheme } from "../../hooks/useIsDarkTheme";
 import { usePersistedToggle } from "./row-ui-state";
+import { serializeData } from "./tool-payload-format";
+
+/** 展示前序列化：JSON 字符串美化重排，非 JSON 原文保留，对象直接序列化。
+ * 唯一实现在 tool-payload-format（剪贴板报告共用同一口径），此处再导出保持既有调用面。 */
+export { serializeData } from "./tool-payload-format";
 
 const MAX_COLLAPSED_OUTPUT_LINES = 20;
 
@@ -77,16 +82,4 @@ function JsonCode({ value }: { value: string }) {
       dangerouslySetInnerHTML={{ __html: highlighted }}
     />
   );
-}
-
-/** 展示前序列化：JSON 字符串美化重排，非 JSON 原文保留，对象直接序列化。 */
-export function serializeData(value: unknown): string {
-  if (typeof value === "string") {
-    try {
-      return JSON.stringify(JSON.parse(value), null, 2);
-    } catch {
-      return value;
-    }
-  }
-  return JSON.stringify(value, null, 2) ?? String(value);
 }

@@ -95,17 +95,7 @@ pub(super) fn local_zsh_tool(
         "properties": {
             "command": {
                 "type": "string",
-                "description": "要在 /bin/zsh -lc 中执行的命令。不要使用 cd；当前目录固定为 .jkcodingagent/local_env/zsh。"
-            },
-            "wait_run_id": {
-                "type": "string",
-                "description": "等待既有后台运行：只传本参数（不传 command），在 yield_time_ms 窗口内等待该 run_id 完成；未完成会再次返回已有输出。run_id 来自先前返回中仍在后台运行的命令。"
-            },
-            "yield_time_ms": {
-                "type": "integer",
-                "description": "等待命令完成的窗口（毫秒），默认 10000，范围 250-30000。窗口内命令结束则直接返回完整结果；超窗未结束则返回 run_id 转后台继续执行（仍受启动时硬超时约束），随后可用 wait_run_id 继续等待。长时间运行的命令（构建/测试/服务器）建议用默认窗口并接受转后台。",
-                "minimum": 250,
-                "maximum": 30000
+                "description": "要在 /bin/zsh -lc 中执行的命令。默认目录为 .jkcodingagent/local_env/zsh，可在命令内使用 cd。"
             },
             "tty": {
                 "type": "boolean",
@@ -118,19 +108,20 @@ pub(super) fn local_zsh_tool(
                 "minimum": 1000,
                 "maximum": 32000
             }
-        }
+        },
+        "required": ["command"]
     });
     let description = if chat_workspace.is_some() {
         parameters["properties"]["command"]["description"] = json!(
-            "要在 /bin/zsh -lc 中执行的命令。不要使用 cd；需要工程执行目录时使用 working_directory。"
+            "要在 /bin/zsh -lc 中执行的命令。可在命令内使用 cd；需要工程执行目录时也可使用 working_directory。"
         );
         parameters["properties"]["working_directory"] = json!({
             "type": "string",
             "description": "可选绝对执行目录，必须位于当前会话目录或已绑定工程/成果目录内。不填时沿用会话临时执行目录。临时文件写会话目录，仅任务要求修改的工程文件和交付成果写共享目录。"
         });
-        "在 macOS 本地 zsh 环境执行命令，执行前必须通过安全审查。默认在当前会话的临时目录执行；working_directory 可选择已绑定工程/成果目录。TMPDIR 和 audit.json 始终留在会话目录。这是目录约定与审查策略，不是操作系统沙箱。禁止 cd 和少量高危系统命令。命令超过 yield_time_ms 未结束会转后台并返回 run_id，用 wait_run_id 继续等待。"
+        "在 macOS 本地 zsh 环境执行命令，执行前必须通过安全审查。默认在当前会话的临时目录执行；working_directory 可选择已绑定工程/成果目录，也可在命令内使用 cd。TMPDIR 和 audit.json 始终留在会话目录。这是目录约定与审查策略，不是操作系统沙箱。少量高危系统命令会被内置规则拦截。调用会等待命令真实退出、超时或取消后返回结果；同一轮声明的多个独立工具可并行执行。"
     } else {
-        "在 macOS 本地 zsh 环境执行命令。命令执行前会经过安全审查（未配置审查模型时拒绝执行）。命令固定运行于当前会话工作区的 .jkcodingagent/local_env/zsh，产物也应写入该目录；工具会维护 audit.json，记录最新 20 条命令、结果和执行会话。禁止 cd 和少量高危系统命令。命令超过 yield_time_ms 未结束会转后台并返回 run_id，用 wait_run_id 继续等待。"
+        "在 macOS 本地 zsh 环境执行命令。命令执行前会经过安全审查（未配置审查模型时拒绝执行）。命令默认运行于当前会话工作区的 .jkcodingagent/local_env/zsh，可在命令内使用 cd，产物也应写入授权目录；工具会维护 audit.json，记录最新 20 条命令、结果和执行会话。少量高危系统命令会被内置规则拦截。调用会等待命令真实退出、超时或取消后返回结果；同一轮声明的多个独立工具可并行执行。"
     };
     let parameters = with_compression_parameters(
         parameters,
@@ -298,9 +289,6 @@ fn blocked_audit_entry(
 
 fn blacklist_reason(command: &str) -> Option<&'static str> {
     let normalized = command.to_ascii_lowercase();
-    if command_invokes_command(&normalized, "cd") {
-        return Some("禁止使用 cd；local_zsh 的执行目录由工具参数和宿主授权确定");
-    }
     if normalized.contains(":(){:|:&};:") {
         return Some("禁止 fork bomb");
     }
@@ -359,10 +347,24 @@ use audit::{append_audit_entry, command_contains_ssh, render_command_result};
 
 #[cfg(test)]
 mod tests {
-    use super::local_zsh_tool;
+    use super::{blacklist_reason, local_zsh_tool};
 
     #[test]
-    fn local_zsh_schema_does_not_expose_runtime_timeout() {
+    fn cd_is_not_part_of_the_builtin_blacklist() {
+        for command in [
+            "cd() { :; }",
+            "cd /",
+            "echo cd",
+            "# cd /\nprintf ok",
+            "printf 'cd\\n'",
+        ] {
+            assert_eq!(blacklist_reason(command), None, "command={command}");
+        }
+        assert_eq!(blacklist_reason("sudo ls"), Some("禁止 sudo 提权"));
+    }
+
+    #[test]
+    fn local_zsh_schema_uses_unified_scheduler_lifecycle() {
         let tool = local_zsh_tool(
             std::env::temp_dir(),
             None,
@@ -375,15 +377,14 @@ mod tests {
         let parameters = tool.definition().parameters;
 
         assert!(parameters["properties"].get("command").is_some());
-        assert!(parameters["properties"].get("wait_run_id").is_some());
-        assert!(parameters["properties"].get("yield_time_ms").is_some());
+        assert!(parameters["properties"].get("wait_run_id").is_none());
+        assert!(parameters["properties"].get("yield_time_ms").is_none());
         assert!(parameters["properties"].get("tty").is_some());
         assert!(parameters["properties"].get("max_output_chars").is_some());
+        assert_eq!(parameters["required"], serde_json::json!(["command"]));
         // 运行时超时仍不由调用声明（exec_timeout_secs 配置口径），schema 不暴露。
         assert!(parameters["properties"].get("timeout").is_none());
         assert!(parameters["properties"].get("working_directory").is_none());
-        // command 与 wait_run_id 二选一，由工具内校验（required 不再强制 command）。
-        assert!(parameters.get("required").is_none());
     }
 
     #[test]

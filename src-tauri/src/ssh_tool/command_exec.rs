@@ -1,22 +1,14 @@
+use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use russh::client::Msg as ClientMsg;
-use russh::{Channel, ChannelMsg};
-
 use super::audit::{sanitize_error_text, sanitize_ssh_error};
+use super::exec_drain::{
+    drain_channel, finalize_output, tail_snippet, DrainOutcome, Drained, PROMPT_IDLE_SECS,
+};
+use super::prompt_detect::prompt_evidence;
 use super::{SshConnection, SshExecResult};
 
-// 交互阻塞检测分两档：
-// - 有证据（输出末尾命中密码 / 确认 / 分页器等提示符）→ 最快 PROMPT_IDLE_SECS 秒中止；
-// - 纯静默（sleep、慢查询、写文件的备份等）→ 阈值随 timeout_secs 放大（timeout / 4），
-//   避免误杀安静的长命令，上限 MAX_SILENT_IDLE_SECS。
-const PROMPT_IDLE_SECS: u64 = 8;
-const MAX_SILENT_IDLE_SECS: u64 = 60;
-/// 已拿到退出码后，等待对端补发 EOF/Close 的宽限秒数。
-const EXIT_STATUS_GRACE_SECS: u64 = 3;
-/// 交互提示符探测只扫描每路输出的末尾字符数（避免全缓冲拷贝）。
-const PROMPT_SCAN_CHARS: usize = 512;
 /// stdin 的执行上限，同时也是安全审查的送审上限（见 agent::ssh_review）：
 /// 凡执行的内容必须完整送审，不允许「执行一大段、只审开头」的盲区。
 pub const MAX_STDIN_CHARS: usize = 32_000;
@@ -26,11 +18,35 @@ const INTERACTIVE_EXIT_CODE: i32 = -1;
 const SECRET_MASK: &str = "[已掩码]";
 /// 命令正常结束但协议未带回退出码（极少见）；与交互阻塞的 -1 区分开。
 const UNKNOWN_EXIT_CODE: i32 = -2;
+/// channel 建立阶段单次请求往返（open/exec/data/eof）的独立预算。这些往返
+/// 不在命令 deadline 治理范围内（deadline 只管 drain），半开连接下裸 await
+/// 会无限挂起。健康链路往返亚秒级，15s 足够覆盖弱网，且远小于策略层结算上限。
+const CHANNEL_SETUP_TIMEOUT_SECS: u64 = 15;
+
+/// setup 预算的中止原因：超时与取消必须分开收口（远端状态语义不同）。
+pub(super) enum SetupAbort {
+    TimedOut,
+    Cancelled,
+}
+
+/// 给建立阶段的单次请求往返加统一「超时 + 取消」预算。
+pub(super) async fn with_setup_budget<T>(
+    future: impl Future<Output = T>,
+    cancel: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Result<T, SetupAbort> {
+    tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(CHANNEL_SETUP_TIMEOUT_SECS), future) => {
+            result.map_err(|_| SetupAbort::TimedOut)
+        }
+        _ = crate::shared::cancel::wait_for_cancel(cancel) => Err(SetupAbort::Cancelled),
+    }
+}
 
 /// 命令执行失败：message 为用户可读诊断；stale 表示连接已断，
 /// 调用方应丢弃缓存连接并重连重试一次；kind 承载错误语义，
 /// 由工具边界（ssh_exec）映射为结构化 ToolExecutionError，
 /// 不在到达工具边界前扁平化为 String。
+#[derive(Debug)]
 pub(crate) struct CommandFailure {
     pub(crate) message: String,
     pub(crate) stale: bool,
@@ -117,49 +133,108 @@ pub(super) async fn run_command_on_connection(
         }
         None => (command.to_string(), stdin.map(str::to_string)),
     };
-    let mut channel = connection
-        .handle
-        .channel_open_session()
-        .await
-        .map_err(|error| CommandFailure::new("创建 SSH channel 失败", error, connection))?;
-    channel
-        .exec(true, wire_command.as_bytes())
-        .await
-        .map_err(|error| CommandFailure {
-            // kind 承载 external_state_unknown 语义；文本保留给模型的行为指引。
-            message: format!(
-                "远程执行请求失败，结果未知，禁止自动重跑：{}",
-                sanitize_ssh_error("执行远程命令失败", error)
-            ),
-            stale: false,
-            kind: CommandFailureKind::ExternalStateUnknown,
-        })?;
+    let mut channel = match with_setup_budget(
+        connection.handle.channel_open_session(),
+        cancel.clone(),
+    )
+    .await
+    {
+        Ok(Ok(channel)) => channel,
+        Ok(Err(error)) => {
+            return Err(CommandFailure::new(
+                "创建 SSH channel 失败",
+                error,
+                connection,
+            ));
+        }
+        Err(SetupAbort::TimedOut) => {
+            // 命令尚未发出：连接疑似失效（半开），按 stale 丢弃重连重试一次。
+            return Err(CommandFailure {
+                    message: format!(
+                        "创建 SSH channel 超时（{CHANNEL_SETUP_TIMEOUT_SECS}s 无服务端响应，连接可能已失效），已丢弃缓存连接重连重试"
+                    ),
+                    stale: true,
+                    kind: CommandFailureKind::Other,
+                });
+        }
+        Err(SetupAbort::Cancelled) => {
+            return Err(CommandFailure {
+                message: "SSH 调用已取消，未发送命令".into(),
+                stale: false,
+                kind: CommandFailureKind::CancelledNotSent,
+            });
+        }
+    };
+    // exec 请求发出后取消：不再写 stdin，直接进 drain 按取消语义收口
+    // （cancelled + external_state_unknown，请求可能已到达远端）。
+    let mut setup_cancelled = false;
+    match with_setup_budget(channel.exec(true, wire_command.as_bytes()), cancel.clone()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            return Err(CommandFailure {
+                // kind 承载 external_state_unknown 语义；文本保留给模型的行为指引。
+                message: format!(
+                    "远程执行请求失败，结果未知，禁止自动重跑：{}",
+                    sanitize_ssh_error("执行远程命令失败", error)
+                ),
+                stale: false,
+                kind: CommandFailureKind::ExternalStateUnknown,
+            });
+        }
+        Err(SetupAbort::TimedOut) => {
+            // 请求已发出但确认未回：远端可能已执行，禁止自动重跑；连接回收。
+            return Err(CommandFailure {
+                message: format!(
+                    "远程执行请求超时（{CHANNEL_SETUP_TIMEOUT_SECS}s 无服务端确认），结果未知，禁止自动重跑；连接疑似失效已回收"
+                ),
+                stale: false,
+                kind: CommandFailureKind::ExternalStateUnknown,
+            });
+        }
+        Err(SetupAbort::Cancelled) => setup_cancelled = true,
+    }
 
     // 写入 stdin（若有）并关闭输入端。写入失败（如命令很快退出、不再读输入）
     // 不判为命令失败，但要把原因带到 stderr，避免无声丢失。
     let mut stdin_write_note = None;
-    if let Some(input) = wire_stdin.as_deref().filter(|input| !input.is_empty()) {
-        if let Err(error) = channel.data(input.as_bytes()).await {
-            stdin_write_note = Some(format!(
-                "\n[写入 stdin 失败（命令可能未读取标准输入）：{}]",
-                sanitize_error_text(&error.to_string())
-            ));
+    if !setup_cancelled {
+        if let Some(input) = wire_stdin.as_deref().filter(|input| !input.is_empty()) {
+            match with_setup_budget(channel.data(input.as_bytes()), cancel.clone()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    stdin_write_note = Some(format!(
+                        "\n[写入 stdin 失败（命令可能未读取标准输入）：{}]",
+                        sanitize_error_text(&error.to_string())
+                    ));
+                }
+                Err(SetupAbort::TimedOut) => {
+                    stdin_write_note = Some(format!(
+                        "\n[写入 stdin 超时（{CHANNEL_SETUP_TIMEOUT_SECS}s，远端未消费输入或连接已失效）]"
+                    ));
+                }
+                Err(SetupAbort::Cancelled) => setup_cancelled = true,
+            }
+        }
+        if !setup_cancelled {
+            let _ = with_setup_budget(channel.eof(), cancel.clone()).await;
         }
     }
-    let _ = channel.eof().await;
 
-    let (prompt_idle_secs, silent_idle_secs) = idle_thresholds(timeout_secs);
     let deadline = started + Duration::from_secs(timeout_secs);
-    let (outcome, stdout_raw, stderr_raw, stdout_capped, stderr_capped, exit_status) =
-        drain_channel(
-            &mut channel,
-            max_output_bytes,
-            prompt_idle_secs,
-            silent_idle_secs,
-            deadline,
-            cancel,
-        )
-        .await;
+    let Drained {
+        outcome,
+        stdout: stdout_raw,
+        stderr: stderr_raw,
+        stdout_capped,
+        stderr_capped,
+        exit_status,
+        stdout_tail,
+        stderr_tail,
+        exit_signal,
+    } = drain_channel(&mut channel, max_output_bytes, deadline, cancel).await;
+    // 只读诊断：终止瞬间尾部是否停在提示符上。硬超时/信号终止也会记录，
+    // 这样「尾部像在等交互、但没等到证据窗口」的情况能在审计里复盘。
+    let prompt_hint = prompt_evidence(&stdout_tail, &stderr_tail);
 
     // 通道已排空但未取得退出码、连接已关闭：命令大概率已在远端执行，重试会让
     // 非幂等命令（rm / git push / 数据库写入等）被重复执行。按「退出码未知」返回
@@ -192,17 +267,17 @@ pub(super) async fn run_command_on_connection(
         DrainOutcome::TimedOut => {
             let mut text = finalize_output(&stderr_raw, stderr_capped);
             text.push_str(&format!(
-                "\n[命令超过 {timeout_secs}s 仍未结束，已中止。若是长任务请提高 timeout_secs；若是交互阻塞请改用非交互形式。]"
+                "\n[命令超过 {timeout_secs}s 达到硬超时，已中止；静默本身不会提前中止，只有提示符证据才会。远端进程可能仍在运行或已产生部分副作用，重跑前先核实。若是长任务请提高 timeout_secs；若在等待不可见终端提示（如 ssh 主机指纹、passwd），改用 ssh_term_open 打开终端会话；需要喂入内容用 stdin 参数。]"
             ));
             (TIMEOUT_EXIT_CODE, text)
         }
         DrainOutcome::InteractiveBlocked => {
             let mut text = finalize_output(&stderr_raw, stderr_capped);
-            let hint =
-                interactive_prompt_hint(&stdout_raw, &stderr_raw).unwrap_or("未匹配到明显提示符");
+            let hint = prompt_hint.unwrap_or("未匹配到明显提示符");
             text.push_str(&format!(
-                "\n[工具检测到命令疑似在等待交互输入（连续 {silent_idle_secs}s 无输出且未退出；若命中密码/确认等提示符最快 {prompt_idle_secs}s 即中止。疑似：{hint}），已主动中止以免长时间挂起。最近输出结尾：{:?}。请改用非交互形式后重试：sudo→免密账号或 NOPASSWD；确认提示→加 -y/--yes；分页器→PAGER=cat、GIT_PAGER=cat；REPL→用 -e/-c 或通过 stdin 参数喂入。该命令需要真实交互（REPL/全屏程序/分步向导）时，可用 ssh_term_open 打开终端会话，配合 ssh_term_send/ssh_term_read 完成交互。]",
-                tail_snippet(&stdout_raw, &stderr_raw)
+                "\n[检测到命令输出停在一个交互提示符上（疑似：{hint}），此后连续 {prompt_idle}s 无输出，判定为等待交互输入并中止。最近输出结尾：{:?}。注意：命令已发出，远端可能已产生部分副作用（含已启动的后台进程），重跑前先核实（ps / ss / ls 等）。请改用非交互形式后重试：sudo→sudo=true 或 NOPASSWD；确认提示→加 -y/--yes；分页器→PAGER=cat、GIT_PAGER=cat；REPL→用 -e/-c 或通过 stdin 参数喂入。该命令必须真实交互（REPL/全屏程序/分步向导）时，可用 ssh_term_open 打开终端会话，配合 ssh_term_send/ssh_term_read 完成交互。长时间静默的命令（sleep、备份、大目录扫描）不会被本检测中止，只受 timeout_secs 硬超时约束。]",
+                tail_snippet(&stdout_tail, &stderr_tail),
+                prompt_idle = PROMPT_IDLE_SECS
             ));
             (INTERACTIVE_EXIT_CODE, text)
         }
@@ -212,6 +287,13 @@ pub(super) async fn run_command_on_connection(
     }
     if let Some(note) = disconnected_note {
         stderr.push_str(&note);
+    }
+    if let Some(signal) = exit_signal {
+        // 对端报告的是「进程被信号杀死」而不是退出码：不能伪装成正常结束，
+        // 也不能当成输出静默（此前 ExitSignal 在 drain 的兜底分支被整体吞掉）。
+        stderr.push_str(&format!(
+            "\n[远端报告进程被信号终止：{signal}；这不是退出码，按异常结束处理；重跑前先核实远端状态。]"
+        ));
     }
     // NOPASSWD / root 场景 sudo 不读 stdin，首行口令可能被被包裹命令读到并随
     // stdout / stderr 回显：出口处对最终输出做口令字面量掩码（含交互检测附录、
@@ -235,6 +317,7 @@ pub(super) async fn run_command_on_connection(
         truncated: stdout_capped || stderr_capped,
         interactive_blocked: matches!(outcome, DrainOutcome::InteractiveBlocked),
         elevated: elevation.is_some(),
+        prompt_hint: prompt_hint.map(str::to_string),
     })
 }
 
@@ -249,182 +332,9 @@ pub(super) fn build_sudo_wrapped_command(command: &str) -> String {
     )
 }
 
-/// 静默阈值随命令超时放大：短命令保持灵敏（8s），长命令（如 300s 备份）放宽到
-/// 最多 60s，避免误杀安静的长任务；命中提示符证据时始终用快速阈值。
-fn idle_thresholds(timeout_secs: u64) -> (u64, u64) {
-    let silent_idle_secs = (timeout_secs / 4).clamp(PROMPT_IDLE_SECS, MAX_SILENT_IDLE_SECS);
-    let prompt_idle_secs = PROMPT_IDLE_SECS.min(silent_idle_secs);
-    (prompt_idle_secs, silent_idle_secs)
-}
-
-/// 读取 channel 的 stdout 与 stderr 直至结束 / 超时 / 疑似交互阻塞。
-#[allow(clippy::too_many_arguments)]
-async fn drain_channel(
-    channel: &mut Channel<ClientMsg>,
-    max_output_bytes: usize,
-    prompt_idle_secs: u64,
-    silent_idle_secs: u64,
-    deadline: Instant,
-    cancel: Option<tokio::sync::watch::Receiver<bool>>,
-) -> (DrainOutcome, Vec<u8>, Vec<u8>, bool, bool, Option<u32>) {
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let mut stdout_capped = false;
-    let mut stderr_capped = false;
-    let mut exit_status = None;
-    let mut eof_seen = false;
-    let mut last_data_at = Instant::now();
-
-    let outcome = loop {
-        if eof_seen && exit_status.is_some() {
-            break DrainOutcome::Completed;
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            break DrainOutcome::TimedOut;
-        }
-        let idle_for = now.duration_since(last_data_at);
-        if exit_status.is_some() && idle_for >= Duration::from_secs(EXIT_STATUS_GRACE_SECS) {
-            break DrainOutcome::Completed;
-        }
-        let prompt_hit = interactive_prompt_hint(&stdout, &stderr).is_some();
-        let idle_budget_secs = if prompt_hit {
-            prompt_idle_secs
-        } else {
-            silent_idle_secs
-        };
-        if idle_for >= Duration::from_secs(idle_budget_secs) {
-            break DrainOutcome::InteractiveBlocked;
-        }
-        let wait_for = Duration::from_secs(idle_budget_secs)
-            .saturating_sub(idle_for)
-            .min(deadline.saturating_duration_since(now));
-        let next = tokio::select! {
-            message = tokio::time::timeout(wait_for, channel.wait()) => message,
-            _ = crate::shared::cancel::wait_for_cancel(cancel.clone()) => {
-                break DrainOutcome::Cancelled
-            }
-        };
-        match next {
-            Ok(Some(ChannelMsg::Data { data })) => {
-                append_limited(&mut stdout, &data, max_output_bytes, &mut stdout_capped);
-                last_data_at = Instant::now();
-            }
-            Ok(Some(ChannelMsg::ExtendedData { data, ext })) => {
-                if ext == 1 {
-                    append_limited(&mut stderr, &data, max_output_bytes, &mut stderr_capped);
-                }
-                last_data_at = Instant::now();
-            }
-            Ok(Some(ChannelMsg::ExitStatus {
-                exit_status: status,
-            })) => exit_status = Some(status),
-            Ok(Some(ChannelMsg::Eof)) => eof_seen = true,
-            Ok(Some(ChannelMsg::Close)) | Ok(None) => break DrainOutcome::Completed,
-            Ok(Some(_)) | Err(_) => {}
-        }
-    };
-
-    (
-        outcome,
-        stdout,
-        stderr,
-        stdout_capped,
-        stderr_capped,
-        exit_status,
-    )
-}
-
-#[derive(Clone, Copy)]
-enum DrainOutcome {
-    Cancelled,
-    Completed,
-    InteractiveBlocked,
-    TimedOut,
-}
-
-fn append_limited(out: &mut Vec<u8>, data: &[u8], max_bytes: usize, capped: &mut bool) {
-    let remaining = max_bytes.saturating_sub(out.len());
-    if remaining == 0 {
-        if !data.is_empty() {
-            *capped = true;
-        }
-        return;
-    }
-    let take = data.len().min(remaining);
-    out.extend_from_slice(&data[..take]);
-    if take < data.len() {
-        *capped = true;
-    }
-}
-
-fn finalize_output(buf: &[u8], capped: bool) -> String {
-    let mut text = String::from_utf8_lossy(buf).into_owned();
-    if capped {
-        text.push_str("\n[输出已截断]");
-    }
-    text
-}
-
-fn interactive_prompt_hint(stdout: &[u8], stderr: &[u8]) -> Option<&'static str> {
-    let mut combined = tail_chars(stdout, PROMPT_SCAN_CHARS);
-    combined.push_str(&tail_chars(stderr, PROMPT_SCAN_CHARS));
-    let lower = combined.to_ascii_lowercase();
-    let patterns: &[(&str, &str)] = &[
-        ("passphrase", "口令提示"),
-        ("password", "密码提示"),
-        ("密码", "密码提示"),
-        ("[y/n]", "y/n 确认"),
-        ("(y/n)", "y/n 确认"),
-        ("[yes/no]", "yes/no 确认"),
-        ("(yes/no)", "yes/no 确认"),
-        ("y/n", "y/n 确认"),
-        ("are you sure", "确认提示"),
-        ("do you want to continue", "确认提示"),
-        ("continue?", "确认提示"),
-        ("是否", "确认提示"),
-        ("确认", "确认提示"),
-        ("press any key", "按键继续"),
-        ("press enter", "回车继续"),
-        ("verification code", "验证码"),
-        ("one-time", "验证码"),
-        ("otp", "验证码"),
-    ];
-    patterns
-        .iter()
-        .find_map(|(needle, label)| lower.contains(needle).then_some(*label))
-}
-
-fn tail_chars(buf: &[u8], max_chars: usize) -> String {
-    let window = &buf[buf.len().saturating_sub(max_chars.saturating_mul(4))..];
-    let text = String::from_utf8_lossy(window);
-    let skip = text.chars().count().saturating_sub(max_chars);
-    text.chars().skip(skip).collect()
-}
-
-fn tail_snippet(stdout: &[u8], stderr: &[u8]) -> String {
-    let mut combined = String::from_utf8_lossy(stdout).into_owned();
-    combined.push_str(&String::from_utf8_lossy(stderr));
-    let from = combined
-        .char_indices()
-        .rev()
-        .nth(200)
-        .map(|(index, _)| index)
-        .unwrap_or(0);
-    combined[from..].trim_end().to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn idle_thresholds_scale_with_timeout() {
-        assert_eq!(idle_thresholds(30), (8, 8));
-        assert_eq!(idle_thresholds(120), (8, 30));
-        assert_eq!(idle_thresholds(300), (8, 60));
-        assert_eq!(idle_thresholds(600), (8, 60));
-    }
 
     #[test]
     fn sudo_wrapper_preserves_command_verbatim() {
@@ -456,6 +366,31 @@ mod tests {
         assert!(wrapped.ends_with('\''));
         // 整条原命令逐字出现在包装内（未被转义或篡改）。
         assert!(wrapped.contains(command));
+    }
+
+    #[tokio::test]
+    async fn setup_budget_times_out_pending_request() {
+        // 根因回归：半开连接下 channel open/exec 的回包永远不来，
+        // setup 预算必须把无限挂起收敛为 TimedOut。
+        tokio::time::pause();
+        let task =
+            tokio::spawn(async { with_setup_budget(std::future::pending::<()>(), None).await });
+        tokio::time::advance(Duration::from_secs(CHANNEL_SETUP_TIMEOUT_SECS + 1)).await;
+        assert!(matches!(task.await.unwrap(), Err(SetupAbort::TimedOut)));
+    }
+
+    #[tokio::test]
+    async fn setup_budget_aborts_on_cancel_before_deadline() {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        tx.send(true).unwrap();
+        let result = with_setup_budget(std::future::pending::<()>(), Some(rx)).await;
+        assert!(matches!(result, Err(SetupAbort::Cancelled)));
+    }
+
+    #[tokio::test]
+    async fn setup_budget_passes_through_completed_future() {
+        let result = with_setup_budget(async { 7u32 }, None).await;
+        assert!(matches!(result, Ok(7)));
     }
 
     #[test]

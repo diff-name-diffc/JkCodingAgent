@@ -67,10 +67,17 @@ function PerceptionToggle({
 export function ArchitectureChatPanel({
   chat,
   canvasShapeCount,
+  shortcutsEnabled = false,
 }: {
   chat: UseArchitectureChatResult;
   /** 当前画布图形数：用于展示「本次发送将附带」的实时上下文（UI-15c）。 */
   canvasShapeCount: number;
+  /**
+   * 透传 MessageList 的应用级快捷键开关（缺省 false，opt-in）。架构 pane 保活
+   * 隐藏时必须保持 false——隐藏实例仍渲染，注册了会让 `Mod+Shift+E` 与聊天
+   * pane 的 MessageList 叠加触发；只有 ArchitectureView 在 pane 可见时传 true。
+   */
+  shortcutsEnabled?: boolean;
 }) {
   const [input, setInput] = useState("");
   // 视觉模型未配置时的深链（UI-25）：就地打开设置「模型服务」页，不做禁用死按钮。
@@ -175,6 +182,7 @@ export function ArchitectureChatPanel({
         messages={chat.messages}
         onPickPrompt={(prompt) => setInput(prompt)}
         emptyState={ARCH_EMPTY_STATE}
+        shortcutsEnabled={shortcutsEnabled}
         className="ai-arch-chat-messages"
       />
 

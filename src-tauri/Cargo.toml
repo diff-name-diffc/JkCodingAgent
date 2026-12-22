@@ -26,6 +26,7 @@ crate-type = ["cdylib", "rlib"]
 tauri-build = { version = "2.6.3", features = [] }
 
 [dependencies]
+encoding_rs = "0.8"
 tauri = { version = "2.11.3", features = ["protocol-asset"] }
 tauri-plugin-opener = "2.5.4"
 tauri-plugin-dialog = "2.7.1"

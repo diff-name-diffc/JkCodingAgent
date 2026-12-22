@@ -152,6 +152,17 @@ impl DispatcherDb {
         )
         .context("delete session summaries anchored in truncated range")?;
 
+        // 同步模型下应答即交付：应答消息被截断时重置引用，避免存活 run 的
+        // reply_message_id 悬空指向已删消息（重置后可幂等重建应答，不重放执行）。
+        // delivery_message_id 由外键 ON DELETE SET NULL 自行重置。
+        tx.execute(
+            "UPDATE dispatcher_tool_runs SET reply_message_id = NULL
+             WHERE workspace_id = ?1 AND reply_message_id IN (
+                 SELECT id FROM dispatcher_messages WHERE workspace_id = ?1 AND rowid >= ?2)",
+            params![workspace_id, target_rowid],
+        )
+        .context("reset truncated tool reply references")?;
+
         let removed = tx
             .execute(
                 "DELETE FROM dispatcher_messages WHERE workspace_id = ?1 AND rowid >= ?2",

@@ -1,4 +1,4 @@
-//! 监督器行为测试：正常退出、yield 转后台、取消按进程组终止、tty 模式、
+//! 监督器行为测试：真实终态等待、取消按进程组终止、tty 模式、
 //! 注册表会话隔离与 cwd/TMPDIR 传递。
 
 use super::*;
@@ -25,15 +25,30 @@ fn context(guard: &TempDirGuard, workspace_id: &str, timeout_secs: u64) -> Super
 }
 
 #[tokio::test]
-async fn fast_command_finishes_within_yield_window() {
+async fn reap_grace_settles_unknown_exit_for_unreapable_child() {
+    // 根因回归：终止信号后进程若短期不退出（D 状态），收尸等待必须在
+    // 宽限内按「退出码未知」收口，不能让监督器永不结算。用不响应终止的
+    // 存活子进程模拟：不 kill，直接等收尸宽限耗尽。
+    tokio::time::pause();
+    let child = Command::new("sleep")
+        .arg("60")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut child = SupervisedChild::Pipes(child);
+    let task = tokio::spawn(async move { wait_child_reap(&mut child).await });
+    tokio::time::advance(REAP_GRACE + Duration::from_secs(1)).await;
+    let outcome = task.await.unwrap();
+    assert_eq!(outcome.exit_code, None);
+}
+
+#[tokio::test]
+async fn fast_command_finishes_with_output() {
     let guard = TempDirGuard::new("zsh-fast");
     let mut ctx = context(&guard, "fast-test", 30);
     ctx.command = "print -r -- hello-supervisor".to_string();
     let run = start_command(ctx, false).unwrap();
-    let snapshot = wait_for(&run, std::time::Duration::from_secs(10)).await;
-    let RunSnapshot::Finished(finished) = snapshot else {
-        panic!("快命令应在窗口内结束");
-    };
+    let finished = wait_for_completion(&run).await;
     assert_eq!(finished.exit_code, Some(0));
     assert!(
         finished.stdout.contains("hello-supervisor"),
@@ -45,35 +60,33 @@ async fn fast_command_finishes_within_yield_window() {
 }
 
 #[tokio::test]
-async fn slow_command_yields_then_finishes_on_second_wait() {
-    let guard = TempDirGuard::new("zsh-yield");
-    let mut ctx = context(&guard, "yield-test", 30);
-    ctx.command = "sleep 0.5; print -r -- late-output".to_string();
+async fn cd_function_and_directory_change_execute_in_zsh() {
+    let guard = TempDirGuard::new("zsh-cd-function");
+    let nested = guard.path().join("run/nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    let nested = nested.canonicalize().unwrap();
+    let mut ctx = context(&guard, "cd-function-test", 30);
+    ctx.command = "cd() { builtin cd \"$@\"; }\ncd nested\npwd -P".to_string();
     let run = start_command(ctx, false).unwrap();
+    let finished = wait_for_completion(&run).await;
+    assert_eq!(finished.exit_code, Some(0));
+    assert_eq!(finished.stdout.trim(), nested.to_str().unwrap());
+    assert!(finished.audit_error.is_none(), "{:?}", finished.audit_error);
+    reap(&run.run_id, "cd-function-test");
+}
 
-    // 短窗口：转后台。
-    let RunSnapshot::Running { run_id, stdout, .. } =
-        wait_for(&run, std::time::Duration::from_millis(50)).await
-    else {
-        panic!("sleep 命令应在 50ms 窗口后仍在运行");
-    };
-    assert_eq!(run_id, run.run_id);
-    assert!(stdout.is_empty());
-
-    // 收割路径：lookup → wait → Finished。
-    let waited = lookup(&run_id, "yield-test").expect("注册表应有该运行");
-    let RunSnapshot::Finished(finished) =
-        wait_for(&waited, std::time::Duration::from_secs(10)).await
-    else {
-        panic!("第二次等待应等到结束");
-    };
+#[tokio::test]
+async fn slow_command_waits_for_real_exit_and_late_output() {
+    let guard = TempDirGuard::new("zsh-completion");
+    let mut ctx = context(&guard, "completion-test", 30);
+    ctx.command = "sleep 0.2; print -r -- late-output".to_string();
+    let run = start_command(ctx, false).unwrap();
+    let finished = wait_for_completion(&run).await;
     assert_eq!(finished.exit_code, Some(0));
     assert!(finished.stdout.contains("late-output"));
-    reap(&run_id, "yield-test");
-    assert!(
-        lookup(&run_id, "yield-test").is_none(),
-        "收割后应从注册表移除"
-    );
+    assert!(finished.duration_ms >= 100, "{:?}", finished.duration_ms);
+    reap(&run.run_id, "completion-test");
+    assert!(lookup(&run.run_id, "completion-test").is_none());
 }
 
 #[tokio::test]
@@ -86,10 +99,7 @@ async fn cancellation_kills_the_process_group() {
     cancel_tx.send(true).expect("request cancellation");
 
     let run = start_command(ctx, false).unwrap();
-    let RunSnapshot::Finished(finished) = wait_for(&run, std::time::Duration::from_secs(5)).await
-    else {
-        panic!("预取消命令应立即以取消收口");
-    };
+    let finished = wait_for_completion(&run).await;
     assert!(finished.cancelled);
     assert!(!finished.timed_out);
     reap(&run.run_id, "cancel-test");
@@ -101,10 +111,7 @@ async fn hard_timeout_terminates_and_reports() {
     let mut ctx = context(&guard, "timeout-test", 1);
     ctx.command = "sleep 30".to_string();
     let run = start_command(ctx, false).unwrap();
-    let RunSnapshot::Finished(finished) = wait_for(&run, std::time::Duration::from_secs(5)).await
-    else {
-        panic!("硬超时应在窗口内触发");
-    };
+    let finished = wait_for_completion(&run).await;
     assert!(finished.timed_out);
     assert!(!finished.cancelled);
     reap(&run.run_id, "timeout-test");
@@ -116,10 +123,7 @@ async fn tty_mode_merges_output_and_exits_cleanly() {
     let mut ctx = context(&guard, "tty-test", 30);
     ctx.command = "print -r -- tty-hello; print -r -- tty-stderr 1>&2".to_string();
     let run = start_command(ctx, true).unwrap();
-    let RunSnapshot::Finished(finished) = wait_for(&run, std::time::Duration::from_secs(10)).await
-    else {
-        panic!("tty 快命令应在窗口内结束");
-    };
+    let finished = wait_for_completion(&run).await;
     assert_eq!(finished.exit_code, Some(0));
     assert!(
         finished.stdout.contains("tty-hello") && finished.stdout.contains("tty-stderr"),
@@ -140,6 +144,8 @@ async fn registry_scopes_runs_to_their_session() {
         lookup(&run.run_id, "session-b").is_none(),
         "跨会话探测必须按不存在处理"
     );
+    let finished = wait_for_completion(&run).await;
+    assert_eq!(finished.exit_code, Some(0));
     reap(&run.run_id, "session-a");
 }
 
@@ -168,10 +174,7 @@ async fn selected_cwd_and_tmpdir_reach_the_child_process() {
         history_with_cwd: false,
     };
     let run = start_command(ctx, false).unwrap();
-    let RunSnapshot::Finished(finished) = wait_for(&run, std::time::Duration::from_secs(10)).await
-    else {
-        panic!("环境探测命令应在窗口内结束");
-    };
+    let finished = wait_for_completion(&run).await;
     assert_eq!(finished.exit_code, Some(0));
     let lines: Vec<&str> = finished.stdout.lines().collect();
     assert_eq!(

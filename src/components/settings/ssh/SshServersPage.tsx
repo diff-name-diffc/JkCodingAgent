@@ -16,6 +16,7 @@ import {
 } from "../providers/provider-prefs";
 import { SshImportDialog } from "./SshImportDialog";
 import { SshServerCard } from "./SshServerCard";
+import { SSH_DEFAULT_COMMAND_TIMEOUT_SECS } from "./ssh-limits";
 import { useSshServersConfig } from "./use-ssh-servers-config";
 
 const EMPTY_SERVER: SshServerConfig = {
@@ -32,7 +33,7 @@ const EMPTY_SERVER: SshServerConfig = {
   description: "",
   tags: [],
   reviewEnabled: true,
-  defaultTimeoutSecs: 30,
+  defaultTimeoutSecs: SSH_DEFAULT_COMMAND_TIMEOUT_SECS,
   maxOutputBytes: 65536,
 };
 

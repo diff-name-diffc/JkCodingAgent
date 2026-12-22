@@ -49,9 +49,6 @@
       "resources/browser-sidecar/navigation.py": "browser-sidecar/navigation.py",
       "resources/browser-sidecar/previews.py": "browser-sidecar/previews.py"
     },
-    "externalBin": [
-      "binaries/rag-server"
-    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

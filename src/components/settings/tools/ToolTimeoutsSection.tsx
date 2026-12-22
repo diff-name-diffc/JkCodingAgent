@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useAhaSettings } from "../use-aha-settings";
 import { Section } from "../Section";
 import { FieldLabel } from "../FieldLabel";
-import { parseBoundedNumberInput } from "../rag/rag-config";
+import { parseBoundedNumberInput } from "../../../lib/bounded-number-input";
 import { toast } from "../../Toast";
 import {
   patchToolTimeouts,

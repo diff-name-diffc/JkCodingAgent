@@ -104,7 +104,7 @@ export function SubAgentEditorDialog({ config, isNew, onSave, onClose }: Props) 
         </div>
 
         <div className="ai-subagent-dialog-body chat-scroll">
-          <div className="ai-rag-content">
+          <div className="flex flex-col gap-4">
             {activeTab === "basic" && (
               <>
                 <div className="ai-settings-field-stack">

@@ -93,11 +93,14 @@ async fn ssh_term_send_text(args: &Value, ctx: TermToolCtx) -> Result<String, To
     )
     .await?;
 
-    if paste {
-        ctx.registry.send_checked(&term_id, &text, true).await
-    } else {
-        ctx.registry.send(&term_id, &text).await
-    }
+    crate::agent::rig_ext::r#loop::invocation::with_execution_guard(async {
+        if paste {
+            ctx.registry.send_checked(&term_id, &text, true).await
+        } else {
+            ctx.registry.send(&term_id, &text).await
+        }
+    })
+    .await?
     .map_err(map_term_error)?;
     append_term_audit(
         &ctx,

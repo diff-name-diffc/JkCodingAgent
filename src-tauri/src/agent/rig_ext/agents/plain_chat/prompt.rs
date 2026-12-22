@@ -60,8 +60,8 @@ pub(crate) fn render_runtime_workspace(
     if local_zsh {
         if let Ok(directory) = crate::agent::rig_ext::tools::exec::local_zsh_dir(workspace) {
             prompt.push_str(&format!(
-                "- local_zsh 实际命令工作目录：{}。它与文件工作区不同，且不能使用 cd。命令内的相对路径以此目录为基准。\n\
-                 - 上传 local_zsh 生成的文件时，使用该执行目录下产物子目录的绝对路径作为 source，不要将相对路径误当成文件工作区下的路径。\n",
+                "- local_zsh 默认命令工作目录：{}。它与文件工作区不同；命令内可使用 cd，相对路径以命令执行时的实际工作目录为基准。\n\
+                 - 上传 local_zsh 生成的文件时，使用实际执行目录下产物子目录的绝对路径作为 source，不要将相对路径误当成文件工作区下的路径。\n",
                 directory.display()
             ));
         }

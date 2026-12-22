@@ -68,6 +68,13 @@ pub(super) async fn consume_stream(
                 stream.cancel();
                 break;
             }
+            _ = tokio::time::sleep(super::LLM_STREAM_IDLE_TIMEOUT) => {
+                stream.cancel();
+                return Err(anyhow::anyhow!(
+                    "LLM 流式响应空闲超时（{}秒）",
+                    super::LLM_STREAM_IDLE_TIMEOUT.as_secs()
+                ));
+            }
             item = stream.next() => item,
         };
 

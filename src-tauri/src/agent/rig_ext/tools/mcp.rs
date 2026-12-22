@@ -204,9 +204,10 @@ async fn execute_bridged(
     // task-local 由调度器经 `ToolInvocationContext::scope` 铺好。
     let cancel = crate::agent::rig_ext::r#loop::invocation::ToolInvocationContext::current()
         .map(|context| context.cancel_rx);
-    match registry
-        .execute_tool_from_snapshot(&snapshot, name, &args, cancel)
-        .await
+    match crate::agent::rig_ext::r#loop::invocation::with_execution_guard(
+        registry.execute_tool_from_snapshot(&snapshot, name, &args, cancel),
+    )
+    .await?
     {
         Ok(output) => match serde_json::from_str::<Value>(&output) {
             Ok(data) if data.get("isError").and_then(Value::as_bool) == Some(true) => {

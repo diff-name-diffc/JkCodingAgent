@@ -59,8 +59,8 @@ pub(crate) fn serialize_tool_arguments(
 
 // ─── LLM Context Filtering ─────────────────────────────────────────────────────
 
-/// `wait_for_tools` 控制工具名：等待语义的唯一出处是 `rig_ext::loop::wait`
-///（re-export 本常量），历史装配过滤也按本常量识别控制对。
+/// 旧版 `wait_for_tools` 控制工具名：新运行不再暴露该工具，保留常量仅用于
+/// 过滤既有会话中的历史控制对。
 pub(crate) const WAIT_TOOL_NAME: &str = "wait_for_tools";
 
 /// 纯调度 plumbing 工具名：其 assistant/tool 消息不进入 LLM 上下文。

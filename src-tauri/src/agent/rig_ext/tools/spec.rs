@@ -28,6 +28,21 @@ const SELF_REVIEWED_TOOLS: &[&str] = &[
     "ssh_log_snapshot_update",
 ];
 
+/// 已在副作用边界接入延迟取锁的自管审查工具；未接入者继续由调度器保守提前取锁。
+pub(crate) fn defer_resource_until_after_review(name: &str) -> bool {
+    matches!(
+        name,
+        "local_zsh"
+            | "ssh_exec"
+            | "ssh_tmux_install"
+            | "sync_directory"
+            | "ssh_term_open"
+            | "ssh_term_send"
+            | "ssh_log_discover"
+            | "ssh_log_snapshot_update"
+    ) || name.starts_with(crate::mcp::registry::MCP_TOOL_NAME_PREFIX)
+}
+
 fn lookup_policy(name: &str) -> Option<&'static ToolPolicyRow> {
     TOOL_POLICY_TABLE.iter().find(|row| row.name == name)
 }
@@ -42,13 +57,6 @@ pub(crate) fn supports_parallel_readonly(name: &str) -> bool {
 ///（claims 层对未登记名字已提前按 External 写锁兜底，此返回值仅供防御）。
 pub(crate) fn claim_resource(name: &str) -> ClaimResource {
     lookup_policy(name).map_or(ClaimResource::External, |row| row.resource)
-}
-
-/// 工具的派发直返窗口：只读快工具放宽窗口让扇出批次整体内联交付，
-/// 其余工具（含未登记名，fail-closed）用默认短窗口快速转后台。
-pub(crate) fn dispatch_window(name: &str) -> std::time::Duration {
-    let ms = lookup_policy(name).map_or(DEFAULT_DISPATCH_WINDOW_MS, |row| row.dispatch_window_ms);
-    std::time::Duration::from_millis(ms)
 }
 
 /// 该工具名是否在策略表中登记（rig 运行时的台账审计用：
@@ -136,6 +144,13 @@ fn call_timeout_range(name: &str) -> Option<(u64, u64)> {
 /// 本函数**：两处各自计算会出现「用户配了 300 却在 120 被 HTTP 层掐死」的
 /// 口径漂移。`declared` 来自经 schema 校验的调用参数（未声明为 None——
 /// schema 不设 default 键正是为了让用户配置默认有机会生效）。
+///
+/// **不适用于自管超时工具**（`self_managed_timeout=true`：`ssh_exec` /
+/// `ssh_tmux_install` / `browser_open_url` / `call_sub_agent` 等）：策略层对它们
+/// 走 settle ceiling 分支，从不消费本返回值。它们的 `timeout_secs` 是第二条解析
+/// 链——工具 schema 手写的 `timeout_secs` → 准入门 Draft2020-12 校验 →
+/// 工具内 `common::u64_arg` → `clamp(1, MAX_COMMAND_TIMEOUT_SECS)`。
+/// 因此对这类工具，本表里的 `timeout_secs` 只是声明值，改它不会改变实际预算。
 pub(crate) fn effective_timeout_secs(
     name: &str,
     declared: Option<u64>,
@@ -164,8 +179,8 @@ pub(crate) fn self_managed_settle_ceiling_secs(name: &str) -> u64 {
     match name {
         // config `exec_timeout_secs` 默认 60（非前端可配），留 10× 余量
         "local_zsh" => 600,
-        // 单命令参数上限 300 + 交互/静默容忍与 channel drain
-        "ssh_exec" | "ssh_tmux_install" => 600,
+        // 单命令参数上限 600 + 审查 30 + 建连 30 + 提示符证据窗口与 channel drain
+        "ssh_exec" | "ssh_tmux_install" => 900,
         // 单次发现最多 1 条 docker ps + 8 条 remote_files stat，每条 schema 允许
         // 300s：兜底上限不得低于该工具最坏合法预算，否则正常推进的调用会被误杀。
         "ssh_log_discover" => 2_700,

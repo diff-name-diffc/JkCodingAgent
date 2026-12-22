@@ -42,38 +42,13 @@ fn audit_write_failure_keeps_cancellation_priority() {
 }
 
 #[tokio::test]
-async fn invalid_and_blacklisted_commands_fail_before_execution() {
-    for args in [
-        json!({}),
-        json!({ "command": "" }),
-        json!({ "command": "cd /" }),
-    ] {
+async fn invalid_commands_fail_before_execution() {
+    for args in [json!({}), json!({ "command": "" })] {
         let result = run_local_zsh(
             &args,
             std::env::temp_dir(),
             None,
             "test".into(),
-            30,
-            None,
-            crate::agent::rig_ext::review::RigReviewContext::unconfigured(),
-            None,
-        )
-        .await;
-        assert!(result.is_err(), "args={args}");
-    }
-}
-
-#[tokio::test]
-async fn wait_run_id_rejects_unknown_ids_and_command_combination() {
-    for args in [
-        json!({ "wait_run_id": "zsh-nope" }),
-        json!({ "wait_run_id": "zsh-nope", "command": "echo hi" }),
-    ] {
-        let result = run_local_zsh(
-            &args,
-            std::env::temp_dir(),
-            None,
-            "wait-args-test".into(),
             30,
             None,
             crate::agent::rig_ext::review::RigReviewContext::unconfigured(),

@@ -29,6 +29,21 @@ fn worker_lease_keeps_guard_and_cancellation_after_entry_finishes() {
 }
 
 #[test]
+fn execution_guard_keeps_active_run_lease_alive() {
+    let store = ActiveRunStore::default();
+    let handle = store.begin("ws-1").unwrap();
+    let guard = crate::agent::rig_ext::r#loop::invocation::ExecutionGuard::new(
+        None,
+        None,
+        Some(handle.clone()),
+    );
+    store.finish(handle);
+    assert!(store.is_running("ws-1"));
+    drop(guard);
+    assert!(!store.is_running("ws-1"));
+}
+
+#[test]
 fn stale_generation_cleanup_does_not_remove_new_entry() {
     let store = ActiveRunStore::default();
     let first = store.begin("ws-1").unwrap();

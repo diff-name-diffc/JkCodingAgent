@@ -370,7 +370,7 @@ export function SessionPanel({
 
       {!hideChrome && (
         <div className="ai-project-session-footer">
-          <SidebarFooterActions projectId={project.id} projectPath={project.path} />
+          <SidebarFooterActions />
         </div>
       )}
     </div>

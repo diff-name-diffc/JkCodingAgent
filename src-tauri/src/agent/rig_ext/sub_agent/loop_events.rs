@@ -17,8 +17,7 @@ pub(super) fn channel(
     app: Option<AppHandle>,
     trace: Arc<Mutex<Vec<Value>>>,
 ) -> Channel<AgentEvent> {
-    // toolStarted 与 toolAccepted 都会映射成 ToolStarted（accepted 无 arguments），
-    // trace 按 task_id 去重只记第一条；广播行为保持不变（前端 store 自行去重）。
+    // trace 按 task_id 去重只记第一条 ToolStarted；广播行为保持不变。
     let seen_tool_starts = Mutex::new(std::collections::HashSet::new());
     Channel::new(move |body| {
         let InvokeResponseBody::Json(json) = body else {
@@ -32,7 +31,7 @@ pub(super) fn channel(
         let name = data["name"].as_str().unwrap_or_default().to_string();
         let task_id = data["taskId"].as_str().map(str::to_string);
         let event = match value["event"].as_str() {
-            Some("toolStarted" | "toolAccepted") => SubAgentEvent::ToolStarted {
+            Some("toolStarted") => SubAgentEvent::ToolStarted {
                 task_id,
                 agent_id: agent_id.clone(),
                 agent_name: agent_name.clone(),
@@ -153,11 +152,6 @@ mod tests {
             arguments: "{}".into(),
         };
         send(started());
-        send(AgentEvent::ToolAccepted {
-            task_id: "t1".into(),
-            tool_call_id: "c1".into(),
-            name: "read_file".into(),
-        });
         send(started());
         let events = trace.lock().clone();
         assert_eq!(events.len(), 1, "同一 task_id 只记第一条 ToolStarted");

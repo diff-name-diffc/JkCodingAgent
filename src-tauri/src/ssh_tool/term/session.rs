@@ -24,6 +24,9 @@ pub(super) const WAIT_MS_CEILING: u64 = 25_000;
 const EXIT_GRACE_SECS: u64 = 3;
 /// close 需等对端确认，宽限上限（对齐 `command_exec.rs` 的 5s）。
 const CLOSE_GRACE_SECS: u64 = 5;
+/// 按键/文本写入的独立预算：data_bytes 要等 SSH 窗口容量，远端停止消费输入
+/// （全屏程序暂停、半开连接）时裸 await 会无限挂起。健康链路远小于此值。
+const WRITE_TIMEOUT_SECS: u64 = 10;
 
 /// 会话的不可变元数据。
 pub(crate) struct TermMeta {
@@ -109,10 +112,15 @@ impl TermSession {
             self.validate_paste_state()?;
         }
         self.touch_activity();
-        self.writer
-            .data_bytes(text.as_bytes().to_vec())
-            .await
-            .map_err(|error| error.to_string())
+        tokio::time::timeout(
+            Duration::from_secs(WRITE_TIMEOUT_SECS),
+            self.writer.data_bytes(text.as_bytes().to_vec()),
+        )
+        .await
+        .map_err(|_| {
+            "发送超时：远端停止消费输入或连接已失效；请用 ssh_term_read 查看终端状态，必要时关闭后重开".to_string()
+        })?
+        .map_err(|error| error.to_string())
     }
 
     pub(crate) fn validate_paste_state(&self) -> Result<(), String> {
@@ -353,10 +361,13 @@ impl TermSession {
     /// 尺寸同步：channel window_change 与屏幕模型 resize 两侧一致。
     pub(crate) async fn resize(&self, cols: usize, rows: usize) -> Result<(), String> {
         self.touch_activity();
-        self.writer
-            .window_change(cols as u32, rows as u32, 0, 0)
-            .await
-            .map_err(|error| error.to_string())?;
+        tokio::time::timeout(
+            Duration::from_secs(WRITE_TIMEOUT_SECS),
+            self.writer.window_change(cols as u32, rows as u32, 0, 0),
+        )
+        .await
+        .map_err(|_| "尺寸同步超时：连接可能已失效".to_string())?
+        .map_err(|error| error.to_string())?;
         self.screen.lock().resize(cols, rows);
         Ok(())
     }

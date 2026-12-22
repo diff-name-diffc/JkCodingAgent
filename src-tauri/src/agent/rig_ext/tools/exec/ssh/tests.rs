@@ -12,6 +12,7 @@ fn result(exit_code: i32) -> SshExecResult {
         duration_ms: 1,
         truncated: false,
         interactive_blocked: false,
+        prompt_hint: None,
         cancelled: false,
         external_state_unknown: false,
         elevated: false,
@@ -39,15 +40,16 @@ fn unknown_remote_state_and_cancellation_are_not_success() {
 }
 
 #[test]
-fn interactive_blocked_is_command_failed_not_unknown_state() {
-    // command_exec 对交互阻塞同时置 external_state_unknown=true；
-    // 分类须优先归入 command_failed（引导改写为非交互命令后重试），
-    // 而非 external_state_unknown（禁止自动重跑）。
+fn interactive_blocked_has_its_own_non_retryable_code() {
+    // command_exec 对提示符命中的中止同时置 external_state_unknown=true；
+    // 分类必须优先于它，给出可区分的 code，且不可重试：命令已发出，
+    // 远端可能已产生部分副作用（后台启动器尤其如此），原样重跑会重复副作用。
     let mut result = result(-1);
     result.interactive_blocked = true;
     result.external_state_unknown = true;
     let error = classify_ssh_result(&result, "blocked".into()).unwrap_err();
-    assert_eq!(error.code(), Some("command_failed"));
+    assert_eq!(error.code(), Some("interactive_blocked"));
+    assert_eq!(error.retryable(), Some(false));
     assert_eq!(error.message(), "blocked");
 }
 

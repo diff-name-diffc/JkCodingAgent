@@ -2,7 +2,7 @@ use super::*;
 use crate::agent::db::NewToolRun;
 
 fn fixture() -> (DispatcherDb, String, crate::test_util::TempDirGuard) {
-    let dir = crate::test_util::TempDirGuard::new("aha-completion-outbox");
+    let dir = crate::test_util::TempDirGuard::new("aha-tool-completions");
     let db = DispatcherDb::new(dir.path().join("jkbot.sqlite3")).unwrap();
     let run = db
         .create_tool_run(NewToolRun {
@@ -96,7 +96,7 @@ fn failed_completion_insert_rolls_back_terminal_and_artifact() {
 }
 
 #[test]
-fn truncating_only_notification_preserves_fact_and_redelivers_without_execution() {
+fn truncating_reply_preserves_fact_and_redelivers_without_execution() {
     let (db, task, _dir) = fixture();
     let request = db
         .add_visible_message_from_segments(
@@ -107,30 +107,23 @@ fn truncating_only_notification_preserves_fact_and_redelivers_without_execution(
         .unwrap();
     db.bind_tool_task(&task, "root", "child", 1, &request.id)
         .unwrap();
-    let reply = db.reply_to_tool_task("workspace", &task, None).unwrap();
+    // 同步模型：先结算终态，再幂等应答；应答即交付。
     let event = db.settle_tool_completion(draft(&task)).unwrap();
-    let notification = db
-        .deliver_tool_completion("workspace", "child", event)
-        .unwrap();
-    db.observe_tool_completions("root", "child", 2, &[event])
-        .unwrap();
-    db.truncate_messages_from("workspace", &notification.id)
-        .unwrap();
+    let reply = db.reply_to_tool_task("workspace", &task, event).unwrap();
+    assert_eq!(
+        db.reply_to_tool_task("workspace", &task, event).unwrap().id,
+        reply.id
+    );
+    db.truncate_messages_from("workspace", &reply.id).unwrap();
     assert_eq!(db.load_tool_run(&task).unwrap().status, "succeeded");
     let pending = db
         .pending_tool_completions("root", "child", i64::MAX)
         .unwrap();
     assert_eq!(pending.len(), 1);
     assert!(pending[0].delivery_message_id.is_none());
-    assert!(pending[0].observed_request_step.is_none());
-    let again = db
-        .deliver_tool_completion("workspace", "child", event)
-        .unwrap();
-    assert_ne!(again.id, notification.id);
-    assert_eq!(
-        db.reply_to_tool_task("workspace", &task, None).unwrap().id,
-        reply.id
-    );
+    // 重新交付不重放执行：复用同一终态事件重建应答。
+    let again = db.reply_to_tool_task("workspace", &task, event).unwrap();
+    assert_ne!(again.id, reply.id);
     let artifacts: i64 = db
         .conn()
         .unwrap()
@@ -171,7 +164,9 @@ fn restart_records_interruption_without_replaying_and_preserves_committed_comple
     db.mark_tool_run_started(&running.id).unwrap();
     db.recover_interrupted_tool_tasks().unwrap();
     db.recover_interrupted_tool_tasks().unwrap();
-    let completions = db.pending_root_tool_completions("workspace").unwrap();
+    let completions = db
+        .pending_tool_completions("root", "child", i64::MAX)
+        .unwrap();
     assert_eq!(completions.len(), 2);
     assert!(completions
         .iter()

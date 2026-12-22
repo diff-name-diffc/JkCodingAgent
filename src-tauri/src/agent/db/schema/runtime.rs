@@ -1,5 +1,6 @@
-//! 异步工具身份与事务型完成事件 outbox（历史 v8/v9 扩展；v16 基线收敛后
-//! 仅由基线建库路径 `extend_schema` 使用）。
+//! 工具台账身份与事务型终态结算表（历史 v8/v9 扩展；v16 基线收敛后
+//! 仅由基线建库路径 `extend_schema` 使用）。同步模型下结算先于应答，
+//! 本表是工具终态的事实源；不存在跨 Run 后台交付。
 use anyhow::{Context, Result};
 use rusqlite::{params, Transaction};
 

@@ -1,6 +1,8 @@
-# 跨 Run 工具任务持久化序列设计（tool_task_query / 跨 run 等待 / 进度落库）
+# 跨 Run 工具任务持久化序列设计（历史方案）
 
-状态：设计稿，待评审。考察基线：2026-10-09（工作区含 wait_for_tools 条件等待改造，未提交）。本文是 `agent-async-loop-2026-09-26.md` 的第二阶段姊妹篇：那份设计的首版范围明确划出了三个「不做」——「不实现后台任务跨应用重启续跑，不默认让工具脱离所属 run，也不增加模型轮询任务状态的工具」。其中第二条已被 `hand_off`（结算监督移交后台）事实上解除，第三条正是本次要受控解除的对象；**第一条维持不做**（重启后已开始的任务仍按 `external_state_unknown` 结算，绝不自动重放副作用，见 `db/tool_completions/recovery.rs` 的既定原则）。
+> 当前状态：正常业务工具已恢复为“同批并行、整批同步等待”，`tool_task_query` 与跨 Run `wait_for_tools` 已下线。durable outbox、完成事件恢复和异常收尾的 `task_handoff` 仍保留；本文其余内容仅作历史设计记录。
+
+历史状态（2026-10-31）：M1（`tool_task_query`）、M2（跨 Run 等待与当前 Run 吸收）、M3（`task_handoff`）已实现；M4 进度落库未实施。M2 最终采用 durable outbox + `completion_bus` 工作区事件通知，未采用 §5.2 的 1 秒轮询方案；§5.2/§5.3 保留为早期设计记录。重启后仍不自动重放副作用（见 `db/tool_completions/recovery.rs`）。本文其余内容保留 2026-10-09 的原始设计基线。
 
 ## 1. 背景与目标
 

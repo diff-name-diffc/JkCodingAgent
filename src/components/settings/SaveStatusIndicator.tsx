@@ -10,7 +10,7 @@ import { flushAllSaveSources, getSaveSourcesSnapshot, subscribeSaveSources } fro
  * 取代「每次自动保存弹一次 toast」的瞬时反馈：保存中/未保存/已保存/保存失败
  * 持续可见，失败提供就地重试，不被「关闭成功」视觉掩盖。聚合两个来源：
  * - 全局管线（use-aha-settings 的 loading/dirty/saveError）；
- * - 各页注册源（save-sources：SSH/MCP 自动保存、RAG 手动保存）——修复
+ * - 各页注册源（save-sources：SSH/MCP 自动保存）——修复
  *   SSH 页保存失败时头部仍显示「已保存」的不一致。
  * 派生为单一语义状态（aggregateSaveStatuses 纯函数），零 store 契约改动。
  */

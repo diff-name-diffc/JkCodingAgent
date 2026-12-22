@@ -132,11 +132,6 @@ pub enum AgentEvent {
         workspace_id: String,
         phase: String,
     },
-    ToolAccepted {
-        task_id: String,
-        tool_call_id: String,
-        name: String,
-    },
     ToolRunUpdated {
         run: Box<DispatcherToolRunRecord>,
     },

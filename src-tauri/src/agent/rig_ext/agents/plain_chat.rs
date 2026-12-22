@@ -2,7 +2,7 @@
 //!
 //! 每轮 run 由命令层现建现用（设置变更下一轮即生效），本结构只负责装配：
 //! 1. 设置 → 用途槽位规格（`resolve_purpose_specs`）→ rig 模型；
-//! 2. 工具面：exec + media + MCP（全局作用域）+ 子智能体工具，按允许列表过滤；
+//! 2. 工具面：exec + fs + edit + media + MCP（全局作用域）+ 子智能体工具，按允许列表过滤；
 //! 3. 系统提示：配置提示 + 分类上下文 + 系统时间 + 子智能体清单 + MCP 清单
 //!    + SSH 备忘录纪律 + 运行工作目录块；
 //! 4. 历史（DB 最近若干轮对话）→ rig 消息；
@@ -42,6 +42,7 @@ use crate::agent::rig_ext::tool_result::RigSummaryModel;
 use crate::agent::rig_ext::tools::deps::{ImageToolConfig, RigToolDeps, ToolTimeoutDefaults};
 use crate::agent::rig_ext::tools::edit::edit_tools;
 use crate::agent::rig_ext::tools::exec::exec_tools;
+use crate::agent::rig_ext::tools::fs::fs_tools;
 use crate::agent::rig_ext::tools::mcp::mcp_tools;
 use crate::agent::rig_ext::tools::media::media_tools;
 use crate::agent::sub_agent::config::SubAgentConfig;
@@ -283,6 +284,7 @@ impl RigPlainChatAgent {
     /// 装配本轮工具面（含按允许列表过滤）。
     async fn build_surface(&self, deps: &RigToolDeps, workspace_id: &str) -> RigToolSurface {
         let mut tools = exec_tools(deps);
+        tools.extend(fs_tools(deps));
         tools.extend(edit_tools(deps));
         tools.extend(media_tools(deps));
         tools.extend(mcp_tools(deps).await);

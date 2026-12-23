@@ -1,6 +1,7 @@
 import { memo, useState } from "react";
-import { X } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { cn } from "../../lib/cn";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
 
 const CHAT_IMAGE_PROTOCOL = "chat-image://";
 
@@ -11,43 +12,30 @@ function isLocalImagePath(src: string): boolean {
 interface MarkdownImageProps {
   src?: string;
   alt?: string;
-  /**
-   * full：正文中的图片，撑满所在内容列宽（默认；AI 消息 / 文档渲染出口）；
-   * thumb：用户消息附件等小图场景，小尺寸缩略、纵横比完整不裁剪。
-   */
   variant?: "full" | "thumb";
+  /** 填满固定尺寸缩略图槽位（输入框附件预览）。 */
+  fill?: boolean;
 }
 
-/**
- * 聊天图片的唯一渲染出口。`chat-image://{image_id}` 经 Tauri 自定义
- * `chat-image` scheme（convertFileSrc 已按平台转换为
- * `chat-image://localhost/{id}` / `http://chat-image.localhost/{id}`）同步
- * 直出 <img src>——不再走 invoke resolve 两阶段渲染。本地路径分支仅为
- * 兼容旧消息 markdown 里的绝对路径引用（asset 协议）。
- *
- * 尺寸变体见 App.css `.markdown-image-thumbnail-wrap--full/--thumb`；
- * 输入框附件预览由 `.chat-attachment-preview` 作用域覆盖（prompt-input）。
- */
 export const MarkdownImage = memo(function MarkdownImage({
   src,
   alt,
   variant = "full",
+  fill = false,
 }: MarkdownImageProps) {
   const [isEnlarged, setIsEnlarged] = useState(false);
   const [failed, setFailed] = useState(false);
-  const wrapClassName = `markdown-image-thumbnail-wrap markdown-image-thumbnail-wrap--${variant}`;
+  const description = alt?.trim() || "图片预览";
 
   let resolvedSrc = "";
   if (src?.startsWith(CHAT_IMAGE_PROTOCOL)) {
     resolvedSrc = convertFileSrc(src.slice(CHAT_IMAGE_PROTOCOL.length), "chat-image");
   } else if (src && isLocalImagePath(src)) {
     let path = src.startsWith("file://") ? src.slice("file://".length) : src;
-    // Markdown parsers may percent-encode non-ASCII chars in src;
-    // decode first so convertFileSrc doesn't double-encode them.
     try {
       path = decodeURIComponent(path);
     } catch {
-      // not encoded, use as-is
+      // Keep the raw path when it is not percent-encoded.
     }
     resolvedSrc = convertFileSrc(path);
   } else if (src) {
@@ -58,45 +46,70 @@ export const MarkdownImage = memo(function MarkdownImage({
 
   if (failed) {
     return (
-      <div className={wrapClassName}>
-        <div className="markdown-image-error" title={src}>
-          图片加载失败
-        </div>
-      </div>
+      <span
+        className={cn(
+          "my-1 inline-flex min-h-20 items-center justify-center rounded-lg border border-dashed border-border bg-muted/50 px-4 text-xs text-muted-foreground",
+          variant === "full" ? "w-full" : "w-56",
+        )}
+        title={src}
+      >
+        图片加载失败
+      </span>
     );
   }
 
   return (
     <>
-      <div className={wrapClassName} onClick={() => setIsEnlarged(true)} title="点击放大">
+      <button
+        type="button"
+        className={cn(
+          "group relative my-1 inline-block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border-subtle bg-muted/40 align-middle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          fill
+            ? "m-0 size-full rounded-none border-0"
+            : variant === "full"
+              ? "block w-full"
+              : "w-auto",
+        )}
+        onClick={() => setIsEnlarged(true)}
+        aria-label={`放大查看图片${alt ? `：${alt}` : ""}`}
+        title="点击放大"
+      >
         <img
           src={resolvedSrc}
-          alt={alt}
-          className="markdown-image-thumbnail"
+          alt={alt || ""}
+          loading={variant === "full" ? "lazy" : "eager"}
+          decoding="async"
           onError={() => setFailed(true)}
+          className={cn(
+            "block object-contain transition-opacity group-hover:opacity-95",
+            fill
+              ? "size-full max-h-none max-w-none object-cover"
+              : variant === "full"
+                ? "max-h-[520px] w-auto max-w-full"
+                : "max-h-48 w-auto max-w-full",
+          )}
         />
-      </div>
+      </button>
 
-      {isEnlarged && (
-        <div className="markdown-image-overlay" onClick={() => setIsEnlarged(false)}>
-          <button
-            type="button"
-            className="markdown-image-close-btn"
-            onClick={() => setIsEnlarged(false)}
-            aria-label="关闭放大图片"
-          >
-            <X size={24} />
-          </button>
-          <div className="markdown-image-enlarged-container">
-            <img
-              src={resolvedSrc}
-              alt={alt}
-              className="markdown-image-enlarged"
-              onClick={(e) => e.stopPropagation()}
-            />
-          </div>
-        </div>
-      )}
+      <Dialog open={isEnlarged} onOpenChange={setIsEnlarged}>
+        <DialogContent
+          showCloseButton
+          overlayClassName="bg-black/80 backdrop-blur-sm"
+          className="max-h-[92dvh] w-[min(94vw,1280px)] overflow-visible border-0 bg-transparent p-0 shadow-none focus:outline-none"
+          aria-describedby="image-lightbox-hint"
+        >
+          <DialogTitle className="sr-only">{description}</DialogTitle>
+          <DialogDescription id="image-lightbox-hint" className="sr-only">
+            图片大图预览，按 Escape 或点击遮罩关闭
+          </DialogDescription>
+          <img
+            src={resolvedSrc}
+            alt={alt || ""}
+            decoding="async"
+            className="mx-auto max-h-[84dvh] w-auto max-w-full rounded-lg object-contain shadow-lg"
+          />
+        </DialogContent>
+      </Dialog>
     </>
   );
 });

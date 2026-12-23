@@ -154,4 +154,4 @@ export function useProjectPanels(workspaceId: string) {
     commitTerminalHeight: setTerminalHeight,
   };
 }
-export type { EditorTab, EditorTabsState };
+export type { EditorTab };

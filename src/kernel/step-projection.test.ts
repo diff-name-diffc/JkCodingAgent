@@ -8,7 +8,11 @@ import {
   type UserBlock,
   type UserInputBlock,
 } from "./chat-types";
-import { projectKernelRenderEntries, type KernelStep } from "./step-projection";
+import {
+  groupKernelProcessItems,
+  projectKernelRenderEntries,
+  type KernelStep,
+} from "./step-projection";
 
 function userBlock(id: string, originKind = "user"): UserBlock {
   return { id, turnId: "t1", type: "user", text: `问 ${id}`, images: [], originKind };
@@ -75,6 +79,29 @@ function processEntry(entries: ReturnType<typeof projectKernelRenderEntries>, in
 }
 
 describe("projectKernelRenderEntries", () => {
+  it("turnSummary 记账块不产生空执行过程披露组", () => {
+    const summary = (id: string) => ({
+      id,
+      turnId: "t1",
+      type: "turnSummary" as const,
+      status: "completed",
+      failedToolCalls: 0,
+    });
+    const pureConclusion = projectKernelRenderEntries(
+      [userBlock("u1"), summary("sum-1"), agentBlock("a1", "结论"), summary("sum-2")],
+      false,
+    );
+    expect(pureConclusion.map((entry) => entry.kind)).toEqual(["block", "conclusion"]);
+
+    const withTool = projectKernelRenderEntries(
+      [userBlock("u2"), summary("sum-3"), toolBlock("tool-1"), summary("sum-4")],
+      false,
+    );
+    const proc = processEntry(withTool);
+    expect(proc?.kind).toBe("process");
+    expect(proc && proc.kind === "process" ? proc.steps : []).toHaveLength(1);
+  });
+
   it("收敛回合把最后一条主智能体正文外置为结论，过程默认折叠", () => {
     const blocks = [
       userBlock("u1"),
@@ -186,5 +213,70 @@ describe("projectKernelRenderEntries", () => {
     // 已应答的 userInput 留在原过程步骤内，不浮动到底部
     const secondSteps = procs[1] && procs[1].kind === "process" ? procs[1].steps : [];
     expect(secondSteps.some((s) => s.extras.some((b) => b.id === "ui-done"))).toBe(true);
+  });
+});
+
+function makeKernelStep(id: string, opts: Partial<KernelStep> = {}): KernelStep {
+  return {
+    key: `step:${id}`,
+    reasoning: opts.reasoning ?? [],
+    tools: opts.tools ?? [],
+    drafts: opts.drafts ?? [],
+    extras: opts.extras ?? [],
+    summaries: opts.summaries ?? [],
+  };
+}
+
+describe("groupKernelProcessItems", () => {
+  it("连续无正文步骤合并为一个活动折叠块，遇到正文或 extras 时切分", () => {
+    const steps = [
+      makeKernelStep("s1", {
+        reasoning: [reasoningBlock("r1", ["s1"])],
+        summaries: ["s1"],
+        tools: [toolBlock("t1")],
+      }),
+      makeKernelStep("s2", {
+        reasoning: [reasoningBlock("r2", ["s2"])],
+        summaries: ["s2"],
+        tools: [toolBlock("t2", "running")],
+      }),
+      makeKernelStep("s3", { drafts: [agentBlock("d1", "中间旁白正文")] }),
+      makeKernelStep("s4", { tools: [toolBlock("t3"), toolBlock("t4")] }),
+      makeKernelStep("s5", {
+        reasoning: [reasoningBlock("r3", ["s3"])],
+        summaries: ["s3"],
+      }),
+    ];
+
+    const items = groupKernelProcessItems(steps);
+    expect(items.map((i) => i.kind)).toEqual(["activity", "step", "activity"]);
+    const first = items[0];
+    if (first.kind !== "activity") throw new Error("expected activity item");
+    expect(first.reasoningCount).toBe(2);
+    expect(first.summaries).toEqual(["s1", "s2"]);
+    expect(first.tools.map((t) => t.id)).toEqual(["t1", "t2"]);
+    const last = items[2];
+    if (last.kind !== "activity") throw new Error("expected activity item");
+    expect(last.tools.map((t) => t.id)).toEqual(["t3", "t4"]);
+    expect(last.reasoningCount).toBe(1);
+  });
+
+  it("草稿仅有空白字符时视为无正文；携带 extras 或有效正文的步骤独立保留", () => {
+    const steps = [
+      makeKernelStep("s1", {
+        drafts: [agentBlock("d-blank", "   \n")],
+        tools: [toolBlock("t1")],
+      }),
+      makeKernelStep("s2", {
+        reasoning: [reasoningBlock("r1", ["s1"])],
+        summaries: ["s1"],
+        extras: [userBlock("steer-1", "steer")],
+      }),
+      makeKernelStep("s3", { drafts: [agentBlock("d-body", "有效正文")] }),
+      makeKernelStep("s4", {}),
+    ];
+
+    const items = groupKernelProcessItems(steps);
+    expect(items.map((i) => i.kind)).toEqual(["activity", "step", "step"]);
   });
 });

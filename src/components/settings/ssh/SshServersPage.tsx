@@ -4,7 +4,7 @@ import { Download, Plus, RefreshCw, RotateCcw, Server } from "lucide-react";
 import type { SshServerConfig } from "../../../types";
 import { SshAuditRecordList } from "./SshAuditRecordList";
 import { ConfirmDialog } from "../ConfirmDialog";
-import { EmptyState } from "../EmptyState";
+import { EmptyState } from "../../ui/empty-state";
 import { FieldLabel } from "../FieldLabel";
 import { Section } from "../Section";
 import { toast } from "../../Toast";
@@ -18,6 +18,10 @@ import { SshImportDialog } from "./SshImportDialog";
 import { SshServerCard } from "./SshServerCard";
 import { SSH_DEFAULT_COMMAND_TIMEOUT_SECS } from "./ssh-limits";
 import { useSshServersConfig } from "./use-ssh-servers-config";
+import { Textarea } from "../../ui/textarea";
+import { Button } from "../../ui/button";
+import { Badge } from "../../ui/badge";
+import { useUIStore } from "../../../stores/ui-store";
 
 const EMPTY_SERVER: SshServerConfig = {
   id: "",
@@ -57,6 +61,7 @@ const REVIEW_PROMPT_FIELD_ID = "ssh-review.systemPrompt";
  */
 export function SshServersPage() {
   const { settings, updateSettings, saveError: settingsSaveError } = useAhaSettings();
+  const openAppSettings = useUIStore((s) => s.openAppSettings);
   const { config, setConfig, audit, loading, loadError, saveError, scheduleSave, loadConfig } =
     useSshServersConfig();
   const [testRecords, setTestRecords] = useState<Record<string, ProviderTestRecord>>(() =>
@@ -192,33 +197,40 @@ export function SshServersPage() {
   const reviewPrompt = settings?.review?.systemPrompt ?? DEFAULT_REVIEW_PROMPT;
 
   return (
-    <div className="ai-set-page">
+    <div className="space-y-8">
       <Section
         id="ssh-review"
         title="命令审查 AI"
-        description="SSH 与本地命令执行前会交由审查模型，结合意图/任务/目标环境/命令做安全评估；审查异常或判定不通过将阻断执行。该配置全局共享（项目与聊天通用）。"
+        description="SSH 命令执行前会交由审查模型结合意图、目标环境与上下文做安全评估；审查异常或判定不通过将阻断执行。"
       >
-        <div className="flex flex-col gap-3">
-          <div className="ai-set-field">
+        <div className="space-y-4">
+          <div className="space-y-2">
             <FieldLabel
               label="审查模型"
               tip="命令安全审查使用的模型，采用引用制：此处只读展示当前绑定，不可直接编辑。"
             />
-            <div className="ai-set-model-ref">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-card px-3 py-2.5 text-xs">
               {reviewModel && reviewModel.model.trim() ? (
-                <span className="ai-set-model-ref-text">
+                <span className="min-w-0 break-all font-mono text-foreground">
                   {reviewModel.url.trim() || "未设置 URL"}
-                  <span className="ai-set-model-ref-sep">·</span>
-                  {reviewModel.model}
+                  <span className="mx-2 font-sans text-muted-foreground">·</span>
+                  <span className="font-semibold">{reviewModel.model}</span>
                 </span>
               ) : (
-                <span className="ai-set-model-ref-text is-empty">尚未绑定审查模型</span>
+                <span className="text-muted-foreground">尚未绑定审查模型</span>
               )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => openAppSettings({ tab: "purposes" })}
+              >
+                前往模型用途配置
+              </Button>
             </div>
-            <p className="ai-settings-hint">在「模型用途」页可更换审查模型。</p>
           </div>
 
-          <div className="ai-set-field">
+          <div className="space-y-2">
             <FieldLabel
               label="系统提示词"
               tip="约束审查 AI 的判定原则与输出格式，修改后失焦自动保存。"
@@ -236,12 +248,15 @@ export function SshServersPage() {
               }
             />
             {settingsSaveError?.fieldId === REVIEW_PROMPT_FIELD_ID && (
-              <p className="ai-set-field-error">{settingsSaveError.message}</p>
+              <p role="alert" className="m-0 text-xs leading-5 text-destructive">
+                {settingsSaveError.message}
+              </p>
             )}
             <div>
-              <button
+              <Button
                 type="button"
-                className="ai-set-ghost-button"
+                variant="outline"
+                size="sm"
                 onClick={() =>
                   updateSettings(
                     (prev) => ({
@@ -252,9 +267,9 @@ export function SshServersPage() {
                   )
                 }
               >
-                <RotateCcw size={16} strokeWidth={1.5} />
+                <RotateCcw aria-hidden="true" />
                 恢复默认提示词
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -263,49 +278,79 @@ export function SshServersPage() {
       <Section
         id="ssh-servers"
         title="SSH 服务器"
-        description="SSH 服务器为应用全局配置，所有项目与聊天共享同一份服务器列表；凭据、审计与主机密钥固定存储在应用数据库（~/.jkcodingagent/jkbot.sqlite3）中，不在项目仓库内，智能体文件工具无法读取。字段失焦或开关切换后自动保存。"
+        description="全局共享服务器列表；凭据、审计与主机密钥存储在应用数据库（~/.jkcodingagent/jkbot.sqlite3），不在项目仓库内。字段失焦或开关切换后自动保存。"
       >
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex-1" />
-            <button
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
               type="button"
-              className="ai-set-ghost-button"
-              onClick={loadConfig}
+              variant="outline"
+              size="sm"
+              onClick={() => void loadConfig()}
               disabled={loading}
             >
-              <RefreshCw size={16} strokeWidth={1.5} />
+              <RefreshCw
+                className={loading ? "animate-spin motion-reduce:animate-none" : undefined}
+                aria-hidden="true"
+              />
               刷新
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="ai-set-ghost-button"
-              onClick={openImport}
+              variant="outline"
+              size="sm"
+              onClick={() => void openImport()}
               disabled={importing}
               title="从 ~/.ssh/config 解析 Host 条目并导入"
             >
-              <Download size={16} strokeWidth={1.5} />
-              {importing ? "读取中..." : "导入本机配置"}
-            </button>
-            <button type="button" className="ai-set-ghost-button" onClick={addServer}>
-              <Plus size={16} strokeWidth={1.5} />
+              <Download aria-hidden="true" />
+              {importing ? "读取中…" : "导入本机配置"}
+            </Button>
+            <Button type="button" size="sm" onClick={addServer}>
+              <Plus aria-hidden="true" />
               添加服务器
-            </button>
+            </Button>
           </div>
 
-          {loadError && <p className="ai-set-field-error">{loadError}</p>}
+          {loadError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+            >
+              <span className="min-w-0 break-words">加载 SSH 服务器失败：{loadError}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void loadConfig()}
+                disabled={loading}
+              >
+                重试
+              </Button>
+            </div>
+          )}
 
-          {loading ? (
-            <div className="ai-settings-empty">加载中...</div>
+          {loading && config.servers.length === 0 ? (
+            <div
+              className="rounded-xl border border-border-subtle bg-card py-10 text-center text-xs text-muted-foreground"
+              role="status"
+            >
+              正在加载 SSH 服务器…
+            </div>
           ) : config.servers.length === 0 ? (
             <EmptyState
-              icon={Server}
+              className="rounded-xl border border-dashed border-border-subtle bg-card/60 py-8"
+              icon={<Server />}
               title="还没有 SSH 服务器"
-              actionLabel="添加服务器"
-              onAction={addServer}
+              headingLevel="h4"
+              action={
+                <Button type="button" size="sm" onClick={addServer}>
+                  添加服务器
+                </Button>
+              }
             />
           ) : (
-            <div className="flex flex-col gap-2">
+            <div className="space-y-2.5">
               {config.servers.map((server, index) => (
                 <SshServerCard
                   key={`${server.id}-${index}`}
@@ -331,11 +376,13 @@ export function SshServersPage() {
         id="ssh-audit"
         title="SSH 审计记录"
         description="保留最近的 100 条命令记录，包含审查结论、会话、命令和执行结果。"
+        aside={
+          <Badge variant="neutral" className="tabular-nums">
+            {audit.records.length}/100
+          </Badge>
+        }
       >
-        <div className="flex flex-col gap-2">
-          <div className="flex justify-end">
-            <span className="ai-ssh-count-pill">{audit.records.length}/100</span>
-          </div>
+        <div>
           <SshAuditRecordList
             records={audit.records}
             expandedAudit={expandedAudit}
@@ -377,8 +424,8 @@ function CommitTextarea({ value, onCommit }: { value: string; onCommit: (next: s
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   return (
-    <textarea
-      className="ai-settings-textarea ai-set-prompt-textarea"
+    <Textarea
+      className="min-h-[220px] resize-y"
       value={draft}
       spellCheck={false}
       onChange={(event) => setDraft(event.target.value)}

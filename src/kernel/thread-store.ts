@@ -152,10 +152,7 @@ function makeChannel(threadId: string, token: number): Channel<KernelStreamPacke
   return channel;
 }
 
-export async function refreshThreadSnapshot(
-  threadId: string,
-  expectedNavToken?: number,
-): Promise<void> {
+async function refreshThreadSnapshot(threadId: string, expectedNavToken?: number): Promise<void> {
   const store = useKernelThreadStore.getState();
   try {
     const [detail, report, pending] = await Promise.all([
@@ -207,7 +204,7 @@ export async function openKernelThread(threadId: string): Promise<void> {
   await watchKernelThread(threadId, navToken);
 }
 
-export async function watchKernelThread(threadId: string, navToken?: number): Promise<void> {
+async function watchKernelThread(threadId: string, navToken?: number): Promise<void> {
   if (navToken !== undefined && threadNavTokens.get(threadId) !== navToken) return;
   const token = ++streamTokenCounter;
   activeStreamTokens.set(threadId, token);

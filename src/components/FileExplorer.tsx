@@ -3,7 +3,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent
 import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { RotateCcw } from "lucide-react";
+import { AlertCircle, FolderOpen, Loader2, RotateCcw } from "lucide-react";
 import { toast } from "./Toast";
 import { copyTextToClipboard } from "../lib/clipboard-fallback";
 import { isSystemGroupNode, type TreeNode } from "./file-explorer/tree";
@@ -17,7 +17,10 @@ import { buildFileContextActionGroups } from "./file-explorer/fileContextActions
 import { useFileExplorerTree } from "./file-explorer/useFileExplorerTree";
 import { useFileTreeClipboard } from "./file-explorer/use-file-tree-clipboard";
 import { resolveClipboardShortcut } from "./file-explorer/file-clipboard-actions";
+import { resolveTreeKeyTarget } from "./file-explorer/tree-keyboard";
+import { isImeComposing } from "../lib/keyboard-bindings";
 import { buildSiblingPath, getRelativePathDisplay, isSameOrChildPath } from "../utils/filePaths";
+import { Button } from "./ui/button";
 
 function resolveErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -39,47 +42,38 @@ export function FileExplorer({
   onFileDelete?: (deletedPath: string) => void;
   openFilePaths?: string[];
   active?: boolean;
-  /** 为 false 时不渲染自带刷新工具条（外层已有工具栏时避免重复入口）。 */
   showToolbar?: boolean;
-  /**
-   * 递增即触发一次树刷新：刷新按已展开节点递归重读，展开态与选中态保留。
-   * 供外层工具栏调用（替代「换 key 重挂载」——那会让展开态归位）。
-   */
   refreshSignal?: number;
 }) {
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
   const [renameSaving, setRenameSaving] = useState(false);
+  const [focusedPath, setFocusedPath] = useState<string | null>(null);
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const {
     scrollRef,
     loading,
+    error: treeError,
     flatNodes,
     selectedPath,
+    selectPath,
     refresh,
     handleToggle,
     handleSelect,
     updateSelectedPath,
-  } = useFileExplorerTree({
-    projectPath,
-    active,
-    onFileSelect,
-  });
+  } = useFileExplorerTree({ projectPath, active, onFileSelect });
 
   const selectedNode = useMemo(
     () => flatNodes.find((item) => item.node.path === selectedPath)?.node ?? null,
     [flatNodes, selectedPath],
   );
 
-  // 外部刷新信号：只在信号真正变化时刷新，挂载那次不重复拉取。
   const lastRefreshSignal = useRef(refreshSignal);
   useEffect(() => {
-    if (refreshSignal === lastRefreshSignal.current) {
-      return;
-    }
+    if (refreshSignal === lastRefreshSignal.current) return;
     lastRefreshSignal.current = refreshSignal;
     void refresh();
   }, [refresh, refreshSignal]);
 
-  // ⌘C 写系统剪贴板（真实文件，可粘到访达），⌘V 把剪贴板里的文件复制进落点目录。
   const {
     busy: clipboardBusy,
     copyEntry,
@@ -89,41 +83,12 @@ export function FileExplorer({
     onRefresh: refresh,
   });
 
-  /** 选中/展开时把焦点交给树容器：点过文件后 ⌘C/⌘V 立即可用。 */
-  const focusTree = useCallback(() => {
-    scrollRef.current?.focus({ preventScroll: true });
-  }, [scrollRef]);
-
-  const handleSelectNode = useCallback(
+  const activateNode = useCallback(
     (node: TreeNode) => {
-      focusTree();
       handleSelect(node);
+      if (node.is_dir || isSystemGroupNode(node)) handleToggle(node.path);
     },
-    [focusTree, handleSelect],
-  );
-
-  const handleToggleNode = useCallback(
-    (path: string) => {
-      focusTree();
-      handleToggle(path);
-    },
-    [focusTree, handleToggle],
-  );
-
-  const handleTreeKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      const shortcut = resolveClipboardShortcut(event.nativeEvent);
-      if (!shortcut) {
-        return;
-      }
-      event.preventDefault();
-      if (shortcut === "copy") {
-        void copyEntry(selectedNode);
-      } else {
-        void pasteInto(selectedNode);
-      }
-    },
-    [copyEntry, pasteInto, selectedNode],
+    [handleSelect, handleToggle],
   );
 
   const virtualizer = useVirtualizer({
@@ -135,7 +100,87 @@ export function FileExplorer({
 
   useEffect(() => {
     setRenameTarget(null);
+    setFocusedPath(null);
   }, [projectPath]);
+
+  useEffect(() => {
+    if (selectedPath) setFocusedPath(selectedPath);
+  }, [selectedPath]);
+
+  const focusRowAt = useCallback(
+    (index: number) => {
+      const entry = flatNodes[index];
+      if (!entry) return;
+      setFocusedPath(entry.node.path);
+      selectPath(entry.node.path);
+      virtualizer.scrollToIndex(index, { align: "auto" });
+      const path = entry.node.path;
+      window.requestAnimationFrame(() => rowRefs.current.get(path)?.focus({ preventScroll: true }));
+    },
+    [flatNodes, selectPath, virtualizer],
+  );
+
+  const handleTreeKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.defaultPrevented || isImeComposing(event.nativeEvent)) return;
+      const currentIndex = Math.max(
+        0,
+        flatNodes.findIndex((entry) => entry.node.path === (focusedPath ?? selectedPath)),
+      );
+      const currentEntry = flatNodes[currentIndex];
+
+      if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+        if (!currentEntry || isSystemGroupNode(currentEntry.node)) return;
+        event.preventDefault();
+        const row = rowRefs.current.get(currentEntry.node.path);
+        if (row) {
+          const rect = row.getBoundingClientRect();
+          row.dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              cancelable: true,
+              clientX: rect.left + 24,
+              clientY: Math.min(window.innerHeight - 16, rect.bottom),
+            }),
+          );
+        }
+        return;
+      }
+
+      if (["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+        const target = resolveTreeKeyTarget(flatNodes, currentIndex, event.key);
+        if (target) {
+          event.preventDefault();
+          if (target.toggle && currentEntry) handleToggle(currentEntry.node.path);
+          if (target.index !== currentIndex) focusRowAt(target.index);
+        }
+        return;
+      }
+
+      if ((event.key === "Enter" || event.key === " ") && currentEntry) {
+        event.preventDefault();
+        activateNode(currentEntry.node);
+        return;
+      }
+
+      const shortcut = resolveClipboardShortcut(event.nativeEvent);
+      if (!shortcut) return;
+      event.preventDefault();
+      if (shortcut === "copy") void copyEntry(selectedNode);
+      else void pasteInto(selectedNode);
+    },
+    [
+      activateNode,
+      copyEntry,
+      flatNodes,
+      focusedPath,
+      handleToggle,
+      focusRowAt,
+      pasteInto,
+      selectedNode,
+      selectedPath,
+    ],
+  );
 
   const isPathOpenInEditor = useCallback(
     (path: string) => openFilePaths.some((openPath) => isSameOrChildPath(path, openPath)),
@@ -144,16 +189,10 @@ export function FileExplorer({
 
   const confirmOpenFileMutation = useCallback(
     async (path: string, actionLabel: "重命名" | "删除") => {
-      if (!isPathOpenInEditor(path)) {
-        return true;
-      }
-
+      if (!isPathOpenInEditor(path)) return true;
       return confirm(
         `该项当前已在编辑器中打开，继续${actionLabel}会刷新相关标签页，未保存的内容可能丢失。确定继续吗？`,
-        {
-          title: `${actionLabel}已打开项`,
-          kind: "warning",
-        },
+        { title: `${actionLabel}已打开项`, kind: "warning" },
       );
     },
     [isPathOpenInEditor],
@@ -161,8 +200,6 @@ export function FileExplorer({
 
   const copyPath = useCallback(async (path: string, withMentionPrefix: boolean) => {
     try {
-      // 必须走统一入口（原生插件优先）：右键菜单 onSelect 期间 Radix focus trap
-      // 仍生效，直接调 navigator.clipboard 的 execCommand 兜底会静默落空。
       await copyTextToClipboard(withMentionPrefix ? `@${path}` : path);
     } catch (error) {
       console.error("复制路径失败:", error);
@@ -174,21 +211,12 @@ export function FileExplorer({
     async (node: TreeNode) => {
       const entryLabel = node.is_dir ? "目录" : "文件";
       const extraWarning = node.is_dir ? "\n目录下的内容也会被一并删除。" : "";
-      const allowMutation = await confirmOpenFileMutation(node.path, "删除");
-      if (!allowMutation) {
-        return;
-      }
-
+      if (!(await confirmOpenFileMutation(node.path, "删除"))) return;
       const confirmed = await confirm(
         `确定永久删除${entryLabel}“${node.name}”吗？${extraWarning}`,
-        {
-          title: `删除${entryLabel}`,
-          kind: "warning",
-        },
+        { title: `删除${entryLabel}`, kind: "warning" },
       );
-      if (!confirmed) {
-        return;
-      }
+      if (!confirmed) return;
 
       try {
         await invoke("delete_fs_entry", { path: node.path, projectPath });
@@ -205,20 +233,13 @@ export function FileExplorer({
 
   const handleRename = useCallback(
     async (nextName: string) => {
-      if (!renameTarget) {
-        return;
-      }
-
+      if (!renameTarget) return;
       const nextPath = buildSiblingPath(renameTarget.path, nextName);
       if (nextPath === renameTarget.path) {
         setRenameTarget(null);
         return;
       }
-
-      const allowMutation = await confirmOpenFileMutation(renameTarget.path, "重命名");
-      if (!allowMutation) {
-        return;
-      }
+      if (!(await confirmOpenFileMutation(renameTarget.path, "重命名"))) return;
 
       setRenameSaving(true);
       try {
@@ -242,28 +263,20 @@ export function FileExplorer({
   );
 
   const handleCopyPath = useCallback(
-    (node: TreeNode) => {
-      void copyPath(node.path, false);
-    },
+    (node: TreeNode) => void copyPath(node.path, false),
     [copyPath],
   );
-
   const handleCopyMentionPath = useCallback(
-    (node: TreeNode) => {
-      void copyPath(node.path, true);
-    },
+    (node: TreeNode) => void copyPath(node.path, true),
     [copyPath],
   );
-
-  const handleRenameRequest = useCallback((node: TreeNode) => {
-    setRenameTarget({ path: node.path, name: node.name, isDir: node.is_dir });
-  }, []);
+  const handleRenameRequest = useCallback(
+    (node: TreeNode) => setRenameTarget({ path: node.path, name: node.name, isDir: node.is_dir }),
+    [],
+  );
 
   const [menuTarget, setMenuTarget] = useState<TreeNode | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-
-  // 菜单关闭即清空目标节点：避免过期节点对象残留（删除/重命名触发 refresh
-  // 后，旧引用会指向已不存在的树节点），保证「菜单关闭后无目标残留」的闭环。
   const handleMenuOpenChange = useCallback((nextOpen: boolean) => {
     setMenuOpen(nextOpen);
     if (!nextOpen) setMenuTarget(null);
@@ -275,17 +288,9 @@ export function FileExplorer({
       const path = rowEl?.getAttribute("data-row-path");
       const node = path ? flatNodes.find((item) => item.node.path === path)?.node : undefined;
       if (!node || isSystemGroupNode(node)) {
-        // preventDefault 同时是阻止 Radix 打开菜单的手段：Trigger asChild 把本
-        // 处理器与 Radix 内部 onContextMenu 合并到同一节点，composeEventHandlers
-        // 在 defaultPrevented 时跳过打开逻辑。升级 @radix-ui/react-context-menu
-        // 时需确认该检查仍存在，否则系统节点/空白处会意外打开菜单。
         event.preventDefault();
         return;
       }
-      // 同一事件内同步设置 target 与 open：「打开」不再依赖 Radix 内部
-      // onContextMenu 回调触发 onOpenChange(true)——该回调的执行顺序属于
-      // composeEventHandlers 的内部约定，Radix 升级可能变化；显式设置后
-      // 即使内部回调顺序改变或缺失，菜单也能带正确目标打开。
       setMenuTarget(node);
       setMenuOpen(true);
     },
@@ -296,11 +301,8 @@ export function FileExplorer({
     () => (menuTarget ? getRelativePathDisplay(projectPath, menuTarget.path) : ""),
     [projectPath, menuTarget],
   );
-
   const menuGroups = useMemo(() => {
-    if (!menuTarget) {
-      return [];
-    }
+    if (!menuTarget) return [];
     return buildFileContextActionGroups({
       node: menuTarget,
       relativePath: menuRelativePath,
@@ -322,19 +324,50 @@ export function FileExplorer({
     handleDelete,
   ]);
 
+  const hasFocusedInTree = flatNodes.some((entry) => entry.node.path === focusedPath);
+
   return (
-    <div className="ai-file-explorer" aria-busy={clipboardBusy || undefined}>
+    <div
+      className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-sidebar"
+      aria-busy={clipboardBusy || undefined}
+    >
       {showToolbar && (
-        <div className="ai-file-explorer-toolbar">
-          <button
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5 text-[11px] text-muted-foreground">
+          <span className="tabular-nums">{flatNodes.length} 个可见项</span>
+          <Button
             type="button"
-            onClick={() => void refresh()}
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => void refresh(true)}
             title="刷新文件树"
             aria-label="刷新文件树"
-            className="ai-file-explorer-refresh"
+            disabled={loading}
           >
-            <RotateCcw size={13} />
-          </button>
+            <RotateCcw
+              className={loading ? "animate-spin motion-reduce:animate-none" : ""}
+              aria-hidden="true"
+            />
+          </Button>
+        </div>
+      )}
+
+      {treeError && flatNodes.length > 0 && (
+        <div
+          className="flex items-center justify-between gap-2 border-b border-destructive/20 bg-destructive/5 px-2.5 py-1.5 text-[11px] text-destructive"
+          role="alert"
+        >
+          <span className="min-w-0 flex-1 truncate" title={treeError}>
+            刷新失败，显示上次结果
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-6 px-2 text-[11px]"
+            onClick={() => void refresh(true)}
+          >
+            重试
+          </Button>
         </div>
       )}
 
@@ -347,39 +380,69 @@ export function FileExplorer({
       >
         <div
           ref={scrollRef}
-          tabIndex={0}
           onKeyDown={handleTreeKeyDown}
           onContextMenu={handleTreeContextMenu}
-          className="ai-file-explorer-tree chat-scroll"
-          role="group"
-          aria-keyshortcuts="Meta+C Meta+V Control+C Control+V"
-          aria-label="文件树：复制选中项（可粘贴到访达等应用），粘贴到当前目录"
+          className="chat-scroll relative min-h-0 flex-1 select-none overflow-auto"
         >
-          {loading ? (
-            <div className="ai-file-explorer-empty">加载中...</div>
+          {loading && flatNodes.length === 0 ? (
+            <div
+              className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground"
+              role="status"
+            >
+              <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden="true" />
+              正在读取目录…
+            </div>
+          ) : flatNodes.length === 0 && treeError ? (
+            <div className="flex flex-col items-center gap-3 px-4 py-10 text-center" role="alert">
+              <AlertCircle className="size-5 text-destructive" aria-hidden="true" />
+              <p className="break-words text-xs leading-5 text-foreground">{treeError}</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => void refresh(true)}>
+                重新加载
+              </Button>
+            </div>
           ) : flatNodes.length === 0 ? (
-            <div className="ai-file-explorer-empty">空目录</div>
+            <div className="flex flex-col items-center gap-2 py-10 text-xs text-muted-foreground">
+              <FolderOpen className="size-5 text-muted-foreground/70" aria-hidden="true" />
+              <span>空目录</span>
+            </div>
           ) : (
             <div
-              className="ai-file-explorer-virtual"
+              role="tree"
+              aria-label="文件"
+              className="relative w-full"
               style={{ height: virtualizer.getTotalSize() }}
             >
               {virtualizer.getVirtualItems().map((virtualRow) => {
                 const { node, depth } = flatNodes[virtualRow.index];
-
+                const rowTabIndex =
+                  focusedPath === node.path || (!hasFocusedInTree && virtualRow.index === 0)
+                    ? 0
+                    : -1;
                 return (
                   <div
                     key={node.path}
+                    ref={(element) => {
+                      if (element) rowRefs.current.set(node.path, element);
+                      else rowRefs.current.delete(node.path);
+                    }}
                     data-row-path={node.path}
-                    className="ai-file-explorer-virtual-row"
-                    style={{ transform: `translateY(${virtualRow.start}px)` }}
+                    role="treeitem"
+                    aria-level={depth + 1}
+                    aria-selected={isSystemGroupNode(node) ? undefined : node.path === selectedPath}
+                    aria-expanded={node.is_dir ? node.expanded : undefined}
+                    tabIndex={rowTabIndex}
+                    className="group absolute left-0 top-0 w-full rounded-md focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                    style={{ height: ROW_HEIGHT, transform: `translateY(${virtualRow.start}px)` }}
+                    onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      setFocusedPath(node.path);
+                      activateNode(node);
+                    }}
                   >
                     <FileExplorerTreeItem
                       node={node}
                       depth={depth}
-                      selected={node.path === selectedPath}
-                      onNodeSelect={handleSelectNode}
-                      onNodeToggle={handleToggleNode}
+                      selected={!isSystemGroupNode(node) && node.path === selectedPath}
                     />
                   </div>
                 );
@@ -394,9 +457,7 @@ export function FileExplorer({
         target={renameTarget}
         saving={renameSaving}
         onClose={() => {
-          if (!renameSaving) {
-            setRenameTarget(null);
-          }
+          if (!renameSaving) setRenameTarget(null);
         }}
         onSubmit={handleRename}
       />

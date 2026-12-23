@@ -10,6 +10,9 @@ interface ChatCategoryContextMenuProps {
   onDelete: () => void;
 }
 
+const ITEM_CLASS =
+  "relative flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-1.5 text-xs leading-5 outline-none transition-colors focus:bg-muted focus:text-foreground";
+
 export function ChatCategoryContextMenu({
   children,
   onRename,
@@ -19,16 +22,16 @@ export function ChatCategoryContextMenu({
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
-        <ContextMenu.Content className="ai-context-menu">
-          <ContextMenu.Item onSelect={onRename} className="ai-context-menu-item">
-            <Pencil size={13} /> 重命名
+        <ContextMenu.Content className="z-[400] min-w-40 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md animate-fade-in">
+          <ContextMenu.Item onSelect={onRename} className={ITEM_CLASS}>
+            <Pencil className="size-3.5" aria-hidden="true" /> 重命名
           </ContextMenu.Item>
-          <ContextMenu.Separator className="ai-context-menu-separator" />
+          <ContextMenu.Separator className="-mx-1 my-1 h-px bg-border-subtle" />
           <ContextMenu.Item
             onSelect={onDelete}
-            className="ai-context-menu-item ai-context-menu-item-danger"
+            className={`${ITEM_CLASS} text-destructive focus:text-destructive`}
           >
-            <Trash2 size={13} /> 删除分类
+            <Trash2 className="size-3.5" aria-hidden="true" /> 删除分类
           </ContextMenu.Item>
         </ContextMenu.Content>
       </ContextMenu.Portal>

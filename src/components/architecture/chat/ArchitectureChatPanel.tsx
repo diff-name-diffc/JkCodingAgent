@@ -1,15 +1,8 @@
-/**
- * 架构助手轻量聊天面板：头部（标题/模型切换/新会话/折叠）+ 感知开关
- * + 消息流（复用 MessageList）+ 极简输入区。
- *
- * 模型下拉数据源 = 设置中心「视觉」分类的启用库条目，默认高亮视觉用途
- * 绑定条目；选择仅面板内持久化（不回写全局绑定）。
- */
-
-import { lazy, Suspense, useState } from "react";
+import { useId, useState } from "react";
 import { Bot, Eye, LayoutList, PanelRightClose, Plus, Send, Square } from "lucide-react";
 import { cn } from "../../../lib/cn";
 import { isModelNotConfiguredError } from "../../../lib/run-error-classify";
+import { useUIStore } from "../../../stores/ui-store";
 import { isImeComposing } from "../../../lib/keyboard-bindings";
 import { useAhaSettingsStore } from "../../settings/use-aha-settings";
 import {
@@ -20,14 +13,11 @@ import {
 import { getPurposeBinding } from "../../settings/providers/provider-registry";
 import { ModelSelector } from "../../chat/model-selector";
 import { KernelMessageList } from "../../kernel-chat/KernelMessageList";
+import { Button } from "../../ui/button";
+import { Textarea } from "../../ui/textarea";
 import { formatAttachmentHint } from "./attachment-context";
 import type { UseArchitectureChatResult } from "./useArchitectureChat";
 
-const AppSettingsDialog = lazy(() =>
-  import("../../AppSettingsDialog").then((module) => ({ default: module.AppSettingsDialog })),
-);
-
-/** 架构领域空态（UI-15 A06/V08）：起步提示换成绘图任务示例。 */
 const ARCH_EMPTY_STATE = {
   title: "描述要绘制的架构",
   copy: "助手能理解当前画布 —— 可要求绘制、解释或改造架构图，改动会直接落到画布上。",
@@ -53,12 +43,17 @@ function PerceptionToggle({
   return (
     <button
       type="button"
-      className={cn("ai-arch-perception-toggle", active && "is-active")}
+      className={cn(
+        "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+        active
+          ? "border-primary-border bg-primary-soft font-medium text-primary"
+          : "border-border-subtle bg-card text-muted-foreground hover:bg-muted hover:text-foreground",
+      )}
       onClick={onClick}
       title={`${label}（${active ? "已开启" : "已关闭"}）`}
       aria-pressed={active}
     >
-      {icon}
+      <span aria-hidden="true">{icon}</span>
       <span>{label}</span>
     </button>
   );
@@ -70,11 +65,9 @@ export function ArchitectureChatPanel({
 }: {
   chat: UseArchitectureChatResult;
   canvasShapeCount: number;
-  shortcutsEnabled?: boolean;
 }) {
   const [input, setInput] = useState("");
-  // 视觉模型未配置时的深链（UI-25）：就地打开设置「模型服务」页，不做禁用死按钮。
-  const [showSettings, setShowSettings] = useState(false);
+  const inputId = useId();
   const settingsStore = useAhaSettingsStore();
   const settings = settingsStore.settings;
 
@@ -85,10 +78,12 @@ export function ArchitectureChatPanel({
   const defaultEntry = settings
     ? findEnabledEntryForConfig(settings.modelLibrary, visionBinding)
     : undefined;
-  const activeEntryId = chat.prefs.modelLibraryId ?? defaultEntry?.id;
-  const activeEntry = visionEntries.find((entry) => entry.id === activeEntryId) ?? defaultEntry;
+  const activeEntry =
+    visionEntries.find((entry) => entry.id === chat.prefs.modelLibraryId) ??
+    defaultEntry ??
+    visionEntries[0];
+  const activeEntryId = activeEntry?.id;
 
-  // 「本次发送将附带」上下文（UI-15c）：开关全关时为 null，不渲染提示行。
   const attachHint = formatAttachmentHint({
     attachScreenshot: chat.prefs.attachScreenshot,
     attachSnapshot: chat.prefs.attachSnapshot,
@@ -99,57 +94,69 @@ export function ArchitectureChatPanel({
     const text = input.trim();
     if (!text || chat.isRunning) return;
     setInput("");
-    void chat.send(text).then((sent) => {
-      // 发送失败（如会话创建失败）：恢复已输入文本，错误经 chat.sendError 展示。
+    void chat.send(text, activeEntry?.id).then((sent) => {
       if (!sent) setInput(text);
     });
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !isImeComposing(event)) {
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      handleSend();
+      if (isImeComposing(event)) return;
+      event.currentTarget.form?.requestSubmit();
     }
   };
 
   return (
-    <div className="ai-arch-chat-panel">
-      <header className="ai-arch-chat-header">
-        <span className="ai-arch-chat-title">
-          <Bot size={14} strokeWidth={2} />
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-sidebar px-3 py-2">
+        <h2 className="m-0 inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <Bot className="size-4 text-primary" strokeWidth={1.8} aria-hidden="true" />
           架构助手
-        </span>
-        <div className="ai-arch-chat-header-actions">
+        </h2>
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
           <ModelSelector
             models={visionEntries}
             activeEntryId={activeEntryId}
             activeLabel={activeEntry ? entryLabel(activeEntry) : undefined}
             menuLabel="视觉模型"
             onSelect={(entryId) => chat.updatePrefs({ modelLibraryId: entryId })}
-            onConfigureModel={() => setShowSettings(true)}
-            className="ai-arch-model-selector"
+            onConfigureModel={() =>
+              useUIStore
+                .getState()
+                .openAppSettings({ tab: "providers", providersCategory: "vision" })
+            }
+            className="max-w-[160px]"
           />
-          <button
+          <Button
             type="button"
-            className="ai-arch-icon-btn"
+            variant="ghost"
+            size="icon-sm"
             onClick={chat.newConversation}
             disabled={chat.isRunning}
             title="新对话"
+            aria-label="新建架构助手对话"
           >
-            <Plus size={14} strokeWidth={2} />
-          </button>
-          <button
+            <Plus aria-hidden="true" />
+          </Button>
+          <Button
             type="button"
-            className="ai-arch-icon-btn"
+            variant="ghost"
+            size="icon-sm"
             onClick={() => chat.updatePrefs({ collapsed: true })}
             title="折叠面板"
+            aria-label="折叠架构助手面板"
           >
-            <PanelRightClose size={14} strokeWidth={2} />
-          </button>
+            <PanelRightClose aria-hidden="true" />
+          </Button>
         </div>
       </header>
 
-      <div className="ai-arch-chat-toggles">
+      <div
+        className="flex shrink-0 flex-wrap items-center gap-1.5 px-3 py-2"
+        role="group"
+        aria-label="画布上下文附件"
+      >
         <PerceptionToggle
           icon={<Eye size={12} strokeWidth={2} />}
           label="附截图"
@@ -165,9 +172,12 @@ export function ArchitectureChatPanel({
       </div>
 
       {attachHint && (
-        <div className="ai-arch-attach-hint" aria-live="polite">
+        <p
+          className="mx-3 mb-2 rounded-md bg-muted/60 px-2.5 py-1.5 text-[11px] leading-4 text-muted-foreground"
+          role="status"
+        >
           {attachHint}
-        </div>
+        </p>
       )}
 
       <KernelMessageList
@@ -175,64 +185,77 @@ export function ArchitectureChatPanel({
         onPickPrompt={(prompt) => setInput(prompt)}
         emptyState={ARCH_EMPTY_STATE}
         modelLibraryId={activeEntry?.id}
-        className="ai-arch-chat-messages"
+        className="min-w-0 px-2"
       />
 
       {chat.sendError && (
-        <div className="ai-arch-chat-error" role="alert">
-          <span className="min-w-0 flex-1">{chat.sendError}</span>
+        <div
+          className="mx-3 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-xs leading-5 text-destructive"
+          role="alert"
+        >
+          <span className="min-w-0 flex-1 break-words">{chat.sendError}</span>
           {isModelNotConfiguredError(chat.sendError) && (
-            <button
+            <Button
               type="button"
-              className="ai-arch-error-action"
-              onClick={() => setShowSettings(true)}
+              variant="outline"
+              size="sm"
+              className="h-6 text-[11px]"
+              onClick={() =>
+                useUIStore
+                  .getState()
+                  .openAppSettings({ tab: "providers", providersCategory: "vision" })
+              }
             >
               配置模型
-            </button>
+            </Button>
           )}
         </div>
       )}
 
-      <div className="ai-arch-chat-input-row">
-        <textarea
-          className="ai-arch-chat-input"
+      <form
+        className="flex shrink-0 items-end gap-2 border-t border-border-subtle bg-card p-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          handleSend();
+        }}
+      >
+        <label htmlFor={inputId} className="sr-only">
+          架构绘制指令
+        </label>
+        <Textarea
+          id={inputId}
           rows={2}
           value={input}
-          placeholder="描述要绘制的架构图…（Enter 发送，Shift+Enter 换行）"
+          placeholder="描述要绘制的架构图…（Enter 发送）"
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={handleKeyDown}
+          className="min-h-14 max-h-32 resize-none text-xs leading-5"
         />
         {chat.isRunning ? (
-          <button
+          <Button
             type="button"
-            className="ai-arch-send-btn is-stop"
+            variant="destructive"
+            size="icon"
+            className="size-9 shrink-0 rounded-lg"
             onClick={() => void chat.stop()}
             title="停止本轮"
+            aria-label="停止本轮架构生成"
           >
-            <Square size={13} strokeWidth={2.2} />
-          </button>
+            <Square className="size-3.5" fill="currentColor" aria-hidden="true" />
+          </Button>
         ) : (
-          <button
-            type="button"
-            className="ai-arch-send-btn"
-            onClick={handleSend}
+          <Button
+            type="submit"
+            size="icon"
+            className="size-9 shrink-0 rounded-lg"
             disabled={!input.trim()}
-            title="发送"
+            title="发送（Enter）"
+            aria-label="发送架构指令"
           >
-            <Send size={13} strokeWidth={2.2} />
-          </button>
+            <Send className="size-3.5" aria-hidden="true" />
+          </Button>
         )}
-      </div>
-
-      {showSettings && (
-        <Suspense fallback={null}>
-          <AppSettingsDialog
-            initialTab="providers"
-            initialProvidersCategory="vision"
-            onClose={() => setShowSettings(false)}
-          />
-        </Suspense>
-      )}
+      </form>
     </div>
   );
 }

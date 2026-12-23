@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronDown, Pencil, RefreshCw, Search, Trash2 } from "lucide-react";
+import { ChevronDown, Pencil, Trash2 } from "lucide-react";
 import { useAhaSettings } from "../use-aha-settings";
 import { ApiKeyInput } from "../ApiKeyInput";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -9,6 +9,7 @@ import { StatusBadge } from "../StatusBadge";
 import { TestButton } from "../TestButton";
 import { toast } from "../../Toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
+import { Switch } from "../../ui/switch";
 import { isImeComposing } from "../../../lib/keyboard-bindings";
 import { parseBoundedNumberInput } from "../../../lib/bounded-number-input";
 import type { ModelLibraryEntry } from "../../../types";
@@ -19,6 +20,10 @@ import {
   type ModelCategoryDef,
 } from "./model-library";
 import { ProviderIcon } from "./ProviderIcon";
+import { ModelNameField } from "./ModelNameField";
+import { Input } from "../../ui/input";
+import { cn } from "../../../lib/cn";
+import { Button } from "../../ui/button";
 
 /**
  * 模型库条目卡片：品牌图标 + 别名 + 状态徽标 + 启用开关 + 删除，
@@ -49,7 +54,6 @@ export function ModelEntryCard({
   onTestResult: (status: "ok" | "failed") => void;
 }) {
   const store = useAhaSettings();
-  const [model, setModel] = useState(entry.model);
   const [url, setUrl] = useState(entry.url);
   const [apiKey, setApiKey] = useState(entry.apiKey);
   // 容量草稿用字符串承载（允许中间态为空/非法），失焦时解析提交。
@@ -61,21 +65,13 @@ export function ModelEntryCard({
   );
   const [editingAlias, setEditingAlias] = useState(false);
   const [aliasDraft, setAliasDraft] = useState("");
+  const aliasInputRef = useRef<HTMLInputElement>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [fetchedModels, setFetchedModels] = useState<string[] | null>(null);
-  const [fetchingModels, setFetchingModels] = useState(false);
-  const [modelQuery, setModelQuery] = useState("");
 
   const alias = entryLabel(entry);
   const enabled = entry.enabled !== false;
   const fieldId = `model:${entry.id}`;
   const fieldError = store.saveError?.fieldId === fieldId ? store.saveError.message : null;
-
-  const filteredModels = useMemo(() => {
-    if (!fetchedModels) return [];
-    const q = modelQuery.trim().toLowerCase();
-    return q ? fetchedModels.filter((m) => m.toLowerCase().includes(q)) : fetchedModels;
-  }, [fetchedModels, modelQuery]);
 
   function commitField(field: "model" | "url" | "apiKey", value: string) {
     const next = value.trim();
@@ -128,219 +124,140 @@ export function ModelEntryCard({
     if (next !== (entry.alias ?? "")) onPatch({ alias: next });
   }
 
-  async function fetchModels() {
-    if (fetchedModels) {
-      setFetchedModels(null);
-      return;
+  useEffect(() => {
+    if (editingAlias) {
+      aliasInputRef.current?.focus();
+      aliasInputRef.current?.select();
     }
-    setFetchingModels(true);
-    try {
-      const list = await invoke<string[]>("dispatcher_fetch_models", {
-        apiBase: entry.url,
-        apiKey: entry.apiKey,
-      });
-      if (list.length === 0) {
-        toast.error("服务商未返回任何模型");
-      } else {
-        setModelQuery("");
-        setFetchedModels(list);
-      }
-    } catch (error) {
-      toast.error(`获取模型失败：${String(error)}`);
-    } finally {
-      setFetchingModels(false);
-    }
-  }
-
-  function pickModel(value: string) {
-    setFetchedModels(null);
-    setModel(value);
-    commitField("model", value);
-  }
+  }, [editingAlias]);
 
   return (
-    <div className={enabled ? "ai-set-provider" : "ai-set-provider is-disabled"}>
-      <div className="ai-set-provider-header">
-        <button type="button" className="ai-set-provider-title" onClick={onToggleExpand}>
-          <ChevronDown
-            size={16}
-            strokeWidth={1.5}
-            className="ai-set-provider-chevron"
-            style={{ transform: expanded ? "none" : "rotate(-90deg)" }}
-          />
-          <ProviderIcon url={entry.url} name={alias} size={20} />
+    <div
+      className={cn(
+        "overflow-hidden rounded-xl border border-border-subtle bg-card transition-colors",
+        !enabled && "bg-muted/25",
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           {editingAlias ? (
-            <input
-              autoFocus
-              className="ai-settings-input ai-set-alias-input"
-              value={aliasDraft}
-              onChange={(e) => setAliasDraft(e.target.value)}
-              onBlur={commitAlias}
-              onKeyDown={(e) => {
-                if (!isImeComposing(e) && e.key === "Enter") commitAlias();
-                if (e.key === "Escape") setEditingAlias(false);
-              }}
-              onClick={(e) => e.stopPropagation()}
-              spellCheck={false}
-            />
-          ) : (
-            <span className="ai-set-provider-name">
-              {alias}
-              <span
-                role="button"
-                tabIndex={0}
-                className="ai-set-alias-edit"
-                aria-label="重命名模型"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setAliasDraft(entry.alias ?? "");
-                  setEditingAlias(true);
-                }}
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <ProviderIcon url={entry.url} name={alias} size={22} />
+              <Input
+                ref={aliasInputRef}
+                aria-label="模型显示名称"
+                className="h-8 min-w-32 max-w-60 flex-1 text-xs"
+                value={aliasDraft}
+                onChange={(e) => setAliasDraft(e.target.value)}
+                onBlur={commitAlias}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
-                    e.stopPropagation();
-                    setAliasDraft(entry.alias ?? "");
-                    setEditingAlias(true);
+                    e.preventDefault();
+                    if (isImeComposing(e)) return;
+                    commitAlias();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setEditingAlias(false);
                   }
                 }}
+                spellCheck={false}
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              onClick={onToggleExpand}
+              aria-expanded={expanded}
+            >
+              <ChevronDown
+                className={cn(
+                  "size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+                  !expanded && "-rotate-90",
+                )}
+                aria-hidden="true"
+              />
+              <ProviderIcon url={entry.url} name={alias} size={22} />
+              <span
+                className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground"
+                title={alias}
               >
-                <Pencil size={14} strokeWidth={1.5} />
+                {alias}
               </span>
-            </span>
+            </button>
+          )}
+          {!editingAlias && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground"
+              aria-label={`重命名模型 ${alias}`}
+              title="重命名"
+              onClick={() => {
+                setAliasDraft(entry.alias ?? "");
+                setEditingAlias(true);
+              }}
+            >
+              <Pencil aria-hidden="true" />
+            </Button>
           )}
           <StatusBadge status={testStatus} />
-        </button>
-        <div className="ai-set-provider-actions">
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {!enabled && <span className="text-[11px] text-muted-foreground">已停用</span>}
           <Tooltip>
             <TooltipTrigger asChild>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={enabled}
+              <Switch
+                checked={enabled}
                 aria-label={enabled ? "停用模型" : "启用模型"}
-                className={enabled ? "ai-set-switch is-on" : "ai-set-switch"}
-                onClick={() => onPatch({ enabled: !enabled })}
-              >
-                <span className="ai-set-switch-thumb" />
-              </button>
+                onCheckedChange={(next) => onPatch({ enabled: next })}
+              />
             </TooltipTrigger>
             <TooltipContent side="top">
               {enabled ? "停用后不再出现在模型用途的选项中" : "启用后可绑定到模型用途"}
             </TooltipContent>
           </Tooltip>
-          <button
+          <Button
             type="button"
-            className="ai-set-icon-button is-danger"
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             onClick={() => setConfirmingDelete(true)}
-            aria-label="删除模型"
+            aria-label={`删除模型 ${alias}`}
             title="删除模型"
           >
-            <Trash2 size={16} strokeWidth={1.5} />
-          </button>
+            <Trash2 aria-hidden="true" />
+          </Button>
         </div>
       </div>
 
       {usageTitles.length > 0 && (
-        <div className="ai-set-provider-usage">已用于：{usageTitles.join("、")}</div>
+        <div className="border-t border-border-subtle bg-muted/25 px-3.5 py-1.5 text-[11px] text-foreground-secondary">
+          已用于：{usageTitles.join("、")}
+        </div>
       )}
 
       {expanded && (
-        <div className="ai-set-provider-body">
-          <div className="ai-set-field">
-            <div className="ai-set-field-row">
-              <FieldLabel
-                label="模型名称"
-                tip="服务商接口中的模型标识，如 gpt-4o、deepseek-chat。"
-              />
-              {def.isModelListFetchable && (
-                <button
-                  type="button"
-                  className="ai-set-ghost-button"
-                  onClick={() => void fetchModels()}
-                  disabled={fetchingModels || !entry.url || !entry.apiKey}
-                  title={!entry.url || !entry.apiKey ? "先填写 URL 和 API Key" : undefined}
-                >
-                  <RefreshCw
-                    size={16}
-                    strokeWidth={1.5}
-                    className={fetchingModels ? "animate-spin" : undefined}
-                  />
-                  获取模型
-                </button>
-              )}
-            </div>
-            <div className="ai-set-model-field">
-              <input
-                className="ai-settings-input"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                onBlur={() => commitField("model", model)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") setFetchedModels(null);
-                }}
-                placeholder="模型名称，如 gpt-4o"
-                spellCheck={false}
-              />
-              {fetchedModels && (
-                <>
-                  <div
-                    className="ai-set-model-dropdown-backdrop"
-                    onMouseDown={() => setFetchedModels(null)}
-                  />
-                  <div className="ai-set-model-dropdown">
-                    <div className="ai-set-model-search">
-                      <Search size={16} strokeWidth={1.5} />
-                      <input
-                        autoFocus
-                        value={modelQuery}
-                        onChange={(e) => setModelQuery(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") setFetchedModels(null);
-                          if (
-                            !isImeComposing(e) &&
-                            e.key === "Enter" &&
-                            filteredModels.length > 0
-                          ) {
-                            pickModel(filteredModels[0]);
-                          }
-                        }}
-                        placeholder="搜索模型名称..."
-                        spellCheck={false}
-                      />
-                    </div>
-                    <div className="ai-set-model-list chat-scroll">
-                      {filteredModels.length === 0 ? (
-                        <div className="ai-set-model-list-empty">没有匹配的模型</div>
-                      ) : (
-                        filteredModels.map((item) => (
-                          <button
-                            key={item}
-                            type="button"
-                            className={
-                              item === entry.model.trim()
-                                ? "ai-set-model-option is-active"
-                                : "ai-set-model-option"
-                            }
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => pickModel(item)}
-                          >
-                            <span className="ai-set-model-option-name">{item}</span>
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-          <div className="ai-set-field">
+        <div className="space-y-4 border-t border-border-subtle p-4">
+          <ModelNameField
+            committedValue={entry.model}
+            fetchable={def.isModelListFetchable}
+            apiBase={entry.url}
+            apiKey={entry.apiKey}
+            onCommit={(value) => onPatch({ model: value })}
+          />
+
+          <div className="space-y-2">
             <FieldLabel
               label="API 地址（URL）"
               tip="服务商的 OpenAI 兼容接口地址，通常以 /v1 结尾。"
             />
-            <input
-              className="ai-settings-input"
+            <Input
+              aria-label="API 地址（URL）"
+              className="font-mono text-xs"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               onBlur={() => commitField("url", url)}
@@ -348,7 +265,8 @@ export function ModelEntryCard({
               spellCheck={false}
             />
           </div>
-          <div className="ai-set-field">
+
+          <div className="space-y-2">
             <FieldLabel label="API Key" tip="在服务商控制台创建的密钥，仅保存在本机。" />
             <ApiKeyInput
               value={apiKey}
@@ -356,15 +274,16 @@ export function ModelEntryCard({
               onBlur={() => commitField("apiKey", apiKey)}
             />
           </div>
+
           {def.hasCapacityFields && (
-            <>
-              <div className="ai-set-field">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
                 <FieldLabel
                   label="输出预算（maxTokens）"
-                  tip="单次请求可见输出与思考链共享的 token 上限。留空则请求省略 max_tokens、由服务端默认预算接管（推荐）；思考模型配过小预算时思考链会耗尽预算导致空响应。"
+                  tip="单次请求输出与思考链共享的 token 上限。留空由服务端默认预算接管；思考模型预算过小可能导致空响应。"
                 />
-                <input
-                  className="ai-settings-input"
+                <Input
+                  aria-label="输出预算（maxTokens）"
                   type="number"
                   min={ENTRY_MAX_TOKENS_RANGE.min}
                   max={ENTRY_MAX_TOKENS_RANGE.max}
@@ -380,17 +299,17 @@ export function ModelEntryCard({
                       e.currentTarget.validity.badInput,
                     )
                   }
-                  placeholder="留空 = 服务端默认预算"
+                  placeholder="留空 = 服务端默认"
                   spellCheck={false}
                 />
               </div>
-              <div className="ai-set-field">
+              <div className="space-y-2">
                 <FieldLabel
-                  label="上下文窗口（contextWindow）"
-                  tip="模型上下文窗口的 token 总容量，驱动上下文裁剪阈值与容量展示；留空默认 1,000,000。"
+                  label="上下文窗口"
+                  tip="模型上下文窗口的 token 总容量，驱动上下文裁剪与容量展示；留空使用模型默认窗口。"
                 />
-                <input
-                  className="ai-settings-input"
+                <Input
+                  aria-label="上下文窗口（contextWindow）"
                   type="number"
                   min={ENTRY_CONTEXT_WINDOW_RANGE.min}
                   max={ENTRY_CONTEXT_WINDOW_RANGE.max}
@@ -406,13 +325,21 @@ export function ModelEntryCard({
                       e.currentTarget.validity.badInput,
                     )
                   }
-                  placeholder="留空 = 默认 1,000,000"
+                  placeholder="留空 = 模型默认"
                   spellCheck={false}
                 />
               </div>
-            </>
+            </div>
           )}
-          {fieldError && <div className="ai-set-field-error">{fieldError}</div>}
+
+          {fieldError && (
+            <p
+              className="rounded-md bg-destructive/10 px-3 py-2 text-xs leading-5 text-destructive"
+              role="alert"
+            >
+              {fieldError}
+            </p>
+          )}
 
           <TestButton
             label="测试连接"

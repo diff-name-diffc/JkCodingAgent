@@ -1,16 +1,18 @@
-import { lazy, Suspense, useState, useMemo } from "react";
-import { ArrowUpRight, Search, FolderOpen, Plus, Trash2 } from "lucide-react";
+import { lazy, Suspense, useDeferredValue, useMemo, useState } from "react";
+import { ArrowUpRight, FolderOpen, FolderPlus, Search, SearchX, Trash2, X } from "lucide-react";
 import type { Project } from "../types";
 import { formatRelativeTime, shortenPath } from "../utils";
+import { cn } from "../lib/cn";
 import { ProjectAvatar } from "./ProjectAvatar";
-import { AiEmptyState, AiSectionHeader } from "./ui/sci-fi-shell";
 import { AppRail } from "./shell/AppRail";
 import { HOME_PANE_UNMOUNTED, nextHomePaneKeepAlive } from "./home-view-state";
+import { Button } from "./ui/button";
+import { Badge } from "./ui/badge";
+import { EmptyState } from "./ui/empty-state";
 
 const HomeChatPage = lazy(() =>
   import("./HomeChatPage").then((module) => ({ default: module.HomeChatPage })),
 );
-
 const ArchitectureView = lazy(() =>
   import("./architecture/ArchitectureView").then((module) => ({
     default: module.ArchitectureView,
@@ -18,24 +20,55 @@ const ArchitectureView = lazy(() =>
 );
 
 function WelcomePaneFallback() {
-  return <div className="ai-home-pane ai-empty-state">加载中...</div>;
+  return (
+    <div
+      className="flex h-full flex-1 items-center justify-center bg-background text-xs text-muted-foreground"
+      role="status"
+    >
+      加载中…
+    </div>
+  );
 }
 
-function WelcomeEmpty({ hasProjects, onOpen }: { hasProjects: boolean; onOpen: () => void }) {
+function ProjectListEmpty({
+  hasProjects,
+  query,
+  onClear,
+  onOpen,
+}: {
+  hasProjects: boolean;
+  query: string;
+  onClear: () => void;
+  onOpen: () => void;
+}) {
+  if (hasProjects) {
+    return (
+      <EmptyState
+        className="rounded-xl border border-dashed border-border bg-card/60"
+        icon={<SearchX />}
+        title="没有匹配的项目"
+        description={`未找到名称或路径包含“${query}”的项目。`}
+        headingLevel="h3"
+        action={
+          <Button variant="outline" size="sm" onClick={onClear}>
+            清除搜索
+          </Button>
+        }
+      />
+    );
+  }
   return (
-    <AiEmptyState
-      icon={<FolderOpen size={40} strokeWidth={1.2} />}
-      title={hasProjects ? "没有匹配的项目" : "还没有项目"}
-      description={
-        hasProjects ? "试试项目名称或文件夹路径。" : "打开一个本地仓库，从熟悉的代码开始。"
-      }
+    <EmptyState
+      className="rounded-xl border border-dashed border-border bg-card/60 py-16"
+      icon={<FolderOpen />}
+      title="还没有本地项目"
+      description="打开一个 Git 仓库或本地文件夹，开始与 Agent 协作。"
+      headingLevel="h3"
       action={
-        !hasProjects ? (
-          <button className="ai-home-primary-btn" onClick={onOpen}>
-            <FolderOpen size={14} strokeWidth={2} />
-            打开项目文件夹...
-          </button>
-        ) : undefined
+        <Button onClick={onOpen}>
+          <FolderPlus aria-hidden="true" />
+          打开项目文件夹
+        </Button>
       }
     />
   );
@@ -57,12 +90,8 @@ export function WelcomePage({
   onDeleteProject: (projectId: string) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [searchFocused, setSearchFocused] = useState(false);
+  const deferredQuery = useDeferredValue(query);
 
-  // 架构 pane 保活（UI-15 遗留领取）：首次切到架构视图才挂载（lazy 语义保留），
-  // 此后切走仅 visibility:hidden 隐藏——Excalidraw 实例、视口 camera、撤销栈
-  // 与选中态存活，切回不重建。渲染期派生 setState（React 合法模式）保证切到
-  // 架构的首帧即可见，无隐藏闪烁；纯函数两态机见 home-view-state.ts。
   const archActive = view === "architecture";
   const [archKeepAlive, setArchKeepAlive] = useState(() =>
     nextHomePaneKeepAlive(HOME_PANE_UNMOUNTED, archActive),
@@ -73,31 +102,27 @@ export function WelcomePage({
   }
 
   const filtered = useMemo(() => {
-    if (!query.trim()) return projects;
-    const q = query.toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
+    if (!q) return projects;
     return projects.filter(
       (p) => p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q),
     );
-  }, [projects, query]);
+  }, [projects, deferredQuery]);
 
   return (
-    <div className="ai-home-shell">
-      <div className="ai-home-layout">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+      <div className="flex min-h-0 min-w-0 flex-1">
         <AppRail space={view} onSpaceChange={onViewChange} />
 
-        <div className="ai-home-panes">
+        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
           {archKeepAlive.mounted && (
             <div
-              className="ai-home-pane-layer"
-              style={{
-                visibility: archKeepAlive.visible ? "visible" : "hidden",
-                pointerEvents: archKeepAlive.visible ? "auto" : "none",
-                zIndex: archKeepAlive.visible ? 1 : 0,
-              }}
+              className={cn(
+                "absolute inset-0 flex min-h-0 min-w-0",
+                archKeepAlive.visible ? "visible z-10" : "invisible z-0 pointer-events-none",
+              )}
             >
               <Suspense fallback={<WelcomePaneFallback />}>
-                {/* 显式可见性：隐藏保活的架构 pane 不注册应用级快捷键，
-                    避免与聊天 pane 的 MessageList 叠加触发（Mod+Shift+E）。 */}
                 <ArchitectureView visible={archKeepAlive.visible} />
               </Suspense>
             </div>
@@ -110,89 +135,128 @@ export function WelcomePage({
           )}
 
           {view === "projects" && (
-            <div className="ai-home-pane ai-home-projects">
-              <header className="ai-projects-heading">
-                <div>
-                  <p className="ai-projects-eyebrow">你的工作空间</p>
-                  <h1 className="ai-projects-title">项目工作台</h1>
-                  <p className="ai-projects-description">和 Agent 一起，把想法变成下一次提交。</p>
-                </div>
-                <div className="ai-home-search-actions">
-                  <button type="button" className="ai-home-primary-btn" onClick={onOpen}>
-                    <Plus size={16} strokeWidth={2} />
-                    <span>打开项目</span>
-                  </button>
-                </div>
-              </header>
+            <main className="min-w-0 flex-1 overflow-y-auto bg-background px-6 py-6 sm:px-10 sm:py-8">
+              <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
+                <header className="flex flex-wrap items-end justify-between gap-4">
+                  <div className="min-w-0 space-y-1.5">
+                    <p className="text-xs font-medium text-primary">工作空间</p>
+                    <h1 className="text-balance text-2xl font-semibold tracking-tight text-foreground">
+                      本地项目
+                    </h1>
+                    <p className="text-xs leading-5 text-muted-foreground">
+                      打开本地仓库，在独立工作台中查看文件、Git 变更并与 Agent 协作。
+                    </p>
+                  </div>
+                  <Button size="lg" onClick={onOpen}>
+                    <FolderPlus aria-hidden="true" />
+                    打开项目文件夹
+                  </Button>
+                </header>
 
-              <div className="ai-home-search-row">
-                <AiSectionHeader
-                  title="最近打开"
-                  caption={
-                    query.trim()
-                      ? `找到 ${filtered.length} 个结果`
-                      : `${projects.length} 个本地项目`
-                  }
-                />
-                <div className={`ai-field ai-home-search${searchFocused ? " is-focused" : ""}`}>
-                  <Search
-                    size={15}
-                    strokeWidth={1.9}
-                    color="var(--text-muted)"
-                    style={{ flexShrink: 0 }}
-                  />
-                  <input
-                    aria-label="搜索项目名称或路径"
-                    placeholder="搜索项目或路径"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    onFocus={() => setSearchFocused(true)}
-                    onBlur={() => setSearchFocused(false)}
-                  />
-                </div>
-              </div>
-
-              <div className="ai-project-recent-list">
-                {filtered.length === 0 ? (
-                  <WelcomeEmpty hasProjects={projects.length > 0} onOpen={onOpen} />
-                ) : (
-                  <ul role="list" className="ai-project-recent-ul">
-                    {filtered.map((p) => (
-                      <li key={p.id} className="ai-project-recent-item">
+                <section aria-labelledby="recent-projects-heading" className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <h2
+                        id="recent-projects-heading"
+                        className="text-sm font-semibold text-foreground"
+                      >
+                        最近打开
+                      </h2>
+                      <Badge variant="neutral" className="tabular-nums">
+                        {query.trim() ? `${filtered.length} / ${projects.length}` : projects.length}
+                      </Badge>
+                    </div>
+                    <div className="relative flex h-9 w-full min-w-0 items-center rounded-md border border-control-border bg-input px-2.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring sm:w-72">
+                      <Search
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <input
+                        aria-label="搜索项目名称或路径"
+                        placeholder="搜索名称或路径"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape" && query) {
+                            event.preventDefault();
+                            setQuery("");
+                          }
+                        }}
+                        className="min-w-0 flex-1 bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                      />
+                      {query && (
                         <button
                           type="button"
-                          className="ai-project-recent-row"
-                          onClick={() => onProjectClick(p)}
-                          title={`${p.name} · ${p.path}`}
+                          aria-label="清除项目搜索"
+                          onClick={() => setQuery("")}
+                          className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                         >
-                          <ProjectAvatar name={p.name} size={40} />
-                          <span className="ai-project-recent-main">
-                            <span className="ai-project-name">{p.name}</span>
-                            <span className="ai-project-meta">{shortenPath(p.path)}</span>
-                          </span>
-                          <span className="ai-project-recent-time">
-                            {formatRelativeTime(new Date(p.lastOpenedAt).toISOString())}
-                          </span>
-                          <span className="ai-project-recent-open" aria-hidden="true">
-                            打开
-                            <ArrowUpRight size={15} strokeWidth={1.8} />
-                          </span>
+                          <X className="size-3" aria-hidden="true" />
                         </button>
-                        <button
-                          type="button"
-                          className="ai-project-delete-btn"
-                          onClick={() => onDeleteProject(p.id)}
-                          title="删除项目"
-                          aria-label={`删除项目 ${p.name}`}
+                      )}
+                    </div>
+                  </div>
+                  <p className="sr-only" aria-live="polite">
+                    当前显示 {filtered.length} 个项目
+                  </p>
+
+                  {filtered.length === 0 ? (
+                    <ProjectListEmpty
+                      hasProjects={projects.length > 0}
+                      query={query.trim()}
+                      onClear={() => setQuery("")}
+                      onOpen={onOpen}
+                    />
+                  ) : (
+                    <ul className="grid list-none grid-cols-1 gap-3 p-0 md:grid-cols-2">
+                      {filtered.map((p) => (
+                        <li
+                          key={p.id}
+                          className="group relative min-w-0 rounded-xl border border-border-subtle bg-card transition-colors hover:border-primary-border hover:shadow-sm"
                         >
-                          <Trash2 size={14} strokeWidth={1.8} />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                          <button
+                            type="button"
+                            className="flex w-full min-w-0 flex-col rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                            onClick={() => onProjectClick(p)}
+                            title={p.path}
+                          >
+                            <span className="flex w-full min-w-0 items-start gap-3 p-4 pb-3 pr-12">
+                              <ProjectAvatar name={p.name} size={38} />
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-sm font-semibold text-foreground">
+                                  {p.name}
+                                </span>
+                                <span className="mt-1 block truncate font-mono text-[11px] text-muted-foreground">
+                                  {shortenPath(p.path)}
+                                </span>
+                              </span>
+                            </span>
+                            <span className="flex w-full items-center justify-between border-t border-border-subtle px-4 py-2.5 text-[11px] text-muted-foreground">
+                              <span className="tabular-nums">
+                                {formatRelativeTime(new Date(p.lastOpenedAt).toISOString())}
+                              </span>
+                              <span className="inline-flex items-center gap-1 font-medium text-primary">
+                                进入工作台
+                                <ArrowUpRight className="size-3" aria-hidden="true" />
+                              </span>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="absolute right-2.5 top-2.5 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                            onClick={() => onDeleteProject(p.id)}
+                            title="删除项目"
+                            aria-label={`删除项目 ${p.name}`}
+                          >
+                            <Trash2 className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
               </div>
-            </div>
+            </main>
           )}
         </div>
       </div>

@@ -2,7 +2,7 @@
  * 内核会话视图块模型（草稿块协议）。
  *
  * 参照 `rust-intro/docs/grpc-multi-client.md` §5.1 与参考工作台 `ui/src/chat.js`：
- * - `agentMessageDelta` 以 `(owner, itemId)` 建立草稿槽位（streaming=true，只渲染纯文本 + 光标）；
+ * - `agentMessageDelta` 以 `(owner, itemId)` 建立草稿槽位（streaming=true，Markdown 流式渲染 + 光标）；
  * - 终态 `agentMessage`（rollout 落盘之后才广播）认领草稿并升级为 Markdown；
  * - 同一回合内按模型步聚合：`think → 工具活动 → 草稿正文`（think 与工具默认折叠）；
  *   最终结论出现时折叠全部过程块并单独渲染最终结论正文。
@@ -45,7 +45,7 @@ export interface AgentBlock extends BlockBase {
   owner: string;
   itemId: string | null;
   text: string;
-  /** true = 草稿（纯文本流式渲染）；false = 已终态（Markdown 渲染）。 */
+  /** true = 流式草稿（节流 Markdown + 流式光标）；false = 已终态（完整 Markdown）。 */
   streaming: boolean;
   streamId: number;
 }

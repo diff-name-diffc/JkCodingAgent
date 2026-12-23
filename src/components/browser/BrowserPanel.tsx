@@ -6,6 +6,19 @@ import { BrowserStage } from "./BrowserStage";
 import { useBrowserPanelCommands } from "./useBrowserPanelCommands";
 import { useBrowserPanelSession } from "./useBrowserPanelSession";
 
+const BROWSER_STATE_LABELS: Record<string, string> = {
+  closed: "未启动",
+  booting: "启动中",
+  starting: "启动中",
+  downloading: "下载组件中",
+  launching: "正在打开",
+  ready: "就绪",
+  busy: "执行中",
+  automating: "自动化运行中（仅观察）",
+  stopping: "正在停止",
+  page_closed: "页面已关闭",
+};
+
 export interface BrowserPanelProps {
   sessionId: string | null;
   projectPath?: string;
@@ -43,7 +56,11 @@ export function BrowserPanel({
   const connected = state !== "closed" && state !== "page_closed";
   const pageClosed = state === "page_closed";
   const automating = state === "automating";
-  const stateLabel = stopping ? "正在停止" : automating ? "自动化运行中（仅观察）" : state;
+  const stateLabel = stopping
+    ? "正在停止"
+    : automating
+      ? "自动化运行中（仅观察）"
+      : (BROWSER_STATE_LABELS[state] ?? state);
   const statusText = sessionId
     ? status?.message
       ? `${stateLabel} · ${status.message}`
@@ -54,7 +71,8 @@ export function BrowserPanel({
   return (
     <aside
       ref={containerRef}
-      className="ai-browser-panel"
+      aria-label="内置浏览器"
+      className="flex h-full w-full min-h-0 flex-col overflow-hidden bg-background"
       style={width != null ? { width } : undefined}
     >
       <BrowserPanelHeader
@@ -90,6 +108,7 @@ export function BrowserPanel({
         connected={connected}
         pageClosed={pageClosed}
         onCanvasClick={(event) => void commands.handleCanvasClick(event)}
+        onStart={() => void commands.startBrowser()}
       />
       <BrowserLogPane error={error} logs={logs} />
     </aside>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Check, ChevronDown, FilePlus2, FolderOpen, Pencil, Shapes, Trash2 } from "lucide-react";
 import type { ArchitectureCanvasMeta } from "../../types/architecture";
@@ -10,16 +10,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
+import { Button } from "../ui/button";
 import { ConfirmDialog } from "../settings/ConfirmDialog";
 import { toast } from "../Toast";
 import { canvasErrorMessage, revealCanvasFilePath } from "./canvas-files";
 import { formatCanvasTime } from "./canvas-file-list";
 import { CanvasNameDialog } from "./CanvasNameDialog";
 
-/**
- * 画板文件栏：画布右上角悬浮条——画板列表（打开/定位/删除）、新建、重命名。
- * 画板文件统一保存在应用资源目录，此处提供管理入口。
- */
 export function CanvasFileBar({
   current,
   canvases,
@@ -38,6 +35,13 @@ export function CanvasFileBar({
   const [menuOpen, setMenuOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [deleting, setDeleting] = useState<ArchitectureCanvasMeta | null>(null);
+  const openingDialogRef = useRef(false);
+
+  const openDialogFromMenu = (openDialog: () => void) => {
+    openingDialogRef.current = true;
+    setMenuOpen(false);
+    openDialog();
+  };
 
   const handleReveal = async (canvasId: string) => {
     try {
@@ -49,90 +53,100 @@ export function CanvasFileBar({
   };
 
   return (
-    <div className="ai-arch-filebar">
-      <button
+    <div className="absolute right-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-xl border border-border-subtle bg-popover/95 p-1 shadow-sm backdrop-blur-sm">
+      <Button
         type="button"
-        className="ai-arch-filebar-icon-btn"
+        variant="ghost"
+        size="icon-sm"
         title="新建画板"
+        aria-label="新建画板"
         onClick={() => void onCreate()}
       >
-        <FilePlus2 size={14} strokeWidth={1.9} />
-      </button>
+        <FilePlus2 aria-hidden="true" />
+      </Button>
+
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
-          <button type="button" className="ai-arch-filebar-name" title="画板文件（⌘/Ctrl+S 保存）">
-            <Shapes size={13} strokeWidth={1.9} />
-            <span className="ai-arch-filebar-name-text">{current.name}</span>
-            <ChevronDown size={12} strokeWidth={1.9} />
+          <button
+            type="button"
+            title="画板文件（⌘/Ctrl+S 保存）"
+            aria-label={`当前画板 ${current.name}，打开画板菜单`}
+            className="flex h-7 min-w-0 max-w-52 items-center gap-1.5 rounded-md px-2 text-xs text-foreground-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-muted"
+          >
+            <Shapes className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+            <span className="min-w-0 truncate font-medium">{current.name}</span>
+            <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="ai-arch-filebar-menu">
+        <DropdownMenuContent
+          align="end"
+          className="max-h-80 w-72 overflow-y-auto"
+          onCloseAutoFocus={(event) => {
+            if (openingDialogRef.current) {
+              event.preventDefault();
+              openingDialogRef.current = false;
+            }
+          }}
+        >
           <DropdownMenuLabel>画板文件（{canvases.length}）</DropdownMenuLabel>
           {canvases.length === 0 ? (
-            <div className="ai-arch-filebar-empty">暂无已保存画板，开始绘制后自动保存</div>
+            <p className="px-2.5 py-4 text-center text-xs text-muted-foreground">
+              暂无已保存画板，开始绘制后自动保存
+            </p>
           ) : (
             canvases.map((item) => (
-              <DropdownMenuItem
-                key={item.id}
-                className="ai-arch-filebar-item"
-                onSelect={() => onOpen(item.id)}
-              >
-                <Check
-                  size={13}
-                  strokeWidth={2}
-                  className={item.id === current.id ? "" : "invisible"}
-                />
-                <span className="ai-arch-filebar-item-text">
-                  <span className="ai-arch-filebar-item-name">{item.name}</span>
-                  <span className="ai-arch-filebar-item-time">
-                    {formatCanvasTime(item.updatedAt)}
+              <div key={item.id} role="presentation" className="flex items-center gap-1">
+                <DropdownMenuItem className="min-w-0 flex-1" onSelect={() => onOpen(item.id)}>
+                  <Check
+                    className={
+                      item.id === current.id ? "size-3.5 text-primary" : "invisible size-3.5"
+                    }
+                    aria-hidden="true"
+                  />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-xs font-medium">{item.name}</span>
+                    <span className="text-[10px] font-normal text-muted-foreground">
+                      {formatCanvasTime(item.updatedAt)}
+                    </span>
                   </span>
-                </span>
-                <span className="ai-arch-filebar-item-actions">
-                  <button
-                    type="button"
-                    className="ai-arch-filebar-icon-btn"
-                    title="在文件夹中显示"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void handleReveal(item.id);
-                    }}
-                  >
-                    <FolderOpen size={12} strokeWidth={1.9} />
-                  </button>
-                  <button
-                    type="button"
-                    className="ai-arch-filebar-icon-btn is-danger"
-                    title="删除画板"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setMenuOpen(false);
-                      setDeleting(item);
-                    }}
-                  >
-                    <Trash2 size={12} strokeWidth={1.9} />
-                  </button>
-                </span>
-              </DropdownMenuItem>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="w-8 shrink-0 justify-center px-0 text-muted-foreground"
+                  aria-label={`在文件夹中显示 ${item.name}`}
+                  title="在文件夹中显示"
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    void handleReveal(item.id);
+                  }}
+                >
+                  <FolderOpen aria-hidden="true" />
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="w-8 shrink-0 justify-center px-0 text-muted-foreground focus:text-destructive"
+                  aria-label={`删除画板 ${item.name}`}
+                  title="删除画板"
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    openDialogFromMenu(() => setDeleting(item));
+                  }}
+                >
+                  <Trash2 aria-hidden="true" />
+                </DropdownMenuItem>
+              </div>
             ))
           )}
           <DropdownMenuSeparator />
-          <DropdownMenuItem
-            onSelect={() => {
-              setMenuOpen(false);
-              void onCreate();
-            }}
-          >
-            <FilePlus2 size={13} strokeWidth={1.9} />
+          <DropdownMenuItem onSelect={() => void onCreate()}>
+            <FilePlus2 aria-hidden="true" />
             新建画板
           </DropdownMenuItem>
           <DropdownMenuItem
-            onSelect={() => {
-              setMenuOpen(false);
-              setRenameOpen(true);
+            onSelect={(event) => {
+              event.preventDefault();
+              openDialogFromMenu(() => setRenameOpen(true));
             }}
           >
-            <Pencil size={13} strokeWidth={1.9} />
+            <Pencil aria-hidden="true" />
             重命名当前画板
           </DropdownMenuItem>
         </DropdownMenuContent>

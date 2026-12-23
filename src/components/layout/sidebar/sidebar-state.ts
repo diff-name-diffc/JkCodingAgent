@@ -64,7 +64,7 @@ export function groupSessionsByCategory(
     groups.push({
       id: UNCATEGORIZED_CATEGORY,
       label: UNCATEGORIZED_LABEL,
-      color: "var(--text-muted)",
+      color: "var(--muted-foreground)",
       icon: "Inbox",
       total: uncategorizedSessions.length,
       sessions: uncategorizedSessions,

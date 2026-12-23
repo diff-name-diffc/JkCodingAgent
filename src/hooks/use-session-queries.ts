@@ -41,7 +41,7 @@ export function summaryToChatSession(t: KernelThreadSummary): ChatSession {
   };
 }
 
-export function summaryToProjectSession(t: KernelThreadSummary): ProjectSession {
+function summaryToProjectSession(t: KernelThreadSummary): ProjectSession {
   return {
     id: t.threadId,
     projectId: t.projectId ?? "",

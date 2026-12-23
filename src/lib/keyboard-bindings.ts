@@ -81,8 +81,7 @@ export const CODE_EDITOR_CONTAINER_SELECTOR = ".monaco-editor";
  * Radix 打开态弹层的 DOM 锚点（UI-23b Escape 让路与 UI-23 遗留 Mod 让路共用
  * 单一出处）：Dialog/AlertDialog Content 带 role=dialog/alertdialog + data-state，
  * DropdownMenu 带 role=menu，Select 带 role=listbox。Popover（非 modal）同样命中
- * ——与 Escape 让路既有副作用范围一致，保守可接受。自研覆盖层（命令面板等）
- * 无 data-state 不命中，走 overlay-stack 的 hasOpenOverlay 路径。
+ * ——与 Escape 让路既有副作用范围一致，保守可接受。命令面板等已迁移至 Radix Dialog，同样通过 data-state 命中。
  */
 export const RADIX_MODAL_OPEN_SELECTOR =
   '[role="dialog"][data-state="open"],[role="alertdialog"][data-state="open"],[role="menu"][data-state="open"],[role="listbox"][data-state="open"]';
@@ -183,8 +182,8 @@ export function shouldSkipBinding(
   // 输入目标内不劫持裸键（保留既有豁免语义）。
   if (!binding.mod && isTypingTarget(target)) return true;
   // Radix 弹层打开时 Mod 组合键跨栈让路（UI-23 遗留）：设置 Dialog/Sheet/下拉/
-  // Select 压在工作区上时，Mod+K/1..4/J/Shift+A 不应穿透触发底层动作。裸键
-  // （含 Escape）不走此判定——Escape 由 handler 内 hasOpenOverlay + 同锚点让路。
+  // Select 压在工作区上时，Mod+K/1..4/J 等组合键不应穿透触发底层动作。Escape
+  // 由各弹层自身的关闭处理接管，不在全局快捷键中拦截。
   if (binding.mod && isRadixModalOpen()) return true;
   return false;
 }

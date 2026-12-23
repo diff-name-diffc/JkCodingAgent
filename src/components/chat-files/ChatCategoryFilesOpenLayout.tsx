@@ -14,6 +14,7 @@ import { useChatWorkspaceOverviewQuery } from "../../hooks/use-chat-workspace-ov
 import { isMacPlatform } from "../../lib/keyboard-bindings";
 import { useChatFilesStore } from "../../stores/chat-files-store";
 import { useUIStore } from "../../stores/ui-store";
+import { cn } from "../../lib/cn";
 import { AppLayout, type AppLayoutProps } from "../layout/app-layout";
 import { Button } from "../ui/button";
 import { FileExplorer } from "../FileExplorer";
@@ -46,7 +47,6 @@ export interface ChatCategoryFilesOpenLayoutProps extends AppLayoutProps {
   sessionId: string;
 }
 
-/** 树区空/加载/错误态的统一版式：居中留白 + 小图标 + 一句说明（可带操作）。 */
 function FilesPlaceholder({
   icon,
   text,
@@ -57,15 +57,14 @@ function FilesPlaceholder({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="ai-chat-files-empty">
-      {icon}
-      <p className="ai-chat-files-empty-text">{text}</p>
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 py-8 text-center text-xs leading-5 text-muted-foreground">
+      <div className="text-muted-foreground">{icon}</div>
+      <p className="max-w-52 text-pretty">{text}</p>
       {action}
     </div>
   );
 }
 
-/** 键盘复制/粘贴提示的 Mod 键写法（macOS 用 ⌘，其余 Ctrl+）。 */
 const MOD_KEY = isMacPlatform() ? "⌘" : "Ctrl+";
 
 export function ChatCategoryFilesOpenLayout({
@@ -120,8 +119,6 @@ export function ChatCategoryFilesOpenLayout({
   const showPreview = previewVisible && tabs.length > 0;
   const categoryName = category?.name ?? categoryId;
 
-  // 前端没有 home 来源（path 插件未授权 home_dir），从会话临时目录的
-  // `~/.jkcodingagent/…` 结构反推，用于把绝对路径缩成 `~/…`。
   const homeDir = React.useMemo(
     () => inferHomeDir([overviewQuery.data?.sessionDir, ...roots.map((root) => root.path)]),
     [overviewQuery.data?.sessionDir, roots],
@@ -131,10 +128,6 @@ export function ChatCategoryFilesOpenLayout({
     [homeDir, selectedRoot],
   );
 
-  // 唯一的刷新入口：目录信息（是否失效/是否已创建）与文件树一起刷新。
-  // 树侧不再用 key 重挂载（那会把展开态清空），改为递增 refreshSignal ——
-  // FileExplorer 收到信号后调自身 refresh()，它会按已展开节点递归重读，
-  // 展开态与选中态都原样保留。
   const [treeReloadToken, setTreeReloadToken] = React.useState(0);
   const refetchOverview = overviewQuery.refetch;
   const refreshAll = React.useCallback(() => {
@@ -149,7 +142,7 @@ export function ChatCategoryFilesOpenLayout({
     !selectedRootIsMissingSessionDir;
 
   const sidebar = sidebarCollapsed ? (
-    <div className="ai-sidebar-panel ai-sidebar-rail flex h-full w-full flex-col items-center gap-2 py-3">
+    <div className="flex h-full w-full flex-col items-center py-3">
       <Button
         variant="ghost"
         size="icon"
@@ -157,28 +150,32 @@ export function ChatCategoryFilesOpenLayout({
         title="展开文件侧栏"
         onClick={toggleSidebar}
       >
-        <PanelLeftOpen className="h-4 w-4" />
+        <PanelLeftOpen className="size-4" aria-hidden="true" />
       </Button>
     </div>
   ) : (
-    <div className="ai-chat-files-inline-sidebar">
-      <header className="ai-chat-files-header">
-        <div className="ai-chat-files-head-main">
-          <FolderOpen className="ai-chat-files-head-icon" size={15} aria-hidden="true" />
-          <span className="ai-chat-files-head-title">文件</span>
-          <span className="ai-chat-files-head-chip" title={`分类 · ${categoryName}`}>
+    <div className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-sidebar text-foreground-secondary">
+      <header className="flex min-h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <FolderOpen className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+          <span className="shrink-0 text-xs font-semibold text-foreground">文件</span>
+          <span
+            className="min-w-0 truncate rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
+            title={`分类 · ${categoryName}`}
+          >
             {categoryName}
           </span>
         </div>
-        <button
+        <Button
           type="button"
-          className="ai-chat-files-icon-button"
-          title="关闭文件侧栏"
+          variant="ghost"
+          size="icon-sm"
           aria-label="关闭文件侧栏"
+          title="关闭文件侧栏"
           onClick={closeChatFiles}
         >
-          <X size={14} aria-hidden="true" />
-        </button>
+          <X aria-hidden="true" />
+        </Button>
       </header>
 
       <ChatFilesDirectoryNav
@@ -190,81 +187,70 @@ export function ChatCategoryFilesOpenLayout({
         onSelectSession={setSelectedSessionId}
         sessionDirExists={overviewQuery.data?.sessionDirExists ?? false}
         loading={overviewQuery.isLoading}
-        homeDir={homeDir}
       />
 
-      <div className="ai-chat-files-tree">
-        <div className="ai-chat-files-tree-head" title={selectedRoot ?? undefined}>
-          <Folder className="ai-chat-files-tree-head-icon" size={13} aria-hidden="true" />
-          {/* 当前根只以「路径条」出现（父目录 muted + 末段稍强）：名称在位置列表
-              已有强调，这里再放一个标题会变成紧邻的重复信息。 */}
-          <span className="ai-chat-files-tree-crumb">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div
+          className="flex min-h-8 shrink-0 items-center gap-1.5 border-b border-border-subtle pl-2.5 pr-1"
+          title={selectedRoot ?? undefined}
+        >
+          <Folder className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+          <span className="flex min-w-0 flex-1 items-baseline font-mono text-[10px]">
             {crumb ? (
               <>
                 {crumb.parent && (
-                  <span className="ai-chat-files-tree-crumb-path">{crumb.parent}/</span>
+                  <span className="min-w-0 shrink overflow-hidden truncate text-muted-foreground">
+                    {crumb.parent}/
+                  </span>
                 )}
-                <span className="ai-chat-files-tree-crumb-name">{crumb.name}</span>
+                <span className="max-w-[62%] shrink-0 overflow-hidden truncate font-medium text-foreground">
+                  {crumb.name}
+                </span>
               </>
             ) : (
-              <span className="ai-chat-files-tree-crumb-name">未选择位置</span>
+              <span className="truncate text-muted-foreground">未选择位置</span>
             )}
           </span>
-          <button
+          <Button
             type="button"
-            className="ai-chat-files-icon-button ai-chat-files-tree-refresh"
+            variant="ghost"
+            size="icon-sm"
+            className="size-6"
             title="刷新目录与文件树"
             aria-label="刷新目录与文件树"
             onClick={refreshAll}
           >
             <RefreshCw
-              size={13}
-              className={overviewQuery.isFetching ? "animate-spin" : undefined}
+              className={cn("size-3", overviewQuery.isFetching && "animate-spin")}
               aria-hidden="true"
             />
-          </button>
+          </Button>
         </div>
 
-        <div className="ai-chat-files-tree-body">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {overviewQuery.isLoading ? (
             <FilesPlaceholder
-              icon={
-                <Loader2
-                  className="ai-chat-files-empty-icon animate-spin"
-                  size={18}
-                  aria-hidden="true"
-                />
-              }
+              icon={<Loader2 className="size-4 animate-spin text-primary" aria-hidden="true" />}
               text="正在读取目录…"
             />
           ) : overviewQuery.isError ? (
             <FilesPlaceholder
-              icon={
-                <AlertTriangle
-                  className="ai-chat-files-empty-icon is-danger"
-                  size={18}
-                  aria-hidden="true"
-                />
-              }
+              icon={<AlertTriangle className="size-4 text-destructive" aria-hidden="true" />}
               text={`目录读取失败：${String(overviewQuery.error)}`}
               action={
-                <button type="button" className="ai-chat-files-empty-action" onClick={refreshAll}>
+                <Button type="button" variant="outline" size="sm" onClick={refreshAll}>
                   重新读取
-                </button>
+                </Button>
               }
             />
           ) : !selectedRoot ? (
             <FilesPlaceholder
-              icon={
-                <FolderOpen className="ai-chat-files-empty-icon" size={18} aria-hidden="true" />
-              }
+              icon={<FolderOpen className="size-4" aria-hidden="true" />}
               text="暂无可用位置；绑定共享工程目录后即可浏览文件。"
             />
           ) : selectedRootIsMissingSessionDir ? (
             <FilesPlaceholder
-              icon={
-                <FolderClock className="ai-chat-files-empty-icon" size={18} aria-hidden="true" />
-              }
+              icon={<FolderClock className="size-4" aria-hidden="true" />}
               text="会话临时目录尚未创建；发送首条消息后会随运行自动生成。"
             />
           ) : (
@@ -289,13 +275,11 @@ export function ChatCategoryFilesOpenLayout({
 
         {showTree && (
           <div
-            className="ai-chat-files-hintbar"
+            className="flex min-h-6 shrink-0 items-center justify-center gap-1.5 border-t border-border-subtle px-2 text-[10px] text-muted-foreground"
             title="选中文件后复制，可直接粘贴到访达或其它应用；粘贴会把剪贴板文件复制进选中目录"
           >
             <span>{MOD_KEY}C 复制</span>
-            <span className="ai-chat-files-hintbar-sep" aria-hidden="true">
-              ·
-            </span>
+            <span aria-hidden="true">·</span>
             <span>{MOD_KEY}V 粘贴</span>
           </div>
         )}
@@ -309,14 +293,15 @@ export function ChatCategoryFilesOpenLayout({
       sidebar={sidebar}
       chatHeader={showPreview ? undefined : layoutProps.chatHeader}
       chatFooter={showPreview ? undefined : layoutProps.chatFooter}
-      artifactPanel={showPreview ? undefined : layoutProps.artifactPanel}
     >
       {!showPreview && layoutProps.children}
       {tabs.length > 0 && (
         <section
           key="chat-file-viewer"
-          className="ai-chat-files-inline-viewer"
-          style={{ display: showPreview ? "flex" : "none" }}
+          className={cn(
+            "min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden bg-background",
+            showPreview ? "flex" : "hidden",
+          )}
           aria-label="分类文件预览与编辑"
         >
           <FileViewer

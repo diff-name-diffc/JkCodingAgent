@@ -117,12 +117,8 @@ describe("共享浏览器预览事件通道", () => {
   });
 
   it("帧与错误按会话/执行分发，冻结后迟到帧不更新旧轨迹", async () => {
-    const {
-      observeBrowserPreview,
-      freezeBrowserPreview,
-      getBrowserPreviewFrame,
-      clearBrowserPreviewSession,
-    } = await import("./browser-preview-channel");
+    const { observeBrowserPreview, freezeBrowserPreview, getBrowserPreviewFrame } =
+      await import("./browser-preview-channel");
     const scoped = {
       scope: { sessionId: "session-a", toolCallId: "call-a" },
       onFrame: vi.fn(),
@@ -158,7 +154,5 @@ describe("共享浏览器预览事件通道", () => {
     });
     expect(scoped.onError).not.toHaveBeenCalled();
     expect(general.onError).toHaveBeenCalledExactlyOnceWith("截图超时");
-    clearBrowserPreviewSession("session-a");
-    expect(getBrowserPreviewFrame(scoped.scope)).toBe(null);
   });
 });

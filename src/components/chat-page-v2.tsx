@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Gauge, Minimize2, SendHorizonal, X } from "lucide-react";
-import type { ImageSegment, McpStatus, OpenSettingsOptions } from "../types";
+import { Gauge, Minimize2, X } from "lucide-react";
+import type { ImageSegment, McpStatus } from "../types";
 import {
   cancelKernelPendingInput,
   cancelKernelTurn,
@@ -57,7 +57,6 @@ export interface ChatPageV2Props {
   projectName?: string | null;
   mcpStatus?: McpStatus | null;
   mcpChecking?: boolean;
-  onOpenSettings: (options?: OpenSettingsOptions) => void;
   onOpenMcpStatus?: () => void;
   onClosePanel?: () => void;
   embedded?: boolean;
@@ -73,7 +72,6 @@ export function ChatPageV2({
   projectName = null,
   mcpStatus = null,
   mcpChecking = false,
-  onOpenSettings,
   onOpenMcpStatus,
   onClosePanel,
   embedded = false,
@@ -132,14 +130,9 @@ export function ChatPageV2({
   );
   const setAutoApprove = useKernelThreadStore((s) => s.setAutoApprove);
   const handleToggleAutoApprove = useCallback(() => {
-    if (!activeSessionId) {
-      toast.warning("请先选择或创建会话，再开启免审。");
-      return;
-    }
-    setAutoApprove(activeSessionId, !autoApprove);
+    if (activeSessionId) setAutoApprove(activeSessionId, !autoApprove);
   }, [activeSessionId, autoApprove, setAutoApprove]);
   const isSessionRunning = Boolean(threadState?.running);
-  const hasBlocks = (threadState?.blocks.length ?? 0) > 0;
   const pendingSteers = useMemo(
     () => threadState?.pendingSteers ?? [],
     [threadState?.pendingSteers],
@@ -308,72 +301,77 @@ export function ChatPageV2({
     const cap = contextReport.contextWindowTokens ?? 0;
     const pct = cap > 0 ? Math.min(100, Math.max(1, Math.round((used / cap) * 100))) : null;
     return (
-      <div className="ai-composer-stats">
+      <div className="flex min-w-0 items-center gap-2">
         <span
-          className="ai-composer-stat"
+          className="inline-flex min-w-0 items-center gap-1.5 truncate tabular-nums text-muted-foreground"
           title={`当前上下文 ${used.toLocaleString()} tokens${cap > 0 ? ` / ${cap.toLocaleString()}` : ""}`}
         >
-          <Gauge size={11} strokeWidth={2} aria-hidden="true" />
-          上下文 {formatTokenAxis(used)}
-          {cap > 0 ? ` / ${formatTokenAxis(cap)} (${pct}%)` : ""}
+          <Gauge className="size-3 shrink-0" aria-hidden="true" />
+          <span>
+            上下文 {formatTokenAxis(used)}
+            {cap > 0 ? ` / ${formatTokenAxis(cap)} (${pct}%)` : ""}
+          </span>
         </span>
+        {pct !== null && (
+          <span
+            className="hidden h-1 w-12 shrink-0 overflow-hidden rounded-full bg-muted @sm:block"
+            role="progressbar"
+            aria-label="上下文占用比例"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+          >
+            <span
+              className={`block h-full rounded-full ${pct >= 85 ? "bg-destructive" : pct >= 70 ? "bg-warning" : "bg-primary"}`}
+              style={{ width: `${pct}%` }}
+            />
+          </span>
+        )}
         {!isRunning && (
-          <button
+          <Button
             type="button"
-            className="ai-composer-stat cursor-pointer hover:text-foreground"
+            variant="ghost"
+            size="sm"
+            className="h-6 shrink-0 px-1.5 text-[11px] font-normal text-muted-foreground"
             onClick={() => void handleCompact()}
             title="调用内核 CompactThread 压缩上下文"
           >
-            <Minimize2 size={11} strokeWidth={2} aria-hidden="true" />
+            <Minimize2 className="size-3" aria-hidden="true" />
             压缩
-          </button>
+          </Button>
         )}
       </div>
     );
   }, [activeSessionId, contextReport, handleCompact, isRunning]);
 
   const composerTopBar = useMemo(() => {
-    if (!activeSessionId || (!pendingSteers.length && !(isSessionRunning && input.trim()))) {
-      return undefined;
-    }
+    if (!activeSessionId || pendingSteers.length === 0) return undefined;
     return (
-      <div className="ai-chat-column flex flex-wrap items-center gap-1.5 pb-1.5">
+      <div className="mx-auto mb-1.5 flex w-full max-w-[880px] flex-wrap items-center gap-1.5">
         {pendingSteers.map((steer, idx) => {
           const reqId = steer.origin?.requestId;
           return (
             <span
               key={reqId ?? idx}
-              className="inline-flex max-w-xs items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[11px] text-primary"
+              className="inline-flex max-w-full items-center gap-1 rounded-md border border-primary-border bg-primary-subtle px-2 py-1 text-[11px] text-primary"
             >
-              <span className="truncate">纠偏：{steer.text}</span>
+              <span className="truncate">待注入纠偏：{steer.text}</span>
               {reqId && (
                 <button
                   type="button"
-                  aria-label="撤回纠偏"
-                  className="hover:opacity-70"
+                  aria-label="撤回该条纠偏"
+                  className="flex size-5 shrink-0 items-center justify-center rounded text-primary hover:bg-primary-soft"
                   onClick={() => void cancelKernelPendingInput(activeSessionId, reqId)}
                 >
-                  <X className="h-3 w-3" />
+                  <X className="size-3" aria-hidden="true" />
                 </button>
               )}
             </span>
           );
         })}
-        {isSessionRunning && input.trim() && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="ml-auto h-6 gap-1 px-2 text-[11px]"
-            onClick={() => void handleSteer()}
-          >
-            <SendHorizonal className="h-3 w-3" aria-hidden />
-            纠偏当前轮
-          </Button>
-        )}
       </div>
     );
-  }, [activeSessionId, handleSteer, input, isSessionRunning, pendingSteers]);
+  }, [activeSessionId, pendingSteers]);
 
   const chatHeader = !isPlainChat ? (
     <ProjectChatHeader
@@ -382,26 +380,20 @@ export function ChatPageV2({
       branchName={currentBranch}
       isLoading={isSessionRunning}
       isStopping={isStopping}
-      hasMessages={hasBlocks}
       mcpStatus={mcpStatus}
       mcpChecking={mcpChecking}
       onOpenMcpStatus={onOpenMcpStatus}
-      onClearMessages={() => toast.warning("内核线程历史不可清空，可新建会话或删除当前会话。")}
-      onOpenSettings={onOpenSettings}
       onClosePanel={onClosePanel}
     />
   ) : embedded ? undefined : (
     <PlainChatHeader
-      title={needsCategoryChoice ? "开始新对话" : chatSessions.activeTitle}
+      title={needsCategoryChoice ? "新对话" : chatSessions.activeTitle}
       category={chatSessions.activeCategory}
       isLoading={isSessionRunning}
       isStopping={isStopping}
-      hasMessages={hasBlocks}
       mcpStatus={mcpStatus}
       mcpChecking={mcpChecking}
       onOpenMcpStatus={onOpenMcpStatus}
-      onClearMessages={() => toast.warning("内核线程历史不可清空，可新建会话或删除当前会话。")}
-      onOpenSettings={onOpenSettings}
     />
   );
 
@@ -426,7 +418,6 @@ export function ChatPageV2({
           onDeleteSession={isPlainChat && !embedded ? chatSessions.deleteChatSession : undefined}
           searchValue={chatSessions.search}
           onSearchChange={chatSessions.setSearch}
-          onOpenSettings={onOpenSettings}
           onCreateCategory={isPlainChat && !embedded ? chatSessions.createChatCategory : undefined}
           onRenameCategory={isPlainChat && !embedded ? chatSessions.renameChatCategory : undefined}
           onDeleteCategory={isPlainChat && !embedded ? chatSessions.deleteChatCategory : undefined}
@@ -436,13 +427,15 @@ export function ChatPageV2({
           composerMode={composerMode}
           onSend={handleSend}
           onStop={handleStop}
+          onSteer={() => void handleSteer()}
+          composerDisabled={needsCategoryChoice && !activeSessionId}
           isStopping={isStopping}
           attachments={attachedImages}
           onAttachImages={handleAttachImages}
           onAttachFiles={isPlainChat ? handleAttachFiles : undefined}
           onRemoveAttachment={handleRemoveAttachment}
           autoApprove={autoApprove}
-          onToggleAutoApprove={handleToggleAutoApprove}
+          onToggleAutoApprove={activeSessionId ? handleToggleAutoApprove : undefined}
           composerTopBar={composerTopBar}
           statsBar={statsBar}
           pythonRunRecords={pythonRuns.records}
@@ -461,7 +454,7 @@ export function ChatPageV2({
               />
             ) : undefined
           }
-          composerPlaceholder={needsCategoryChoice ? "先选择分类，开始新对话…" : undefined}
+          composerPlaceholder={needsCategoryChoice ? "先选择上方分类或左侧会话…" : undefined}
         />
       </div>
       <ChatPageOverlays

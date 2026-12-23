@@ -8,25 +8,32 @@ import { ToolTimeoutsSection } from "./tools/ToolTimeoutsSection";
 
 type ToolsPageTab = "project" | "chat";
 
-/** 「工具」页：图片工具超时默认 + 项目业务工具 + 聊天分类工具配置（变更走自动保存管线）。 */
 export function ToolsPage() {
   const store = useAhaSettings();
   const [tab, setTab] = useState<ToolsPageTab>("chat");
 
   if (store.loading || !store.settings) {
-    return <div className="ai-settings-empty">加载中...</div>;
+    return (
+      <div className="py-10 text-center text-xs text-muted-foreground" role="status">
+        正在加载工具配置…
+      </div>
+    );
   }
 
   return (
-    <div className="ai-set-page">
+    <div className="space-y-6">
       <ToolTimeoutsSection />
+
       <Tabs value={tab} onValueChange={(value) => setTab(value as ToolsPageTab)}>
-        <TabsList className="ai-set-tabs-list">
-          <TabsTrigger value="chat" className="ai-set-subtab">
+        <TabsList className="flex h-auto w-fit flex-wrap gap-1 rounded-lg bg-muted p-1">
+          <TabsTrigger value="chat" className="h-7 px-3 text-xs data-[state=active]:font-semibold">
             聊天分类
           </TabsTrigger>
-          <TabsTrigger value="project" className="ai-set-subtab">
-            项目智能体
+          <TabsTrigger
+            value="project"
+            className="h-7 px-3 text-xs data-[state=active]:font-semibold"
+          >
+            项目助手
           </TabsTrigger>
         </TabsList>
       </Tabs>
@@ -39,6 +46,7 @@ export function ToolsPage() {
           <ToolsTab
             context="project"
             allowedTools={store.settings.project.allowedTools}
+            hideHeader
             onChange={(next) =>
               store.updateSettings((prev) => ({
                 ...prev,
@@ -58,7 +66,6 @@ export function ToolsPage() {
             onActiveCategoryChange={store.setActiveChatCategoryId}
             onReload={() => {
               store.reloadChatCategoryConfigs().catch((error) => {
-                // 重载失败沿用现有配置，仅提示。
                 console.error(error);
               });
             }}

@@ -20,48 +20,41 @@ function FileIcon({
   iconName?: string;
 }) {
   if (isDir) {
-    return <FileGlyph name={iconName ?? name} path={iconName ? undefined : path} isDir size={20} />;
+    return <FileGlyph name={iconName ?? name} path={iconName ? undefined : path} isDir size={16} />;
   }
-
-  return <FileGlyph name={name} path={path} extension={ext} size={20} />;
+  return <FileGlyph name={name} path={path} extension={ext} size={16} />;
 }
 
 export const FileExplorerTreeItem = memo(function FileExplorerTreeItem({
   node,
   depth,
   selected,
-  onNodeSelect,
-  onNodeToggle,
 }: {
   node: TreeNode;
   depth: number;
   selected: boolean;
-  onNodeSelect: (node: TreeNode) => void;
-  onNodeToggle: (path: string) => void;
 }) {
   const isSystemGroup = isSystemGroupNode(node);
 
   return (
     <div
-      onClick={() => {
-        // 目录也参与选中（⌘C 复制目录、⌘V 以该目录为落点），点击同时展开/收起。
-        onNodeSelect(node);
-        if (node.is_dir) {
-          onNodeToggle(node.path);
-        }
-      }}
       className={cn(
-        "ai-file-explorer-row",
-        selected && "is-selected",
-        isSystemGroup && "is-system-group",
+        "flex h-full w-full items-center gap-1.5 rounded-md pr-2 text-xs transition-colors",
+        selected
+          ? "bg-surface-selected text-foreground font-medium"
+          : "text-foreground-secondary group-hover:bg-muted group-hover:text-foreground",
+        isSystemGroup && "font-semibold text-foreground",
       )}
-      style={{
-        paddingLeft: 8 + depth * 14,
-      }}
+      style={{ paddingLeft: 6 + depth * 14 }}
       title={isSystemGroup ? node.name : node.path}
     >
-      <span className="ai-file-explorer-chevron">
-        {node.is_dir && (node.expanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />)}
+      <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
+        {node.is_dir &&
+          (node.expanded ? (
+            <ChevronDown className="size-3" aria-hidden="true" />
+          ) : (
+            <ChevronRight className="size-3" aria-hidden="true" />
+          ))}
       </span>
       <FileIcon
         name={node.name}
@@ -70,7 +63,7 @@ export const FileExplorerTreeItem = memo(function FileExplorerTreeItem({
         isDir={node.is_dir}
         iconName={node.iconName}
       />
-      <span className="ai-file-explorer-row-label">{node.name}</span>
+      <span className="min-w-0 flex-1 truncate">{node.name}</span>
     </div>
   );
 });

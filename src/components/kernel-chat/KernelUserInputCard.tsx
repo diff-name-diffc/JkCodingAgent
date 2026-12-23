@@ -69,7 +69,7 @@ export const KernelUserInputCard = memo(function KernelUserInputCard({
       ? block.options.find((opt) => opt.id === block.selectedOptionId)?.label
       : undefined;
     return (
-      <div className="pl-[60px]">
+      <div>
         <div className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1 truncate">{block.question}</span>
@@ -82,20 +82,20 @@ export const KernelUserInputCard = memo(function KernelUserInputCard({
   }
 
   return (
-    <div className="pl-[60px]">
+    <div>
       <div
         role="region"
         aria-label={isApproval ? "需要审批确认" : "需要补充信息"}
         className={cn(
           "rounded-lg border p-3.5 text-sm shadow-sm",
-          isApproval ? "border-amber-500/40 bg-amber-500/5" : "border-primary/40 bg-primary/5",
+          isApproval ? "border-warning/40 bg-warning/5" : "border-primary/40 bg-primary/5",
         )}
       >
         <div className="mb-2 flex items-center gap-2 text-xs font-medium text-foreground">
           {isApproval ? (
-            <AlertTriangle className="h-4 w-4 text-amber-500" aria-hidden />
+            <AlertTriangle className="size-4 text-warning" aria-hidden="true" />
           ) : (
-            <HelpCircle className="h-4 w-4 text-primary" aria-hidden />
+            <HelpCircle className="size-4 text-primary" aria-hidden="true" />
           )}
           <span>{isApproval ? "需要审批确认" : "等待你的回复"}</span>
           {remainingSec !== null && (
@@ -127,30 +127,30 @@ export const KernelUserInputCard = memo(function KernelUserInputCard({
           </div>
         )}
 
-        <div className="flex items-center gap-2">
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitText();
+          }}
+        >
           <Input
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder={block.options.length > 0 ? "或输入自定义回复…" : "输入回复…"}
             disabled={submitting}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void submitText();
-              }
-            }}
+            aria-label="回复内容"
           />
-          <Button
-            type="button"
-            size="sm"
-            disabled={submitting || !text.trim()}
-            onClick={() => void submitText()}
-          >
+          <Button type="submit" size="sm" disabled={submitting || !text.trim()}>
             提交
           </Button>
-        </div>
+        </form>
 
-        {error && <p className="m-0 mt-2 text-xs text-destructive">{error}</p>}
+        {error && (
+          <p role="alert" className="m-0 mt-2 text-xs text-destructive">
+            {error}
+          </p>
+        )}
       </div>
     </div>
   );

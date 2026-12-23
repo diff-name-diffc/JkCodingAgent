@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import type { McpStatus, OpenSettingsOptions, Project } from "../../types";
+import type { McpStatus, Project } from "../../types";
 import type { useProjectPanels } from "../../hooks/useProjectPanels";
 import { splitDualPaneWidths, type WorkspaceBudget } from "./workspace-budget";
 import { nextSplitterValue, splitterKeyDelta } from "../../lib/splitter-step";
@@ -8,6 +8,7 @@ import { ErrorBoundary } from "../ErrorBoundary";
 import { MarkdownLinkProvider } from "../markdown/MarkdownLinkContext";
 import { ProjectWorkbench } from "./ProjectWorkspaceLayout";
 import { ProjectLazyPaneFallback } from "./ProjectLazyPaneFallback";
+import { Button } from "../ui/button";
 
 const FileViewer = lazy(() =>
   import("../FileViewer").then((module) => ({ default: module.FileViewer })),
@@ -32,7 +33,6 @@ interface ProjectWorkbenchContentProps {
   onSelectSession: (sessionId: string | null) => void;
   onOpenMarkdownLink: (url: string) => void | Promise<void>;
   onOpenMcpStatus: () => void;
-  onOpenSettings: (options?: OpenSettingsOptions) => void;
   /** 工作区是否可见（保活隐藏时为 false）：门控聊天侧常驻副作用与
    * 主区标签视图的快捷键/自适应响应。 */
   workspaceVisible: boolean;
@@ -55,7 +55,6 @@ export function ProjectWorkbenchContent({
   onSelectSession,
   onOpenMarkdownLink,
   onOpenMcpStatus,
-  onOpenSettings,
   workspaceVisible,
   budget,
   editorPaneRatio,
@@ -157,18 +156,8 @@ export function ProjectWorkbenchContent({
   const sessionPane = (
     <ErrorBoundary
       label="会话区"
-      fallback={(error, reset) => (
-        <div className="ai-error-boundary">
-          <div className="ai-error-boundary-icon">⚠</div>
-          <div className="ai-error-boundary-title">会话区渲染出错</div>
-          <div className="ai-error-boundary-message">{error.message || "未知错误"}</div>
-          <div className="ai-error-boundary-actions">
-            <button type="button" onClick={reset} className="ai-error-boundary-btn">
-              重试
-            </button>
-          </div>
-        </div>
-      )}
+      onClose={() => onSessionWorkbenchVisibleChange(false)}
+      closeLabel="关闭会话面板"
     >
       <Suspense fallback={<ProjectLazyPaneFallback label="会话加载中..." />}>
         {activeSessionId ? (
@@ -183,7 +172,6 @@ export function ProjectWorkbenchContent({
               mcpStatus={mcpStatus}
               mcpChecking={mcpChecking}
               onOpenMcpStatus={onOpenMcpStatus}
-              onOpenSettings={onOpenSettings}
               onClosePanel={() => onSessionWorkbenchVisibleChange(false)}
               embedded
               workspaceVisible={workspaceVisible}
@@ -197,31 +185,7 @@ export function ProjectWorkbenchContent({
   );
 
   const editorPane = (
-    <ErrorBoundary
-      label="编辑区"
-      fallback={(error, reset) => (
-        <div className="ai-error-boundary">
-          <div className="ai-error-boundary-icon">⚠</div>
-          <div className="ai-error-boundary-title">编辑区渲染出错</div>
-          <div className="ai-error-boundary-message">{error.message || "未知错误"}</div>
-          <div className="ai-error-boundary-actions">
-            <button type="button" onClick={reset} className="ai-error-boundary-btn">
-              重试
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                panels.clearFileAndDiff();
-                reset();
-              }}
-              className="ai-error-boundary-btn"
-            >
-              关闭编辑区
-            </button>
-          </div>
-        </div>
-      )}
-    >
+    <ErrorBoundary label="编辑区" onClose={() => panels.clearFileAndDiff()} closeLabel="关闭编辑区">
       <Suspense fallback={<ProjectLazyPaneFallback label="编辑器加载中..." />}>
         {panels.activeEditorTab?.kind === "browser" ? (
           /* 浏览器预览标签：内容跟随活动会话；关标签=隐藏面板不停进程。 */
@@ -279,30 +243,19 @@ export function ProjectWorkbenchContent({
   );
 
   const emptyPane = (
-    <div
-      className="flex min-h-0 min-w-0 items-center justify-center"
-      style={{ background: "var(--bg-panel)", color: "var(--text-muted)" }}
-    >
-      <div className="flex flex-col items-center gap-2.5 text-center">
-        <div className="text-sm" style={{ color: "var(--text-secondary)" }}>
-          当前没有打开的会话面板或文件预览
+    <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-background px-6 text-center">
+      <div className="flex flex-col items-center gap-4">
+        <p className="text-xs text-muted-foreground">当前没有打开的会话面板或文件预览</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button type="button" size="sm" onClick={() => onSessionWorkbenchVisibleChange(true)}>
+            打开会话面板
+          </Button>
+          {hasEditorContent && !showEditorPane && (
+            <Button type="button" size="sm" variant="outline" onClick={panels.showEditorWorkbench}>
+              恢复文件编辑器
+            </Button>
+          )}
         </div>
-        <button
-          type="button"
-          className="ai-error-boundary-btn"
-          onClick={() => onSessionWorkbenchVisibleChange(true)}
-        >
-          打开会话面板
-        </button>
-        {hasEditorContent && !showEditorPane && (
-          <button
-            type="button"
-            className="ai-error-boundary-btn"
-            onClick={panels.showEditorWorkbench}
-          >
-            恢复文件编辑器
-          </button>
-        )}
       </div>
     </div>
   );

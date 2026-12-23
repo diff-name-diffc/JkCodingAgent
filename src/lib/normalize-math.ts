@@ -187,7 +187,7 @@ export function normalizeMathCodeFences(content: string): string {
 /**
  * remark-math does not treat a single-line `$$…$$` as a math block; expand
  * those to the multi-line form. Shared by both markdown pipelines (chat
- * streamdown renderer and the legacy react-markdown renderer).
+ * Streamdown renderer).
  */
 export function normalizeSingleLineMathBlocks(content: string): string {
   let fenceMarker: string | null = null;

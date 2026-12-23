@@ -53,7 +53,7 @@ const SAFE_PROTOCOL = /^(?:https?:|irc?:|ircs?:|mailto:|xmpp:)$/i;
 
 /**
  * markdown URL 白名单变换：内部协议原样放行，其余沿用 react-markdown
- * `defaultUrlTransform` 的安全默认（协议在白名单或无协议的相对/片段地址
+ * 安全协议白名单默认（协议在白名单或无协议的相对/片段地址
  * 保留，其他清空）。不复用 react-markdown 的导出以避免把 react-markdown
  * 拖进 Streamdown（聊天气泡）的 chunk。
  */

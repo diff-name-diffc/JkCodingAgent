@@ -5,23 +5,23 @@ import {
   getPathDirectory,
   getRelativePathDisplay,
 } from "../../utils/filePaths";
+import { Badge, type BadgeProps } from "../ui/badge";
+import { Button } from "../ui/button";
 
-/** 文件 pane 的保存语义状态；idle 不渲染 pill。 */
 export type FileSaveStatus = "idle" | "saving" | "saved" | "error";
+type FileTone = "default" | "success" | "error" | "warning";
 
-export function FileStatusPill({
-  children,
-  tone = "default",
-}: {
-  children: ReactNode;
-  tone?: "default" | "success" | "error" | "warning";
-}) {
-  return <span className={`ai-file-status-pill is-${tone}`}>{children}</span>;
+function FileStatusPill({ children, tone = "default" }: { children: ReactNode; tone?: FileTone }) {
+  const variant: Record<FileTone, NonNullable<BadgeProps["variant"]>> = {
+    default: "outline",
+    success: "success",
+    error: "danger",
+    warning: "warning",
+  };
+  return <Badge variant={variant[tone]}>{children}</Badge>;
 }
 
-function savePillProps(
-  status: FileSaveStatus,
-): { label: string; tone: "default" | "success" | "error" | "warning" } | null {
+function savePillProps(status: FileSaveStatus): { label: string; tone: FileTone } | null {
   switch (status) {
     case "saving":
       return { label: "保存中", tone: "default" };
@@ -34,11 +34,6 @@ function savePillProps(
   }
 }
 
-/**
- * 文件 pane 统一路径工具行（UI-16）：左侧为相对目录路径（长路径中间折叠，
- * 可复制完整路径），右侧为保存状态与 Markdown 预览切换。文件名由标签条
- * 承担，此处不再重复展示。
- */
 export function FilePaneHeader({
   projectPath,
   filePath,
@@ -51,7 +46,6 @@ export function FilePaneHeader({
   projectPath: string;
   filePath: string;
   saveStatus?: FileSaveStatus;
-  /** 附加信息（图片 mime · 大小等）；空值不渲染。 */
   meta?: string | null;
   isMarkdown?: boolean;
   previewMode?: boolean;
@@ -62,9 +56,7 @@ export function FilePaneHeader({
 
   useEffect(
     () => () => {
-      if (copiedResetRef.current) {
-        clearTimeout(copiedResetRef.current);
-      }
+      if (copiedResetRef.current) clearTimeout(copiedResetRef.current);
     },
     [],
   );
@@ -72,45 +64,55 @@ export function FilePaneHeader({
   const handleCopyPath = useCallback(() => {
     navigator.clipboard.writeText(filePath).catch(() => undefined);
     setCopied(true);
-    if (copiedResetRef.current) {
-      clearTimeout(copiedResetRef.current);
-    }
-    copiedResetRef.current = setTimeout(() => setCopied(false), 1200);
+    if (copiedResetRef.current) clearTimeout(copiedResetRef.current);
+    copiedResetRef.current = setTimeout(() => setCopied(false), 1500);
   }, [filePath]);
 
   const relativeDir = getPathDirectory(getRelativePathDisplay(projectPath, filePath));
   const savePill = savePillProps(saveStatus);
 
   return (
-    <div className="ai-file-pane-header">
-      <div className="ai-file-path-line" title={filePath}>
+    <div className="flex min-h-10 items-center justify-between gap-3 border-b border-border-subtle bg-card px-3 py-1.5 text-xs">
+      <div className="flex min-w-0 items-center gap-1.5" title={filePath}>
         {relativeDir ? (
-          <span className="ai-file-path-dir">{collapseMiddlePath(relativeDir, 48)}</span>
-        ) : null}
-        <button
+          <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">
+            {collapseMiddlePath(relativeDir, 48)}
+          </span>
+        ) : (
+          <span className="text-[11px] text-muted-foreground">根目录</span>
+        )}
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           onClick={handleCopyPath}
-          title="复制完整路径"
-          aria-label="复制完整路径"
-          className="ai-file-path-copy"
+          aria-label={copied ? "已复制文件路径" : "复制完整路径"}
+          title={copied ? "已复制" : "复制完整路径"}
+          className="size-6"
         >
-          {copied ? <Check size={13} /> : <Copy size={13} />}
-        </button>
+          {copied ? (
+            <Check className="text-success" aria-hidden="true" />
+          ) : (
+            <Copy aria-hidden="true" />
+          )}
+        </Button>
       </div>
 
-      <div className="ai-file-pane-actions">
+      <div className="flex shrink-0 items-center gap-1.5">
         {meta ? <FileStatusPill>{meta}</FileStatusPill> : null}
         {savePill ? <FileStatusPill tone={savePill.tone}>{savePill.label}</FileStatusPill> : null}
         {isMarkdown && onTogglePreview ? (
-          <button
+          <Button
             type="button"
+            variant={previewMode ? "secondary" : "ghost"}
+            size="sm"
+            aria-pressed={previewMode}
             onClick={onTogglePreview}
-            title={previewMode ? "切换到编辑" : "切换到预览"}
-            className={previewMode ? "ai-file-preview-toggle is-active" : "ai-file-preview-toggle"}
+            className="h-7 px-2 text-xs"
           >
-            {previewMode ? <PencilLine size={13} /> : <Eye size={13} />}
+            {previewMode ? <PencilLine aria-hidden="true" /> : <Eye aria-hidden="true" />}
             {previewMode ? "编辑" : "预览"}
-          </button>
+          </Button>
         ) : null}
       </div>
     </div>

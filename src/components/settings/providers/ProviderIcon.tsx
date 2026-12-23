@@ -10,7 +10,6 @@ function hostnameOf(url: string): string {
   }
 }
 
-/** Provider 品牌图标：已知域名用内置 logo，其余用名称首字母头像。 */
 export function ProviderIcon({
   url,
   name,
@@ -23,22 +22,42 @@ export function ProviderIcon({
   const host = hostnameOf(url);
   if (host.includes("openai.com")) {
     return (
-      <img src={chatgptLogo} alt="" width={size} height={size} className="ai-set-provider-logo" />
+      <img
+        src={chatgptLogo}
+        alt=""
+        width={size}
+        height={size}
+        className="shrink-0 rounded-md object-contain"
+      />
     );
   }
   if (host.includes("anthropic.com")) {
     return (
-      <img src={claudeLogo} alt="" width={size} height={size} className="ai-set-provider-logo" />
+      <img
+        src={claudeLogo}
+        alt=""
+        width={size}
+        height={size}
+        className="shrink-0 rounded-md object-contain"
+      />
     );
   }
   const letter = (name.trim() || host.replace(/^www\./, "") || "?").trim().charAt(0).toUpperCase();
   if (letter === "?" && !name.trim() && !host) {
-    return <Server size={size} strokeWidth={1.5} className="ai-set-provider-fallback" />;
+    return (
+      <Server
+        className="shrink-0 text-muted-foreground"
+        size={size}
+        strokeWidth={1.5}
+        aria-hidden="true"
+      />
+    );
   }
   return (
     <span
-      className="ai-set-provider-letter"
-      style={{ width: size + 8, height: size + 8, fontSize: size * 0.6 }}
+      aria-hidden="true"
+      className="inline-flex shrink-0 items-center justify-center rounded-lg bg-primary-soft font-semibold text-primary"
+      style={{ width: size + 8, height: size + 8, fontSize: Math.round(size * 0.55) }}
     >
       {letter}
     </span>

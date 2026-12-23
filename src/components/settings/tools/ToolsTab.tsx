@@ -1,35 +1,30 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronDown, ChevronRight, RefreshCw, X } from "lucide-react";
-import type { AgentContext, AgentToolInfo, McpServerState, McpStatus } from "../../../types";
+import { ChevronDown, ChevronRight, RefreshCw, Search, X } from "lucide-react";
+import type { AgentContext, AgentToolInfo, McpStatus } from "../../../types";
 import { isMcpToolName } from "../../../lib/mcp-category-tools";
 import { Input } from "../../ui/input";
+import { Switch } from "../../ui/switch";
+import { Button } from "../../ui/button";
+import { Badge } from "../../ui/badge";
+import { StatusPill } from "../../detail/StatusPill";
+import { cn } from "../../../lib/cn";
 
 const SEARCH_DEBOUNCE_MS = 200;
 const GENERAL_GROUP = "通用";
-
-function mcpStateColor(state: McpServerState): string {
-  switch (state) {
-    case "disabled":
-      return "var(--text-hint)";
-    case "healthy":
-      return "var(--success)";
-    case "invalid_config":
-    case "connection_failed":
-      return "var(--danger)";
-    case "spawn_failed":
-      return "var(--warning)";
-  }
-}
 
 export function ToolsTab({
   context,
   allowedTools,
   onChange,
+  hideHeader = false,
+  title = "工具配置",
 }: {
   context: AgentContext;
   allowedTools: string[];
   onChange: (next: string[]) => void;
+  hideHeader?: boolean;
+  title?: string;
 }) {
   const isChat = context === "chat";
   const [availableTools, setAvailableTools] = useState<AgentToolInfo[]>([]);
@@ -43,6 +38,8 @@ export function ToolsTab({
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
   const [selectedOnly, setSelectedOnly] = useState(false);
+  const selectedOnlyId = useId();
+  const searchId = useId();
 
   // 搜索输入防抖，避免每次击键都重算过滤。
   useEffect(() => {
@@ -170,165 +167,226 @@ export function ToolsTab({
     return allowedTools.filter((name) => isMcpToolName(name) && !known.has(name));
   }, [isChat, mcpStatus, allowedTools]);
 
-  const builtinSection = (
-    <>
+  return (
+    <div className="space-y-5">
+      {!hideHeader && (
+        <div className="space-y-1.5">
+          <h4 className="m-0 text-xs font-semibold text-foreground">{title}</h4>
+          <p className="text-xs leading-5 text-muted-foreground">
+            {isChat
+              ? "普通工具未选择时使用默认工具集；MCP 工具仅在显式勾选后注入该分类聊天。服务器级启停在「MCP 服务器」页管理。"
+              : "选择当前智能体可使用的内置工具。未选择时使用默认工具集。"}
+          </p>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border-subtle bg-card p-3">
+        <div className="relative min-w-52 flex-1">
+          <label htmlFor={searchId} className="sr-only">
+            搜索工具
+          </label>
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            id={searchId}
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            placeholder="搜索工具（名称 / 描述）"
+            className="h-8 pl-8 text-xs"
+            spellCheck={false}
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Switch
+            id={selectedOnlyId}
+            checked={selectedOnly}
+            onCheckedChange={setSelectedOnly}
+            aria-label="仅看已选"
+          />
+          <label
+            htmlFor={selectedOnlyId}
+            className="cursor-pointer text-xs text-foreground-secondary"
+          >
+            仅看已选
+          </label>
+        </div>
+
+        {!isChat && (
+          <span className="text-xs text-muted-foreground">
+            {loadingTools ? "正在发现工具…" : `已发现 ${availableTools.length} 个工具`}
+          </span>
+        )}
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={refreshAll}
+          disabled={loadingTools || loadingMcp}
+        >
+          <RefreshCw
+            className={loadingTools || loadingMcp ? "animate-spin" : ""}
+            aria-hidden="true"
+          />
+          刷新工具
+        </Button>
+      </div>
+
+      {loadError && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          role="alert"
+        >
+          <span>工具列表加载失败：{loadError}</span>
+          <Button type="button" variant="outline" size="sm" onClick={refreshAll}>
+            重试
+          </Button>
+        </div>
+      )}
+
       {isChat && (
         <ToolSectionHeader
           title="普通工具"
           count={availableTools.length}
-          hint={loadingTools ? "正在发现工具..." : undefined}
+          hint={loadingTools ? "正在发现工具…" : undefined}
           collapsed={builtinCollapsed}
           onToggle={() => setBuiltinCollapsed((value) => !value)}
         />
       )}
       {!builtinCollapsed &&
         (groups.length === 0 ? (
-          <span className="ai-aha-hint">
+          <p className="rounded-lg border border-dashed border-border-subtle px-4 py-6 text-center text-xs text-muted-foreground">
             {availableTools.length === 0 ? "暂未发现可用工具" : "没有匹配的工具"}
-          </span>
+          </p>
         ) : (
-          <div className="ai-aha-tool-list">
+          <div className="space-y-3">
             {groups.map((group) => (
-              <div key={group.title} className="flex flex-col gap-1.5">
-                <div className="ai-aha-hint mt-1">
+              <section key={group.title} className="space-y-1.5">
+                <h4 className="m-0 text-[11px] font-medium text-muted-foreground">
                   {group.title} · {group.tools.length}
+                </h4>
+                <div className="space-y-1.5">
+                  {group.tools.map((tool) => (
+                    <ToolOptionRow
+                      key={tool.name}
+                      tool={tool}
+                      checked={selectedSet.has(tool.name)}
+                      onToggle={toggleTool}
+                    />
+                  ))}
                 </div>
-                {group.tools.map((tool) => (
-                  <ToolOptionRow
-                    key={tool.name}
-                    tool={tool}
-                    checked={selectedSet.has(tool.name)}
-                    onToggle={toggleTool}
-                  />
-                ))}
-              </div>
+              </section>
             ))}
           </div>
         ))}
-    </>
-  );
-
-  return (
-    <section className="ai-aha-section">
-      <div className="ai-aha-section-title">工具配置</div>
-      <div className="ai-aha-section-description">
-        {isChat
-          ? "选择该分类可使用的工具。普通工具未选择时使用默认工具集；MCP 工具仅在显式勾选后注入该分类的聊天，服务器级启停在「MCP 服务器」页管理。"
-          : "选择当前智能体可使用的内置工具。未选择时使用默认工具集。"}
-      </div>
-
-      <div className="ai-aha-action-row">
-        <Input
-          value={searchInput}
-          onChange={(event) => setSearchInput(event.target.value)}
-          placeholder="搜索工具（名称 / 描述）"
-          className="h-8 min-w-0 flex-1 text-xs"
-          spellCheck={false}
-        />
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={selectedOnly}
-            aria-label="仅看已选"
-            className={selectedOnly ? "ai-set-switch is-on" : "ai-set-switch"}
-            onClick={() => setSelectedOnly((value) => !value)}
-          >
-            <span className="ai-set-switch-thumb" />
-          </button>
-          <span className="ai-aha-hint">仅看已选</span>
-        </div>
-        {!isChat && (
-          <span className="ai-aha-hint">
-            {loadingTools ? "正在发现工具..." : `已发现 ${availableTools.length} 个工具`}
-            {loadError ? ` · ${loadError}` : ""}
-          </span>
-        )}
-        <button
-          type="button"
-          className="ai-aha-ghost-button"
-          onClick={refreshAll}
-          disabled={loadingTools || loadingMcp}
-        >
-          <RefreshCw size={13} />
-          刷新工具
-        </button>
-      </div>
-
-      {builtinSection}
 
       {isChat && (
-        <>
+        <div className="space-y-3 pt-2">
           <ToolSectionHeader
             title="MCP 工具"
             count={mcpToolTotal}
             hint={
               loadingMcp
-                ? "正在加载 MCP 清单..."
-                : mcpError
-                  ? mcpError
-                  : mcpStatus && mcpToolTotal === 0
-                    ? "全局未配置可用的 MCP 工具"
-                    : undefined
+                ? "正在加载 MCP 清单…"
+                : mcpStatus && mcpToolTotal === 0
+                  ? "全局未配置可用的 MCP 工具"
+                  : undefined
             }
             collapsed={mcpCollapsed}
             onToggle={() => setMcpCollapsed((value) => !value)}
           />
+
+          {!mcpCollapsed && mcpError && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+              role="alert"
+            >
+              <span>MCP 清单加载失败：{mcpError}</span>
+              <Button type="button" variant="outline" size="sm" onClick={refreshAll}>
+                重新检查
+              </Button>
+            </div>
+          )}
+
           {!mcpCollapsed && (
             <>
               {mcpGroups.length === 0 ? (
                 !loadingMcp &&
-                !mcpError &&
-                mcpToolTotal > 0 && <span className="ai-aha-hint">没有匹配的 MCP 工具</span>
+                !mcpError && (
+                  <p className="rounded-lg border border-dashed border-border-subtle px-4 py-6 text-center text-xs text-muted-foreground">
+                    {mcpToolTotal > 0 ? "没有匹配的 MCP 工具" : "暂无可勾选的 MCP 工具"}
+                  </p>
+                )
               ) : (
-                <div className="ai-aha-tool-list">
+                <div className="space-y-4">
                   {mcpGroups.map(({ server, tools }) => (
-                    <div key={server.name} className="flex flex-col gap-1.5">
-                      <div className="ai-aha-mcp-server-label">
-                        <span
-                          className="ai-aha-mcp-dot"
-                          style={{ background: mcpStateColor(server.state) }}
-                        />
-                        <span>{server.name}</span>
-                        <span>· {tools.length}</span>
-                        {server.state !== "healthy" && <span>（{server.summary}）</span>}
+                    <section key={server.name} className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusPill domain="mcp-server" status={server.state} />
+                        <h4 className="m-0 text-xs font-semibold text-foreground">{server.name}</h4>
+                        <span className="text-[11px] text-muted-foreground">
+                          · {tools.length} 个匹配工具
+                        </span>
+                        {server.state !== "healthy" && server.summary && (
+                          <span
+                            className="min-w-0 flex-1 truncate text-right text-[11px] text-muted-foreground"
+                            title={server.summary}
+                          >
+                            {server.summary}
+                          </span>
+                        )}
                       </div>
-                      {tools.map((tool) => (
-                        <ToolOptionRow
-                          key={tool.exposedName}
-                          tool={{ name: tool.exposedName, description: tool.description }}
-                          checked={selectedSet.has(tool.exposedName)}
-                          onToggle={toggleTool}
-                        />
-                      ))}
-                    </div>
+                      <div className="space-y-1.5">
+                        {tools.map((tool) => (
+                          <ToolOptionRow
+                            key={tool.exposedName}
+                            tool={{ name: tool.exposedName, description: tool.description }}
+                            checked={selectedSet.has(tool.exposedName)}
+                            onToggle={toggleTool}
+                          />
+                        ))}
+                      </div>
+                    </section>
                   ))}
                 </div>
               )}
+
               {staleMcpNames.length > 0 && (
-                <div className="ai-aha-tool-list mt-2">
-                  <div className="ai-aha-hint">已失效的 MCP 工具（服务器或工具已变更）</div>
+                <div className="space-y-2 rounded-xl border border-warning/30 bg-warning/5 p-3">
+                  <p className="text-xs font-medium text-warning">
+                    已失效的 MCP 工具（服务器或工具已变更）
+                  </p>
                   {staleMcpNames.map((name) => (
-                    <div key={name} className="ai-aha-mcp-stale-row">
-                      <span className="ai-aha-mcp-stale-name">{name}</span>
-                      <button
+                    <div
+                      key={name}
+                      className="flex items-center justify-between gap-3 rounded-md bg-card px-2.5 py-1.5"
+                    >
+                      <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground">
+                        {name}
+                      </code>
+                      <Button
                         type="button"
-                        className="ai-aha-ghost-button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 px-2 text-[11px] text-destructive"
                         title="从允许列表移除"
                         onClick={() => toggleTool(name)}
                       >
-                        <X size={12} />
+                        <X className="size-3" aria-hidden="true" />
                         移除
-                      </button>
+                      </Button>
                     </div>
                   ))}
                 </div>
               )}
             </>
           )}
-        </>
+        </div>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -346,11 +404,22 @@ function ToolSectionHeader({
   onToggle: () => void;
 }) {
   return (
-    <button type="button" className="ai-aha-tool-section-header" onClick={onToggle}>
-      {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-      <span>{title}</span>
-      <span className="ai-aha-tool-section-count">· {count}</span>
-      {hint && <span className="ai-aha-tool-section-hint">{hint}</span>}
+    <button
+      type="button"
+      className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-border-subtle bg-card px-3 text-left transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring"
+      onClick={onToggle}
+      aria-expanded={!collapsed}
+    >
+      {collapsed ? (
+        <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+      ) : (
+        <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+      )}
+      <span className="text-xs font-semibold text-foreground">{title}</span>
+      <Badge variant="neutral" className="tabular-nums">
+        {count}
+      </Badge>
+      {hint && <span className="ml-auto truncate text-[11px] text-muted-foreground">{hint}</span>}
     </button>
   );
 }
@@ -365,16 +434,25 @@ const ToolOptionRow = memo(function ToolOptionRow({
   onToggle: (name: string) => void;
 }) {
   return (
-    <label className={checked ? "ai-aha-tool-row is-selected" : "ai-aha-tool-row"}>
+    <label
+      className={cn(
+        "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors",
+        checked
+          ? "border-primary-border bg-primary-subtle/60"
+          : "border-border-subtle bg-card hover:bg-muted/50",
+      )}
+    >
       <input
         type="checkbox"
         checked={checked}
         onChange={() => onToggle(tool.name)}
-        className="ai-aha-tool-checkbox"
+        className="mt-0.5 size-3.5 shrink-0 rounded"
       />
-      <span className="ai-aha-tool-text">
-        <span className="ai-aha-tool-name">{tool.name}</span>
-        <span className="ai-aha-tool-description line-clamp-2">
+      <span className="min-w-0 flex-1">
+        <span className="block break-all font-mono text-xs font-medium text-foreground">
+          {tool.name}
+        </span>
+        <span className="mt-0.5 line-clamp-2 block text-[11px] leading-4 text-muted-foreground">
           {tool.description || "暂无描述"}
         </span>
       </span>

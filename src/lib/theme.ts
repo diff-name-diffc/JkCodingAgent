@@ -18,7 +18,7 @@ export function normalizeThemePreference(value: unknown): ThemePreference {
   return value === "light" || value === "dark" || value === "system" ? value : "system";
 }
 
-export function applyThemePreference(preference: ThemePreference): void {
+function applyThemePreference(preference: ThemePreference): void {
   const dark =
     preference === "dark" ||
     (preference === "system" && window.matchMedia(DARK_MODE_QUERY).matches);

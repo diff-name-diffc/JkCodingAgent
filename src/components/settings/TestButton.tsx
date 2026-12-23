@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
-import { Check, ChevronDown, Loader2, Zap } from "lucide-react";
+import { ChevronDown, Loader2, Zap } from "lucide-react";
+import { cn } from "../../lib/cn";
+import { Button } from "../ui/button";
+import { Badge } from "../ui/badge";
 
 type TestState =
   | { status: "idle" }
@@ -9,11 +12,6 @@ type TestState =
 
 export type TestResult = Extract<TestState, { status: "success" | "error" }> | null;
 
-/**
- * 「测试连接」按钮：idle / loading（spinner+禁用）/ 结果三态。
- * 成功在按钮旁显示绿勾 + 延迟毫秒数；失败显示红色错误摘要，点击可展开完整错误。
- * onTest 返回成功消息，抛出错误即视为失败；延迟由前端计时。
- */
 export function TestButton({
   onTest,
   disabled,
@@ -27,7 +25,6 @@ export function TestButton({
 }) {
   const [state, setState] = useState<TestState>({ status: "idle" });
   const [expanded, setExpanded] = useState(false);
-  // 防止竞态：只允许最后一次点击更新状态。
   const runRef = useRef(0);
 
   async function handleClick() {
@@ -56,52 +53,57 @@ export function TestButton({
   const testing = state.status === "testing";
 
   return (
-    <div className="ai-set-test">
-      <button
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
         type="button"
-        className="ai-set-ghost-button"
-        onClick={handleClick}
+        variant="outline"
+        size="sm"
+        onClick={() => void handleClick()}
         disabled={disabled || testing}
       >
         {testing ? (
-          <Loader2 size={16} strokeWidth={1.5} className="spin" />
+          <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
         ) : (
-          <Zap size={16} strokeWidth={1.5} />
+          <Zap aria-hidden="true" />
         )}
-        {testing ? "测试中..." : label}
-      </button>
+        {testing ? "测试中…" : label}
+      </Button>
+
       {state.status === "success" && (
-        <span className="ai-set-test-result is-success" title={state.message}>
-          <Check size={16} strokeWidth={1.5} />
-          {state.latencyMs}ms
-        </span>
+        <Badge variant="success" title={state.message} role="status">
+          {state.latencyMs} ms
+        </Badge>
       )}
+
       {state.status === "error" && (
-        <div className="ai-set-test-error-wrap">
+        <div className="w-full space-y-2 sm:w-auto sm:max-w-full sm:flex-1">
           <button
             type="button"
-            className="ai-set-test-result is-error"
+            className="flex max-w-full items-center gap-1.5 rounded-md bg-destructive/10 px-2.5 py-1 text-left text-xs text-destructive transition-colors hover:bg-destructive/15 focus-visible:outline-2 focus-visible:outline-ring"
             onClick={() => setExpanded((v) => !v)}
             title="点击展开完整错误"
+            aria-expanded={expanded}
           >
-            <span className="ai-set-test-error-summary">{summarizeError(state.message)}</span>
+            <span className="min-w-0 truncate">{summarizeError(state.message)}</span>
             <ChevronDown
-              size={14}
-              strokeWidth={1.5}
-              style={{
-                transform: expanded ? "rotate(180deg)" : "none",
-                transition: "transform var(--motion-fast) var(--motion-ease)",
-              }}
+              className={cn(
+                "size-3.5 shrink-0 transition-transform motion-reduce:transition-none",
+                expanded && "rotate-180",
+              )}
+              aria-hidden="true"
             />
           </button>
-          {expanded && <pre className="ai-set-test-error-detail">{state.message}</pre>}
+          {expanded && (
+            <pre className="chat-scroll m-0 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-destructive/25 bg-destructive/5 p-2.5 font-mono text-[11px] leading-4 text-destructive">
+              {state.message}
+            </pre>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-/** 错误摘要：取首行、截断，避免长 anyhow 错误链撑破布局。 */
 function summarizeError(message: string): string {
   const firstLine = message.split("\n").find((line) => line.trim()) ?? message;
   return firstLine.length > 60 ? `${firstLine.slice(0, 60)}…` : firstLine;

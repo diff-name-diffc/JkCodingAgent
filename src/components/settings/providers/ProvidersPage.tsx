@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Server } from "lucide-react";
 import { useAhaSettings } from "../use-aha-settings";
-import { EmptyState } from "../EmptyState";
+import { EmptyState } from "../../ui/empty-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
+import { Button } from "../../ui/button";
 import type { ModelCategory } from "../../../types";
 import { loadProviderPrefs, patchProviderPref, removeProviderPref } from "./provider-prefs";
 import {
@@ -52,15 +53,19 @@ export function ProvidersPage({ initialCategory }: { initialCategory?: ModelCate
   }
 
   if (store.loading || !store.settings) {
-    return <div className="ai-settings-empty">加载中...</div>;
+    return (
+      <div className="py-10 text-center text-xs text-muted-foreground" role="status">
+        加载中…
+      </div>
+    );
   }
 
   const settings = store.settings;
 
   return (
-    <div className="ai-set-page">
+    <div className="space-y-6">
       {/* 标题由设置外壳头部统一承担（UI-21 去重复标题），此处仅保留描述。 */}
-      <p className="ai-set-page-description">
+      <p className="text-xs leading-5 text-muted-foreground">
         按模型调用方式分类维护模型（各自独立的地址和密钥），然后在「模型用途」中为各功能选择模型。
       </p>
 
@@ -68,9 +73,16 @@ export function ProvidersPage({ initialCategory }: { initialCategory?: ModelCate
         value={activeCategory}
         onValueChange={(value) => setActiveCategory(value as ModelCategory)}
       >
-        <TabsList ref={tabsListRef} className="ai-set-tabs-list">
+        <TabsList
+          ref={tabsListRef}
+          className="mt-3 flex h-auto w-fit max-w-full flex-wrap justify-start gap-1 rounded-lg bg-muted p-1"
+        >
           {CATEGORY_DEFS.map((def) => (
-            <TabsTrigger key={def.category} value={def.category} className="ai-set-subtab">
+            <TabsTrigger
+              key={def.category}
+              value={def.category}
+              className="h-7 px-2.5 text-xs data-[state=active]:font-semibold"
+            >
               {def.label}
             </TabsTrigger>
           ))}
@@ -80,28 +92,31 @@ export function ProvidersPage({ initialCategory }: { initialCategory?: ModelCate
           const entries = entriesForCategory(settings.modelLibrary ?? [], def.category);
           return (
             <TabsContent key={def.category} value={def.category}>
-              <div className="ai-set-category">
-                <div className="ai-set-category-head">
-                  <p className="ai-set-category-description">{def.description}</p>
-                  <button
-                    type="button"
-                    className="ai-primary-button"
-                    onClick={() => handleAdd(def.category)}
-                  >
-                    <Plus size={16} strokeWidth={1.5} />
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
+                    {def.description}
+                  </p>
+                  <Button type="button" size="sm" onClick={() => handleAdd(def.category)}>
+                    <Plus aria-hidden="true" />
                     添加模型
-                  </button>
+                  </Button>
                 </div>
 
                 {entries.length === 0 ? (
                   <EmptyState
-                    icon={Server}
+                    className="rounded-xl border border-dashed border-border-subtle bg-card/60 py-8"
+                    icon={<Server />}
                     title={`还没有${def.label}。添加一个，即可在「模型用途」中绑定。`}
-                    actionLabel="添加模型"
-                    onAction={() => handleAdd(def.category)}
+                    headingLevel="h4"
+                    action={
+                      <Button type="button" size="sm" onClick={() => handleAdd(def.category)}>
+                        添加模型
+                      </Button>
+                    }
                   />
                 ) : (
-                  <div className="ai-set-provider-list">
+                  <div className="space-y-2.5">
                     {entries.map((entry) => (
                       <ModelEntryCard
                         key={entry.id}

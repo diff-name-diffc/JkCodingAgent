@@ -12,7 +12,7 @@ pnpm typecheck        # tsc 全量（与 build 解耦，CI 单独跑）
 pnpm build / lint / test
 pnpm format           # Prettier 写入（提交前必跑，CI 门禁 format:check；路径只含 src/）
 pnpm contract:check   # Tauri 命令双向契约（后端 invoke_handler! 注册 ↔ 前端 invoke 调用）
-pnpm styles:report    # .ai-* 与受管遗留类双向 fail-closed 报告（无引用定义/未定义引用均失败）
+pnpm styles:report    # 全量自定义 CSS 类 + 自定义属性双向 fail-closed 报告（基线恒 0）
 pnpm kernel:sync      # scripts/sync-kernel.sh：从内核仓库构建 release 并同步到 src-tauri/resources/kernel/
 pnpm tauri dev / tauri build   # 桌面应用（bundle 只出 .app，打包内置 tnbs-agent 与 parent-death-supervisor）
 pnpm app:install      # install-app.sh：同步内核 → 构建 → 退旧应用 → 覆盖安装 /Applications 并启动（--skip-kernel-pull 等参数见脚本）
@@ -65,15 +65,15 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 
 ### 前端 `src/`
 
-- `App.tsx` — 挂 WelcomePage / ProjectPage；全局主题同步与项目/线程缓存清理。主题权威 = 后端 `dispatcher_settings` JSON 中的 `theme`（`lib/theme.ts`）。
+- `App.tsx` — 挂 `WindowToolbar`（顶部拖拽栏与主题切换）/ `AppRail` / WelcomePage / ProjectPage，并作为全局设置弹窗 `AppSettingsDialog` 宿主（经 `stores/ui-store.ts` 的 `openAppSettings({ tab, providersCategory })` 打开并支持页内跳转标签）与命令面板入口；全局主题同步与项目/线程缓存清理。主题权威 = 后端 `dispatcher_settings` JSON 中的 `theme`（`lib/theme.ts`）。
 - `kernel/`（前端内核会话状态层）：
   - `thread-store.ts` — Zustand store + `kernel_*` invoke 封装与 `Channel<KernelStreamPacket>` 流订阅（`openKernelThread` / `submitKernelTurn` / `continueKernelTurn` / `compactKernelThread` / `cancelKernelTurn` / `steerKernelTurn` / `cancelKernelPendingInput` / `resolveKernelUserInput` 等）。
   - `chat-types.ts` / `chat-reducer.ts` / `step-projection.ts` / `chat-load.ts` — 线程视图模型、事件 reducer、步骤投影与历史加载。
-- `types/` — 契约类型子模块（`infrastructure` / `chat` / `kernel` / `ssh-terminal` / `architecture`），`types.ts` 统一再导出前四个；改结构先同步 Rust 序列化结构与前端 TS（新字段漏改 TS 会被静默丢弃）。
+- `types/` — 契约类型子模块（`infrastructure` / `chat` / `kernel` 由 `types.ts` 统一再导出，`architecture` 按领域路径直接引用）；改结构先同步 Rust 序列化结构与前端 TS（新字段漏改 TS 会被静默丢弃）。
 - `components/`：
   - `chat-page-v2.tsx` + `chat-page-v2/`（项目会话工作台与控制器 `useChatSessionController` 等；会话数据走 `hooks/use-session-queries.ts` 查询内核线程并监听 `kernel-thread-updated` / `kernel-threads-changed`）与 `chat/chat-shell.tsx`（普通聊天外壳，内嵌 `KernelMessageList`）。
   - `kernel-chat/` — 内核消息流组件（`KernelMessageList`、`KernelDraftMessage`、`KernelProcessGroup`、`KernelToolGroup`、`KernelSubagentCard`（内核原生 subagent 块）、`KernelUserInputCard`）。
-  - `chat/` — 输入框 `prompt-input`、Markdown 渲染 `markdown-renderer`、模型选择器、分类选择等共享聊天部件。
+  - `chat/` — 输入框 `prompt-input`、Markdown 渲染 `markdown-renderer`（全应用单一 Streamdown 管线，非聊天的文件预览/Python 解释经 `markdown/MarkdownRenderer.tsx` 懒加载复用）、模型选择器、分类选择等共享聊天部件。
   - `SessionPanel` / `layout/sidebar`（项目/普通聊天会话列表与分类分组）、`project/`（文件/diff/浏览器统一主区标签 `main-tabs.ts` + `hooks/useProjectPanels.ts`、工作台布局与空间预算 `workspace-budget.ts`）、`file-explorer/` + `file-viewer/`、`GitChanges` / `GitHistory`、`ShellTerminalPanel`、`BrowserPanel`、`shell/`。
   - `architecture/` — Excalidraw 画布（`ArchitectureView`、画板文件 `canvas-files.ts` / `use-canvas-document.ts`、快照 `canvas-snapshot.ts`、截图导出 `canvas-export.ts`）+ 架构助手聊天面板（`architecture/chat/`，`kind: "architecture"` 内核线程）。
   - `chat-files/` — 分类共享目录与会话临时目录浏览面板（纯逻辑 `chat-files-model.ts`，状态 `stores/chat-files-store.ts`）。
@@ -86,7 +86,7 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 - 提交前必格式化：Rust `cargo fmt`（`src-tauri/`）；前端 `pnpm format`（只格式化 `src/`，`scripts/` 改动需单独跑 `prettier` 或不手写对齐）。CI 另有 `cargo clippy --all-targets -- -D warnings`（必须零警告通过）与 `cargo fmt --check`。
 - TS 严格模式，避免 `any`，扩展 `types/`；Tauri 命令 `invoke<ReturnType>()`，参数名与 Rust camelCase 转换一致。
 - 全局 UI = Zustand、异步服务端状态 = React Query（`lib/query-client.ts`），不引入第二套状态库。
-- UI 原语用 Radix / `components/ui/`（非原生 `<select>`/`<dialog>`）；图标 `lucide-react`；图标按钮提供可访问名。
+- UI 原语用 Radix / `components/ui/`（`button`、`input`、`textarea`、`select`、`tabs`、`tooltip`、`dropdown-menu`、`dialog`、`sheet`、`badge`、`empty-state`、`switch`；禁止原生 `<select>`/`<dialog>`，`Button` 默认 `type="button"`）；空态统一用 `components/ui/empty-state`；设置页字段用 `settings/FieldLabel`、`Section`；图标 `lucide-react`；图标按钮提供可访问名，关键操作不得只在 hover 时可见，表单提交优先原生 `<form>`（注意 IME `isImeComposing` 顺序）。
 
 ### Rust / Tauri
 
@@ -99,11 +99,12 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 
 ### 样式
 
-- 优先级：`components/ui/` → Tailwind 工具类（`cn()` 合并）→ `.ai-*`（`@layer components`）。
-- 令牌在 `App.css`（亮/暗成对维护，不硬编码色值）；Tailwind v4 CSS-first，配置在 `styles/tailwind.css`（`@theme inline` / `@custom-variant dark`），不用 config js。
-- preflight 已禁用；未分层样式优先级高于一切工具类——全局/元素级 reset 只能进 `@layer base`。
-- 不新建业务 `.css`、不引入 CSS-in-JS；一次性样式行内 `style`。
-- 改动 DOM class 后必须跑 `pnpm styles:report`：不得留下无引用 `.ai-*` 定义，也不得引用 CSS 中未定义的 `.ai-*` 类；动态拼接 class 必须同步脚本 `DYNAMIC_AI_CLASS_VALUES` 枚举清单，不得靠上调基线绕过。
+- 优先级：一律使用 Tailwind 工具类（`cn()` 合并，`components/ui/` 原语封装变体）；业务组件不新增自定义 CSS class。
+- 仅保留少量领域/第三方作用域钩子类（均在 `@layer components`，分别为 Markdown 排版 `ai-streamdown`、书版表格 `ai-md-table(-scroll)`、公式复制闪烁 `ai-katex-copied`、细滚动条 `chat-scroll`、Radix 弹层进退场 `ui-dialog-overlay` / `ui-dialog-content` / `ui-sheet-content`）。
+- 令牌在 `App.css`（primitive `--p-*` → semantic `--background`/`--primary*`/`--foreground*`/`--border*` 等 → 少量组件令牌，亮/暗成对维护，CSS 不硬编码色值）；Tailwind v4 CSS-first，语义色映射在 `styles/tailwind.css` 的 `@theme inline`（如 `bg-primary`、`text-foreground-secondary`、`border-border-subtle`、`border-control-border`、`bg-bubble`），不用 config js。
+- preflight 已禁用；所有规则必须放进 `@layer base/components/utilities`，禁止未分层样式压过工具类（元素级 reset 只能进 `@layer base`）。
+- 不新建业务 `.css`、不引入 CSS-in-JS；一次性尺寸/棋盘格等用 inline `style`；动效在 `@media (prefers-reduced-motion: no-preference)` 中开启并保留 `motion-reduce:` 降级。
+- 改动 DOM class 或 CSS 自定义属性后必须跑 `pnpm styles:report`：两份样式文件（`src/styles/tailwind.css` 与 `src/App.css`）中的所有自定义 class 均不得无引用，也不得引用未定义的 `.ai-*` 类，不得留下不可达 CSS 自定义属性；检查排除注释与测试文件。自定义 class 优先用静态字符串或显式映射字面量；确需动态拼接时必须同步脚本 `DYNAMIC_AI_CLASS_VALUES` / `DYNAMIC_LEGACY_CLASS_VALUES` 枚举全部取值（枚举值也必须在 CSS 中存在），基线恒为 0。
 
 ### 性能与规模
 

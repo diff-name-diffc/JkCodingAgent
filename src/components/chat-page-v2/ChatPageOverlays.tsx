@@ -1,6 +1,6 @@
 import type { PythonCodeRunRecord, PythonCodeRunTarget } from "../../types";
 import { PythonRunDrawer } from "../dispatcher-chat/PythonRunDrawer";
-import { Sheet, SheetContent } from "../ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../ui/sheet";
 
 interface ChatPageOverlaysProps {
   pythonDrawerOpen: boolean;
@@ -13,10 +13,6 @@ interface ChatPageOverlaysProps {
   onClearPython: (target: PythonCodeRunTarget) => Promise<void>;
 }
 
-/**
- * 聊天页覆盖层。工作流已迁入主区标签（UI-13），不再从这里以 portal
- * 模态渲染；当前仅承载 Python 运行详情 Sheet（Radix，UI-09）。
- */
 export function ChatPageOverlays({
   pythonDrawerOpen,
   pythonTarget,
@@ -30,6 +26,10 @@ export function ChatPageOverlays({
   return (
     <Sheet open={pythonDrawerOpen} onOpenChange={(open) => !open && onClosePython()}>
       <SheetContent aria-label="Python 运行详情">
+        <SheetTitle className="sr-only">Python 运行详情</SheetTitle>
+        <SheetDescription className="sr-only">
+          查看 Python 代码块的运行状态、输出与教学解释
+        </SheetDescription>
         <PythonRunDrawer
           target={pythonTarget}
           record={pythonRecord}

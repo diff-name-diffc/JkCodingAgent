@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { Badge } from "../ui/badge";
 import { LargeFileVirtualLine } from "./LargeFileVirtualLine";
 import { LARGE_FILE_LINE_HEIGHT, type FileMeta } from "./large-file-types";
 import { useLargeFileViewport } from "./useLargeFileViewport";
@@ -40,23 +41,25 @@ export function LargeFileViewer({
   );
 
   return (
-    <div className="ai-large-file-viewer">
-      <div className="ai-large-file-statusbar">
-        <span>只读</span>
-        <span>{sizeLabel}</span>
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-background">
+      <div className="flex h-8 shrink-0 items-center gap-2.5 border-b border-border-subtle bg-muted/35 px-3 text-[11px] text-muted-foreground">
+        <Badge variant="outline" className="px-1.5 text-[10px]">
+          只读
+        </Badge>
+        <span className="tabular-nums">{sizeLabel}</span>
         <span>·</span>
-        <span>{viewport.totalLines.toLocaleString()} 行</span>
+        <span className="tabular-nums">{viewport.totalLines.toLocaleString()} 行</span>
       </div>
 
       <div
         ref={viewport.containerRef}
         onScroll={viewport.handleScroll}
         tabIndex={-1}
-        className="ai-large-file-scroll chat-scroll"
+        className="chat-scroll relative min-h-0 flex-1 overflow-auto bg-background font-mono text-[13px] text-foreground"
         style={{ lineHeight: `${LARGE_FILE_LINE_HEIGHT}px` }}
       >
         <div
-          className="ai-large-file-content-area"
+          className="relative w-full"
           style={{ height: viewport.totalLines * LARGE_FILE_LINE_HEIGHT }}
         >
           {viewport.renderedLines.map(({ idx, text }) => (

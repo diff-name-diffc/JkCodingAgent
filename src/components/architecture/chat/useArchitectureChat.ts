@@ -34,7 +34,7 @@ export interface UseArchitectureChatResult {
   sendError: string | null;
   prefs: ArchitectureChatPrefs;
   updatePrefs: (patch: Partial<ArchitectureChatPrefs>) => void;
-  send: (text: string) => Promise<boolean>;
+  send: (text: string, modelLibraryId?: string) => Promise<boolean>;
   stop: () => Promise<void>;
   newConversation: () => void;
 }
@@ -113,7 +113,7 @@ export function useArchitectureChat({
   );
 
   const send = useCallback(
-    async (rawText: string): Promise<boolean> => {
+    async (rawText: string, modelLibraryIdOverride?: string): Promise<boolean> => {
       const text = rawText.trim();
       if (!text) return false;
       setSendError(null);
@@ -140,7 +140,7 @@ export function useArchitectureChat({
           text: finalText,
           imageIds,
           displayImages: imageIds.map((id) => `chat-image://${id}`),
-          modelLibraryId: currentPrefs.modelLibraryId ?? undefined,
+          modelLibraryId: modelLibraryIdOverride ?? currentPrefs.modelLibraryId ?? undefined,
         });
         return true;
       } catch (error) {

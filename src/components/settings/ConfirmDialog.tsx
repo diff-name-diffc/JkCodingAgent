@@ -1,11 +1,8 @@
-import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { useRef } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Button } from "../ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "../ui/dialog";
 
-/**
- * 删除/丢弃类操作的二次确认弹窗（AlertDialog 语义）。
- * description 必须说明影响范围，例如「删除后使用此服务商的 2 个用途将失效」。
- */
 export function ConfirmDialog({
   open,
   title,
@@ -26,36 +23,42 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
   return (
-    <DialogPrimitive.Root
+    <Dialog
       open={open}
       onOpenChange={(next) => {
         if (!next) onCancel();
       }}
     >
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="ai-set-confirm-overlay" />
-        <DialogPrimitive.Content
-          className="ai-set-confirm"
-          onOpenAutoFocus={(e) => e.preventDefault()}
-        >
-          <div className="ai-set-confirm-icon">
-            <TriangleAlert size={20} strokeWidth={1.5} />
+      <DialogContent
+        role="alertdialog"
+        className="w-[min(440px,calc(100vw-2rem))] gap-0"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          cancelRef.current?.focus();
+        }}
+      >
+        <div className="flex items-start gap-3 px-5 pb-4 pt-5">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
+            <TriangleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription className="leading-relaxed text-foreground-secondary">
+              {description}
+            </DialogDescription>
           </div>
-          <DialogPrimitive.Title className="ai-set-confirm-title">{title}</DialogPrimitive.Title>
-          <DialogPrimitive.Description className="ai-set-confirm-description">
-            {description}
-          </DialogPrimitive.Description>
-          <div className="ai-set-confirm-actions">
-            <Button variant="outline" size="sm" onClick={onCancel}>
-              {cancelLabel}
-            </Button>
-            <Button variant={danger ? "destructive" : "default"} size="sm" onClick={onConfirm}>
-              {confirmLabel}
-            </Button>
-          </div>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+        </div>
+        <DialogFooter>
+          <Button ref={cancelRef} variant="outline" size="sm" onClick={onCancel}>
+            {cancelLabel}
+          </Button>
+          <Button variant={danger ? "destructive" : "default"} size="sm" onClick={onConfirm}>
+            {confirmLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

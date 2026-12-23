@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 
-/** 画板命名/重命名输入弹窗（Enter 提交，Esc 关闭）。 */
 export function CanvasNameDialog({
   open,
   title,
@@ -17,51 +17,64 @@ export function CanvasNameDialog({
   onCancel: () => void;
 }) {
   const [name, setName] = useState(initialName);
+  const inputId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open) setName(initialName);
   }, [open, initialName]);
 
-  const submit = () => {
-    const trimmed = name.trim();
-    if (trimmed) onSubmit(trimmed);
-  };
-
   return (
-    <DialogPrimitive.Root
+    <Dialog
       open={open}
       onOpenChange={(next) => {
         if (!next) onCancel();
       }}
     >
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="ai-arch-dialog-overlay" />
-        <DialogPrimitive.Content
-          className="ai-arch-dialog"
-          onOpenAutoFocus={(event) => event.preventDefault()}
+      <DialogContent
+        showCloseButton
+        className="w-[min(400px,calc(100vw-2rem))]"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }}
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            const trimmed = name.trim();
+            if (trimmed) onSubmit(trimmed);
+          }}
+          className="flex min-h-0 flex-1 flex-col"
         >
-          <DialogPrimitive.Title className="ai-arch-dialog-title">{title}</DialogPrimitive.Title>
-          <input
-            className="ai-arch-dialog-input"
-            value={name}
-            autoFocus
-            maxLength={80}
-            placeholder="输入画板名称"
-            onChange={(event) => setName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") submit();
-            }}
-          />
-          <div className="ai-arch-dialog-actions">
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-1.5 px-5 py-4">
+            <label htmlFor={inputId} className="block text-xs font-medium text-foreground">
+              画板名称
+            </label>
+            <Input
+              id={inputId}
+              ref={inputRef}
+              required
+              value={name}
+              maxLength={80}
+              placeholder="输入画板名称"
+              onChange={(event) => setName(event.target.value)}
+            />
+          </div>
+          <DialogFooter>
             <Button variant="outline" size="sm" onClick={onCancel}>
               取消
             </Button>
-            <Button size="sm" disabled={!name.trim()} onClick={submit}>
+            <Button type="submit" size="sm">
               确定
             </Button>
-          </div>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

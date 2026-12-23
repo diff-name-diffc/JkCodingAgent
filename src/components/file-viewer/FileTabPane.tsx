@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, Loader2 } from "lucide-react";
+import { Button } from "../ui/button";
 import { LargeFileViewer } from "./LargeFileViewer";
 import { MonacoEditorPane } from "./MonacoEditorPane";
 import { ImageFilePane } from "./ImageFilePane";
@@ -38,6 +39,7 @@ export function FileTabPane({
   const [error, setError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [content, setContent] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [fileMeta, setFileMeta] = useState<FileMeta | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -170,7 +172,7 @@ export function FileTabPane({
     return () => {
       cancelled = true;
     };
-  }, [isImage, effectiveRoot, tab.path]);
+  }, [isImage, effectiveRoot, tab.path, reloadNonce]);
 
   const handleChange = useCallback(
     (value: string) => {
@@ -207,7 +209,7 @@ export function FileTabPane({
   }
 
   return (
-    <div className="ai-file-pane">
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-background">
       <FilePaneHeader
         projectPath={effectiveRoot}
         filePath={tab.path}
@@ -217,13 +219,32 @@ export function FileTabPane({
         onTogglePreview={isMarkdown ? () => setPreviewMode((prev) => !prev) : undefined}
       />
 
-      <div className="ai-file-pane-body">
-        {loading && <div className="ai-file-pane-state">加载中...</div>}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {loading && (
+          <div
+            className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground"
+            role="status"
+          >
+            <Loader2 className="size-4 animate-spin text-primary" aria-hidden="true" />
+            正在加载文件…
+          </div>
+        )}
 
         {error && !loading && (
-          <div className="ai-file-pane-state is-error">
-            <AlertCircle size={28} strokeWidth={1.7} />
-            <div>{error}</div>
+          <div
+            className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center"
+            role="alert"
+          >
+            <AlertCircle className="size-6 text-destructive" strokeWidth={1.7} aria-hidden="true" />
+            <p className="max-w-md break-words text-xs leading-5 text-foreground">{error}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setReloadNonce((n) => n + 1)}
+            >
+              重试加载
+            </Button>
           </div>
         )}
 
@@ -242,11 +263,9 @@ export function FileTabPane({
           content !== null &&
           !isLargeFile &&
           (isMarkdown && previewMode ? (
-            <div className="md-preview-shell">
-              <div className="md-preview-card">
-                <div className="md-preview-body">
-                  <MarkdownRenderer content={content} variant="document" />
-                </div>
+            <div className="chat-scroll min-h-0 flex-1 overflow-y-auto bg-muted/35 px-4 py-6">
+              <div className="mx-auto max-w-4xl rounded-xl border border-border-subtle bg-card p-5 shadow-xs sm:p-8">
+                <MarkdownRenderer content={content} variant="document" />
               </div>
             </div>
           ) : (

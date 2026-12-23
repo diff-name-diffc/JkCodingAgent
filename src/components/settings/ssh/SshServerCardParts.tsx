@@ -6,25 +6,14 @@ import { FieldLabel } from "../FieldLabel";
 import { StatusBadge } from "../StatusBadge";
 import type { ProviderTestRecord } from "../providers/provider-prefs";
 import type { SshServerConfig } from "../../../types";
+import { Input } from "../../ui/input";
 
-/**
- * SshServerCard 的私有展示组件集合（拆分自 SshServerCard.tsx，控制单文件
- * 规模）。失焦提交语义：本地草稿编辑，blur 时值有变化才回调 onCommit，
- * 由卡片/页面统一 debounce 自动保存。
- */
-
-/**
- * 最近测试状态（UI-22c）：双编码徽标（色点 + 文字「可用/失败/未测试」）取代旧
- * 「纯色点 + 仅 hover tooltip 文字」——状态无需悬停即可读，收敛 tokens.md §5
- * 结论 4「不得只靠彩点」。复用设置域既有 StatusBadge，与模型服务测试状态一致；
- * tooltip 保留最后测试时间作为补充信息。
- */
 export function TestStatusBadge({ record }: { record?: ProviderTestRecord }) {
   const status = !record ? "untested" : record.status === "ok" ? "ok" : "failed";
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span>
+        <span className="inline-flex shrink-0">
           <StatusBadge status={status} />
         </span>
       </TooltipTrigger>
@@ -49,15 +38,18 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <div className="ai-set-field">
+    <div className="space-y-2">
       <FieldLabel label={label} tip={tip} />
       {children}
-      {error && <p className="ai-set-field-error">{error}</p>}
+      {error && (
+        <p role="alert" className="text-xs leading-4 text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
 
-/** 失焦提交文本框：本地草稿编辑，blur 时值有变化才回调。 */
 export function CommitInput({
   value,
   onCommit,
@@ -69,8 +61,7 @@ export function CommitInput({
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   return (
-    <input
-      className="ai-settings-input"
+    <Input
       value={draft}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={() => {
@@ -81,7 +72,6 @@ export function CommitInput({
   );
 }
 
-/** 失焦提交数字框：解析失败时回退到 fallback。 */
 export function CommitNumberInput({
   value,
   fallback,
@@ -95,8 +85,7 @@ export function CommitNumberInput({
   const [draft, setDraft] = useState(String(value));
   useEffect(() => setDraft(String(value)), [value]);
   return (
-    <input
-      className="ai-settings-input"
+    <Input
       type="number"
       value={draft}
       onChange={(event) => setDraft(event.target.value)}
@@ -110,7 +99,6 @@ export function CommitNumberInput({
   );
 }
 
-/** 失焦提交的密码/口令输入（带明文切换）。 */
 export function CommitSecret({
   value,
   placeholder,
@@ -134,7 +122,6 @@ export function CommitSecret({
   );
 }
 
-/// 折叠时在服务器标题右侧展示的连接摘要，便于在不展开的情况下辨识目标主机。
 export function serverSummary(server: SshServerConfig): string {
   if (server.host.trim()) {
     const auth = server.username.trim() ? `${server.username}@` : "";

@@ -7,25 +7,26 @@ import { toast } from "./components/Toast";
 import { useKernelThreadStore } from "./kernel/thread-store";
 import { normalizeThemePreference, persistThemePreference } from "./lib/theme";
 import { sortProjectsByRecency } from "./lib/project-sort";
+import { useUIStore } from "./stores/ui-store";
+import { WindowToolbar } from "./components/shell/WindowToolbar";
 import "./App.css";
 
 const ProjectPage = lazy(() =>
   import("./components/ProjectPage").then((module) => ({ default: module.ProjectPage })),
 );
+const AppSettingsDialog = lazy(() =>
+  import("./components/AppSettingsDialog").then((module) => ({
+    default: module.AppSettingsDialog,
+  })),
+);
 
 function AppPaneFallback() {
   return (
     <div
-      style={{
-        height: "100%",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        color: "var(--text-muted)",
-        fontSize: 13,
-      }}
+      className="flex h-full items-center justify-center bg-background text-xs text-muted-foreground"
+      role="status"
     >
-      加载中...
+      加载工作区…
     </div>
   );
 }
@@ -41,20 +42,19 @@ function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [mountedProjectIds, setMountedProjectIds] = useState<string[]>([]);
-  /** 欢迎页当前视图（UI-07 提升到 App：项目工作台可定向返回任一空间）。 */
   const [homeView, setHomeView] = useState<"projects" | "chat" | "architecture">("chat");
+  const appSettingsOpen = useUIStore((s) => s.appSettingsOpen);
+  const appSettingsInitialTab = useUIStore((s) => s.appSettingsInitialTab);
+  const appSettingsProvidersCategory = useUIStore((s) => s.appSettingsProvidersCategory);
+  const closeAppSettings = useUIStore((s) => s.closeAppSettings);
 
-  // 主题的权威来源是后端全局库（dispatcher_settings 的 theme 字段，经
-  // aha_get_settings_v2 读取）；main.tsx 的 initializeTheme() 只用
-  // localStorage 缓存做首帧渲染，这里启动后立刻以后端值校准（缓存缺失
-  // 或过期时会错误落回 system，导致设置了亮色却显示暗色）。
   useEffect(() => {
     invoke<AhaSettingsV2>("aha_get_settings_v2")
       .then((settings) => {
         persistThemePreference(normalizeThemePreference(settings.theme));
       })
       .catch(() => {
-        // 读取失败时保留 initializeTheme() 已应用的缓存主题。
+        // Keep initializeTheme()'s cached theme when the backend read fails.
       });
   }, []);
 
@@ -63,13 +63,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    async function init() {
-      // Load projects from the global projects table
-      const loadedProjects = await invoke<Project[]>("load_projects");
-      setProjects(loadedProjects);
-    }
-
-    init().catch(console.error);
+    invoke<Project[]>("load_projects").then(setProjects).catch(console.error);
   }, []);
 
   async function handleOpen() {
@@ -77,8 +71,6 @@ function App() {
     if (!selected) return;
     const path = selected as string;
     const name = path.split("/").pop() || path;
-    // 已注册的目录复用原项目 id：移除项目必须走带级联清理的删除流程
-    // （后端 save_projects 会拒绝缺失现存 id 的载荷），换新 id 会让旧会话失联。
     const existing = projects.find((p) => p.path === path);
     const project: Project = existing
       ? { ...existing, name, lastOpenedAt: Date.now() }
@@ -114,16 +106,9 @@ function App() {
   }
 
   function handleCloseProject(target: Project) {
-    // 只更新挂载列表，激活项目的回退统一交给下方收敛守卫：这里若基于本次渲染
-    // 快照计算 nextId，同批连续关闭多个项目的边界场景下可能把激活项目切到同样
-    // 正被关闭的项目上，与守卫逻辑重复且结果不可靠。
     setMountedProjectIds((prev) => prev.filter((id) => id !== target.id));
   }
 
-  // 收敛守卫（激活项目回退的唯一出口）：activeProject 指向已卸载项目时
-  // （关闭激活项目、同批连续关闭等场景），回退到最近挂载的项目或欢迎页，
-  // 避免出现「激活项目不在挂载列表」导致的空白视图。用 useLayoutEffect 在
-  // 绘制前同步收敛，关闭激活项目时不会出现「全部项目页隐藏」的闪烁帧。
   useLayoutEffect(() => {
     if (activeProject && !mountedProjectIds.includes(activeProject.id)) {
       const nextId = mountedProjectIds[mountedProjectIds.length - 1] ?? null;
@@ -135,7 +120,7 @@ function App() {
     const project = projects.find((p) => p.id === projectId);
     if (!project) return;
     const ok = await confirm(
-      `确定删除项目“${project.name}”吗？该项目下的全部会话、工作流计划与运行数据将一并删除。`,
+      `确定删除项目“${project.name}”吗？该项目下的全部会话与运行数据将一并删除。`,
       {
         title: "删除项目",
         kind: "warning",
@@ -144,7 +129,6 @@ function App() {
     if (!ok) return;
     try {
       const result = await invoke<ProjectDeleteResult>("project_delete", { projectId });
-      // 清理内核线程 store 中被删会话的内存状态（按 sessionId 累积，不随视图卸载清掉）。
       for (const sessionId of result.deletedSessionIds) {
         useKernelThreadStore.getState().removeThread(sessionId);
       }
@@ -158,8 +142,6 @@ function App() {
   }
 
   const sortedProjects = useMemo(() => sortProjectsByRecency(projects), [projects]);
-  // 旧实现用 Number(id) 排序，对 UUID 主键恒为 NaN（UI-10 修复）：统一按最近打开。
-  const railProjects = useMemo(() => sortProjectsByRecency(projects), [projects]);
   const mountedProjects = useMemo(
     () =>
       mountedProjectIds
@@ -169,69 +151,55 @@ function App() {
   );
 
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        height: "100%",
-        background: "var(--bg-root)",
-        overflow: "hidden",
-        position: "relative",
-      }}
-    >
-      <div data-tauri-drag-region className="ai-titlebar" aria-hidden="true" />
-      <div
-        style={{
-          position: "relative",
-          flex: 1,
-          minHeight: 0,
-        }}
-      >
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            overflow: "hidden",
-          }}
-        >
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+      <WindowToolbar
+        activeProject={activeProject}
+        homeView={homeView}
+        onOpenProject={() => void handleOpen()}
+      />
+      <div className="relative min-h-0 flex-1">
+        <div className="absolute inset-0 overflow-hidden">
           {mountedProjects.map((project) => (
             <Suspense key={project.id} fallback={<AppPaneFallback />}>
               <ProjectPage
                 project={project}
                 visible={activeProject?.id === project.id}
-                allProjects={railProjects}
+                allProjects={sortedProjects}
                 openProjects={mountedProjects}
-                onBack={handleBack}
                 onNavigateHome={(space) => {
                   setHomeView(space);
                   handleBack();
                 }}
                 onSwitchProject={handleProjectClick}
                 onCloseProject={handleCloseProject}
-                onOpen={handleOpen}
+                onOpen={() => void handleOpen()}
               />
             </Suspense>
           ))}
         </div>
         {!activeProject && (
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              zIndex: 5,
-            }}
-          >
+          <div className="absolute inset-0 z-10 bg-background">
             <WelcomePage
               projects={sortedProjects}
               view={homeView}
               onViewChange={setHomeView}
-              onOpen={handleOpen}
+              onOpen={() => void handleOpen()}
               onProjectClick={handleProjectClick}
               onDeleteProject={handleDeleteProject}
             />
           </div>
         )}
       </div>
+
+      {appSettingsOpen && (
+        <Suspense fallback={null}>
+          <AppSettingsDialog
+            initialTab={appSettingsInitialTab}
+            initialProvidersCategory={appSettingsProvidersCategory}
+            onClose={closeAppSettings}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

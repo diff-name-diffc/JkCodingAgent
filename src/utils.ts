@@ -1,22 +1,3 @@
-const AVATAR_COLORS: [string, string][] = [
-  ["#3B82F6", "#1D4ED8"],
-  ["#6366F1", "#4338CA"],
-  ["#8B5CF6", "#6D28D9"],
-  ["#A855F7", "#7E22CE"],
-  ["#06B6D4", "#0E7490"],
-  ["#14B8A6", "#0F766E"],
-  ["#0EA5E9", "#0369A1"],
-  ["#10B981", "#047857"],
-  ["#818CF8", "#4F46E5"],
-  ["#22D3EE", "#0891B2"],
-];
-
-export function getAvatarGradient(name: string): [string, string] {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) & 0xffffffff;
-  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
-}
-
 export function shortenPath(p: string) {
   return p.replace(/^\/Users\/[^/]+/, "~");
 }
@@ -52,27 +33,6 @@ export function formatRelativeTime(iso: string): string {
   if (diff < 7 * day) return `${Math.floor(diff / day)} 天前`;
   const d = new Date(time);
   return `${d.getMonth() + 1}/${d.getDate()}`;
-}
-
-// ── Git 状态工具 ──────────────────────────────────────────────────────────────
-
-export function getGitStatusColor(status: string): string {
-  switch (status) {
-    case "A":
-      return "var(--success)";
-    case "D":
-      return "var(--danger)";
-    case "M":
-      return "var(--warning)";
-    case "R":
-      return "var(--info)";
-    case "?":
-      return "var(--info)";
-    case "U":
-      return "var(--danger)";
-    default:
-      return "var(--text-muted)";
-  }
 }
 
 export function getGitStatusLabel(status: string): string {

@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 
-/** 页内分区：标题 + 描述 + 内容，分区间距 24px 由 .ai-set-section 样式保证。 */
 export function Section({
   id,
   title,
@@ -11,18 +10,21 @@ export function Section({
   id?: string;
   title: string;
   description?: string;
-  /** 标题行尾部的辅助内容（如条目数徽标）。 */
   aside?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="ai-set-section">
-      <div className="ai-set-section-head">
-        <h3 className="ai-set-section-title">
-          {title}
+    <section
+      id={id}
+      tabIndex={id ? -1 : undefined}
+      className="scroll-mt-4 space-y-3 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+    >
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="m-0 text-xs font-semibold text-foreground">{title}</h3>
           {aside}
-        </h3>
-        {description && <p className="ai-set-section-description">{description}</p>}
+        </div>
+        {description && <p className="text-xs leading-5 text-muted-foreground">{description}</p>}
       </div>
       {children}
     </section>

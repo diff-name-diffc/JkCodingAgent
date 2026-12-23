@@ -1,5 +1,4 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
-import type { ModelCategory } from "../types";
 import { useDockedBrowserPanel } from "../hooks/useDockedBrowserPanel";
 import { useSplitterKeyboard } from "../hooks/use-splitter-keyboard";
 import { useBrowserSessionLinkNav } from "../hooks/useBrowserSessionDock";
@@ -10,9 +9,6 @@ import { MarkdownLinkProvider } from "./markdown/MarkdownLinkContext";
 import { ChatPageV2 } from "./chat-page-v2";
 import { useGlobalMcpStatus } from "../hooks/use-mcp-status";
 
-const AppSettingsDialog = lazy(() =>
-  import("./AppSettingsDialog").then((module) => ({ default: module.AppSettingsDialog })),
-);
 const McpStatusDialog = lazy(() =>
   import("./McpStatusDialog").then((module) => ({ default: module.McpStatusDialog })),
 );
@@ -20,17 +16,18 @@ const BrowserPanel = lazy(() =>
   import("./browser/BrowserPanel").then((module) => ({ default: module.BrowserPanel })),
 );
 function ChatPaneFallback({ label = "加载中..." }: { label?: string }) {
-  return <div className="ai-home-chat-fallback">{label}</div>;
+  return (
+    <div
+      className="flex flex-1 items-center justify-center bg-background text-xs text-muted-foreground"
+      role="status"
+    >
+      {label}
+    </div>
+  );
 }
 
 export function HomeChatPage() {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState("providers");
-  // 「配置模型」深链携带的目标分类（UI-25 遗留）；null 走 ProvidersPage 缺省。
-  const [settingsInitialCategory, setSettingsInitialCategory] = useState<ModelCategory | null>(
-    null,
-  );
   const [showMcpStatus, setShowMcpStatus] = useState(false);
   // 全局 MCP 状态快照：所有聊天会话共享；聊天界面实际只展示当前会话
   // 所属分类显式配置的子集（见下方 chatMcpStatus 派生）。
@@ -88,7 +85,7 @@ export function HomeChatPage() {
     onOpen: useCallback(() => setShowBrowserPanel(true), []),
   });
   return (
-    <div className="ai-home-chat nezha-chat-home">
+    <div className="relative flex h-full w-full min-w-0 flex-1 overflow-hidden bg-background">
       <MarkdownLinkProvider onOpenUrl={handleOpenMarkdownLink}>
         <ChatPageV2
           sessionId={activeSessionId}
@@ -96,19 +93,14 @@ export function HomeChatPage() {
           mcpStatus={mcpConfigured ? chatMcpStatus : null}
           mcpChecking={mcpChecking}
           onOpenMcpStatus={mcpConfigured ? () => setShowMcpStatus(true) : undefined}
-          onOpenSettings={(options) => {
-            setSettingsInitialTab("providers");
-            setSettingsInitialCategory(options?.providersCategory ?? null);
-            setShowSettings(true);
-          }}
         />
       </MarkdownLinkProvider>
 
       {showBrowserPanel && (
-        <div className="ai-home-chat-browser nezha-brand-surface">
+        <div className="relative flex shrink-0 overflow-hidden border-l border-border-subtle bg-card">
           <div
             {...browserResizerKeyboard}
-            className="ai-home-chat-resizer"
+            className="absolute bottom-0 left-0 top-0 z-10 w-1.5 cursor-col-resize transition-colors hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-none"
             onMouseDown={browserPanel.handleResizeStart}
           />
           <Suspense fallback={<ChatPaneFallback label="浏览器加载中..." />}>
@@ -134,23 +126,7 @@ export function HomeChatPage() {
             onRefresh={() => {
               refreshMcpStatus().catch(console.error);
             }}
-            onOpenSettings={() => {
-              setShowMcpStatus(false);
-              setSettingsInitialTab("mcp");
-              setSettingsInitialCategory(null);
-              setShowSettings(true);
-            }}
             onClose={() => setShowMcpStatus(false)}
-          />
-        </Suspense>
-      )}
-
-      {showSettings && (
-        <Suspense fallback={null}>
-          <AppSettingsDialog
-            initialTab={settingsInitialTab}
-            initialProvidersCategory={settingsInitialCategory ?? undefined}
-            onClose={() => setShowSettings(false)}
           />
         </Suspense>
       )}

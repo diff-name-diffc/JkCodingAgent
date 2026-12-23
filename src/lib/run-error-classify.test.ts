@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inferModelNotConfiguredCategory, isModelNotConfiguredError } from "./run-error-classify";
+import { isModelNotConfiguredError } from "./run-error-classify";
 
 describe("isModelNotConfiguredError", () => {
   it("命中 validate_provider_completeness 的三条缺项错误串", () => {
@@ -90,49 +90,5 @@ describe("isModelNotConfiguredError", () => {
     expect(isModelNotConfiguredError("")).toBe(false);
     expect(isModelNotConfiguredError(null)).toBe(false);
     expect(isModelNotConfiguredError(undefined)).toBe(false);
-  });
-});
-
-describe("inferModelNotConfiguredCategory（工具级深链分类推断）", () => {
-  it("视觉类工具串推断 vision", () => {
-    expect(
-      inferModelNotConfiguredCategory(
-        "错误：视觉模型未配置，请先在设置中配置视觉模型后再使用 analyze_image",
-      ),
-    ).toBe("vision");
-    expect(inferModelNotConfiguredCategory("错误：视觉模型缺少 API Key，请先在设置中配置")).toBe(
-      "vision",
-    );
-    expect(inferModelNotConfiguredCategory("错误：LLM API Key 未配置，无法调用视觉模型")).toBe(
-      "vision",
-    );
-  });
-
-  it("图片生成 / 图片编辑串分别推断 image / imageEdit", () => {
-    expect(inferModelNotConfiguredCategory("错误：图片生成 API Key 未配置，请先在设置中配置")).toBe(
-      "image",
-    );
-    expect(inferModelNotConfiguredCategory("错误：图片编辑 API Key 未配置，请先在设置中配置")).toBe(
-      "imageEdit",
-    );
-  });
-
-  it("run 级串不推断分类（发起点自知分类，返回 null 由调用方兜底）", () => {
-    expect(
-      inferModelNotConfiguredCategory("错误：模型服务缺少 API Key，请先在设置中配置对应模型服务。"),
-    ).toBeNull();
-    expect(
-      inferModelNotConfiguredCategory("错误：聊天 LLM API Key 未配置。请在设置中配置。"),
-    ).toBeNull();
-    expect(
-      inferModelNotConfiguredCategory("错误：未配置视觉模型。请在设置中心添加后重试。"),
-    ).toBeNull();
-  });
-
-  it("未命中 / 空值返回 null", () => {
-    expect(inferModelNotConfiguredCategory("错误：网络连接超时")).toBeNull();
-    expect(inferModelNotConfiguredCategory("")).toBeNull();
-    expect(inferModelNotConfiguredCategory(null)).toBeNull();
-    expect(inferModelNotConfiguredCategory(undefined)).toBeNull();
   });
 });

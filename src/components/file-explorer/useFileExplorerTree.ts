@@ -27,6 +27,7 @@ export function useFileExplorerTree({
   const [nodes, setNodes] = useState<TreeNode[]>([]);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const nodesRef = useRef<TreeNode[]>([]);
   const refreshIdRef = useRef(0);
@@ -61,13 +62,15 @@ export function useFileExplorerTree({
           return;
         }
 
+        setError(null);
         if (nextNodes !== nodesRef.current) {
           setNodes(nextNodes);
         }
 
         setLoading(false);
-      } catch {
+      } catch (caught) {
         if (!isCancelled() && refreshId === refreshIdRef.current) {
+          setError(caught instanceof Error ? caught.message : String(caught));
           setLoading(false);
         }
       }
@@ -184,8 +187,16 @@ export function useFileExplorerTree({
     });
   }, []);
 
+  const selectPath = useCallback((path: string) => {
+    const node = findNode(nodesRef.current, path);
+    if (!node || isSystemGroupNode(node)) return;
+    setSelectedPath(path);
+  }, []);
+
   return {
     scrollRef,
+    error,
+    selectPath,
     loading,
     flatNodes,
     selectedPath,

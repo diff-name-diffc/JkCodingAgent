@@ -8,7 +8,7 @@
 
 import { load, save } from "../../../utils";
 
-export const ARCH_CHAT_PREFS_KEY = "jkcodingagent.architecture.chat.v1";
+const ARCH_CHAT_PREFS_KEY = "jkcodingagent.architecture.chat.v1";
 export const ARCH_CHAT_WIDTH_KEY = "jkcodingagent.architecture.chat.width.v1";
 
 export interface ArchitectureChatPrefs {

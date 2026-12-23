@@ -1,8 +1,5 @@
 import { Bot, UserRound } from "lucide-react";
-import assistantAvatar from "../../assets/dispatcher-assistant-avatar.png";
-import userAvatar from "../../assets/dispatcher-user-avatar.png";
 import { cn } from "../../lib/cn";
-import { Avatar, AvatarFallback, AvatarImage } from "../ui/avatar";
 
 interface ChatAvatarProps {
   role: "assistant" | "user";
@@ -11,37 +8,22 @@ interface ChatAvatarProps {
   className?: string;
 }
 
-const AVATARS = {
-  assistant: {
-    src: assistantAvatar,
-    alt: "AI 助手",
-    fallback: Bot,
-  },
-  user: {
-    src: userAvatar,
-    alt: "你",
-    fallback: UserRound,
-  },
-} as const;
-
 export function ChatAvatar({ role, active = false, hidden = false, className }: ChatAvatarProps) {
-  const avatar = AVATARS[role];
-  const FallbackIcon = avatar.fallback;
-
+  const Icon = role === "assistant" ? Bot : UserRound;
   return (
-    <Avatar
+    <span
+      aria-hidden="true"
       className={cn(
-        "ai-chat-avatar",
-        `is-${role}`,
-        active && "is-active",
+        "flex size-7 shrink-0 select-none items-center justify-center rounded-lg border",
+        role === "assistant"
+          ? "border-primary-border bg-primary-soft text-primary"
+          : "border-border-subtle bg-muted text-foreground-secondary",
+        active && "border-primary",
         hidden && "invisible",
         className,
       )}
     >
-      <AvatarImage src={avatar.src} alt={avatar.alt} />
-      <AvatarFallback>
-        <FallbackIcon className="h-3.5 w-3.5" />
-      </AvatarFallback>
-    </Avatar>
+      <Icon className="size-3.5" strokeWidth={1.8} />
+    </span>
   );
 }

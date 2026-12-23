@@ -20,6 +20,8 @@ import { subscribeShellOutput } from "./shell-output-bus";
 import { TERMINAL_HEIGHT_LIMITS, terminalDragBounds } from "./project/workspace-budget";
 import { DEFAULT_WORKSPACE_PREFS } from "./project/workspace-prefs";
 import { ChevronDown, X } from "lucide-react";
+import { Button } from "./ui/button";
+import { cn } from "../lib/cn";
 import "@xterm/xterm/css/xterm.css";
 
 interface Props {
@@ -250,45 +252,57 @@ export function ShellTerminalPanel({
 
   return (
     <div
-      className="ai-shell-terminal-panel"
+      className={cn(
+        "relative flex w-full shrink-0 flex-col overflow-hidden border-t border-border-subtle",
+        !visible && "hidden",
+      )}
       style={{
         height: renderedHeight,
-        display: visible ? undefined : "none",
         background: isDark ? DARK_THEME.background : LIGHT_THEME.background,
       }}
     >
-      {/* Drag handle（UI-23c：role=separator + 键盘步进 + 双击复位） */}
       {onResizeCommit && (
         <div
           {...resizeKeyboard}
           onMouseDown={handleResizeStart}
-          className="ai-shell-terminal-resize"
-        />
+          className="group relative h-2 w-full shrink-0 cursor-row-resize touch-none bg-background focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+        >
+          <span
+            aria-hidden="true"
+            className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border-subtle transition-colors group-hover:bg-primary group-focus-visible:bg-primary"
+          />
+        </div>
       )}
-      {/* Header：隐藏（保留会话）与结束会话是两个语义（设计 §3.3）。 */}
-      <div className="ai-shell-terminal-header">
-        <span className="ai-shell-terminal-title">终端</span>
-        <div className="ai-shell-terminal-actions">
-          <button
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-sidebar px-3">
+        <span className="text-xs font-medium text-foreground">终端</span>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
             onClick={onHide}
             title="隐藏终端面板（保留会话，可从底部状态栏恢复）"
             aria-label="隐藏终端面板（保留会话）"
-            className="ai-shell-terminal-hide"
           >
-            <ChevronDown size={14} />
-          </button>
-          <button
+            <ChevronDown aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="hover:bg-destructive/10 hover:text-destructive"
             onClick={onTerminate}
             title="结束终端会话（终止 shell 进程）"
             aria-label="结束终端会话（终止 shell 进程）"
-            className="ai-shell-terminal-close"
           >
-            <X size={14} />
-          </button>
+            <X aria-hidden="true" />
+          </Button>
         </div>
       </div>
-      {/* Terminal */}
-      <div ref={containerRef} className="ai-shell-terminal-canvas" />
+      <div
+        ref={containerRef}
+        className="min-h-0 w-full flex-1 cursor-text overflow-hidden px-1.5 py-1"
+      />
     </div>
   );
 }

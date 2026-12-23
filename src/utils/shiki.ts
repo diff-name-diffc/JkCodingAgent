@@ -1,9 +1,6 @@
 import type { ThemeRegistration, TokensResult } from "shiki";
-import { isDarkActive } from "../lib/theme";
-import { shikiCacheKey, shikiHighlightCache } from "./shiki-cache";
 
 interface ShikiHighlighter {
-  codeToHtml: (code: string, options: { lang: string; theme: string }) => string;
   codeToTokens: (
     code: string,
     options: { lang: string; themes: { light: string; dark: string } },
@@ -200,34 +197,6 @@ async function ensureLanguage(language?: string | null) {
   return highlighter.getLoadedLanguages().includes(normalized) ? normalized : "plaintext";
 }
 
-export async function highlightCodeToHtml(
-  code: string,
-  language?: string | null,
-  dark = isDarkActive(),
-) {
-  const highlighter = await getHighlighter();
-  const resolvedLanguage = await ensureLanguage(language);
-
-  // UI-24b-2：LRU 缓存高亮产物——窗口化行重挂载/主题不变的重渲染直接命中，
-  // 不重跑 Shiki（大 JSON 重复高亮是纯浪费，且重挂载会闪纯文本）。
-  const cacheKey = shikiCacheKey(code, resolvedLanguage, dark);
-  const cached = shikiHighlightCache.get(cacheKey);
-  if (cached !== undefined) return cached;
-
-  const html = highlighter.codeToHtml(code, {
-    lang: resolvedLanguage,
-    theme: dark ? "neutral-dark" : "neutral-light",
-  });
-  shikiHighlightCache.set(cacheKey, html, code.length);
-  return html;
-}
-
-/**
- * 双主题 token 化（供 streamdown 高亮插件）：一次产出 light/dark 两套配色
- * 的 TokensResult，由 streamdown 经 `--shiki-dark` CSS 变量随 `html.dark`
- * 纯 CSS 切换。语言走与 `highlightCodeToHtml` 相同的按需加载与回退逻辑；
- * 主题固定为预载的双中性主题，不参与缓存键。
- */
 export async function tokenizeCodeDualTheme(
   code: string,
   language?: string | null,

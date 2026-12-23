@@ -1,11 +1,18 @@
 import { memo, useCallback, useMemo, useState } from "react";
-import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { KeyRound, Lock } from "lucide-react";
 import type { SshServerConfig } from "../../../types";
 import { cn } from "../../../lib/cn";
 import { Button } from "../../ui/button";
+import { Badge } from "../../ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../ui/dialog";
 
-/** 导入条目行：memo 隔离，勾选某行时其余行跳过重渲染。 */
 const ImportEntryRow = memo(function ImportEntryRow({
   index,
   entry,
@@ -23,8 +30,8 @@ const ImportEntryRow = memo(function ImportEntryRow({
   return (
     <label
       className={cn(
-        "flex items-center gap-2 rounded-md px-2 py-1.5",
-        duplicated ? "opacity-50" : "cursor-pointer hover:bg-[var(--bg-hover)]",
+        "flex items-center gap-2.5 rounded-lg px-2.5 py-2 transition-colors",
+        duplicated ? "opacity-60" : "cursor-pointer hover:bg-muted",
       )}
     >
       <input
@@ -32,26 +39,21 @@ const ImportEntryRow = memo(function ImportEntryRow({
         checked={checked}
         disabled={duplicated}
         onChange={() => onToggle(index)}
+        className="size-4 shrink-0 rounded"
       />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex items-center gap-1.5">
-          <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 truncate text-xs font-medium text-foreground">
             {entry.name || entry.id}
           </span>
           {entry.authMethod === "key" ? (
-            <KeyRound
-              size={12}
-              strokeWidth={1.5}
-              className="flex-shrink-0 text-[var(--text-muted)]"
-            />
+            <KeyRound className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           ) : (
-            <Lock size={12} strokeWidth={1.5} className="flex-shrink-0 text-[var(--text-muted)]" />
+            <Lock className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           )}
-          {duplicated && (
-            <span className="flex-shrink-0 text-[11px] text-[var(--text-muted)]">已存在</span>
-          )}
+          {duplicated && <Badge variant="neutral">已存在</Badge>}
         </span>
-        <span className="truncate text-[11.5px] text-[var(--text-secondary)]">
+        <span className="truncate font-mono text-[11px] text-muted-foreground">
           {entry.username ? `${entry.username}@` : ""}
           {entry.host}
           {entry.port !== 22 ? `:${entry.port}` : ""}
@@ -62,11 +64,6 @@ const ImportEntryRow = memo(function ImportEntryRow({
   );
 });
 
-/**
- * 「导入本机 SSH 配置」的选择对话框：列出从 ~/.ssh/config 解析出的主机草稿，
- * 用户勾选后由父组件合并进服务器列表并触发自动保存。
- * 与现有服务器重复（同 id 或同 user@host:port）的条目默认不勾选且不可选。
- */
 export function SshImportDialog({
   entries,
   existing,
@@ -74,7 +71,6 @@ export function SshImportDialog({
   onCancel,
 }: {
   entries: SshServerConfig[];
-  /** 现有服务器列表，用于判定重复条目。 */
   existing: SshServerConfig[];
   onConfirm: (selected: SshServerConfig[]) => void;
   onCancel: () => void;
@@ -101,54 +97,60 @@ export function SshImportDialog({
   const selectedCount = selected.size;
 
   return (
-    <DialogPrimitive.Root
+    <Dialog
       open
       onOpenChange={(next) => {
         if (!next) onCancel();
       }}
     >
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="ai-set-confirm-overlay" />
-        <DialogPrimitive.Content
-          className="ai-set-confirm is-wide"
-          onOpenAutoFocus={(event) => event.preventDefault()}
-        >
-          <DialogPrimitive.Title className="ai-set-confirm-title">
-            导入本机 SSH 配置
-          </DialogPrimitive.Title>
-          <DialogPrimitive.Description className="ai-set-confirm-description">
+      <DialogContent showCloseButton className="w-[min(560px,calc(100vw-2rem))]">
+        <DialogHeader>
+          <DialogTitle>导入本机 SSH 配置</DialogTitle>
+          <DialogDescription>
             从 ~/.ssh/config 解析出 {entries.length}{" "}
-            台主机，勾选要导入的条目；密码等凭据不会被导入，导入后可在列表中补充。
-          </DialogPrimitive.Description>
+            台主机；密码等凭据不会被导入，导入后可在列表中补充。
+          </DialogDescription>
+        </DialogHeader>
 
-          <div className="flex max-h-72 flex-col gap-1 overflow-y-auto py-1">
-            {entries.map((entry, index) => (
-              <ImportEntryRow
-                key={`${entry.id}-${index}`}
-                index={index}
-                entry={entry}
-                checked={selected.has(index)}
-                duplicated={duplicated[index]}
-                onToggle={handleToggle}
-              />
-            ))}
+        <div className="px-5 py-4">
+          <div
+            className="chat-scroll flex max-h-72 flex-col gap-1 overflow-y-auto rounded-lg border border-border-subtle p-1.5"
+            role="group"
+            aria-label="可导入的 SSH 主机"
+          >
+            {entries.length === 0 ? (
+              <p className="py-8 text-center text-xs text-muted-foreground">
+                ~/.ssh/config 中没有可解析的主机
+              </p>
+            ) : (
+              entries.map((entry, index) => (
+                <ImportEntryRow
+                  key={`${entry.id}-${index}`}
+                  index={index}
+                  entry={entry}
+                  checked={selected.has(index)}
+                  duplicated={duplicated[index]}
+                  onToggle={handleToggle}
+                />
+              ))
+            )}
           </div>
+        </div>
 
-          <div className="ai-set-confirm-actions">
-            <Button variant="outline" size="sm" onClick={onCancel}>
-              取消
-            </Button>
-            <Button
-              size="sm"
-              disabled={selectedCount === 0}
-              onClick={() => onConfirm(entries.filter((_, index) => selected.has(index)))}
-            >
-              导入 {selectedCount > 0 ? `（${selectedCount}）` : ""}
-            </Button>
-          </div>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={onCancel}>
+            取消
+          </Button>
+          <Button
+            size="sm"
+            disabled={selectedCount === 0}
+            onClick={() => onConfirm(entries.filter((_, index) => selected.has(index)))}
+          >
+            {selectedCount > 0 ? `导入（${selectedCount}）` : "导入选中项"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

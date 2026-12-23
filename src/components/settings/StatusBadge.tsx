@@ -1,17 +1,20 @@
+import { AlertCircle, CheckCircle2, CircleDashed } from "lucide-react";
+import { Badge } from "../ui/badge";
+
 export type ProviderTestStatus = "untested" | "ok" | "failed";
 
-const STATUS_LABEL: Record<ProviderTestStatus, string> = {
-  untested: "未测试",
-  ok: "可用",
-  failed: "失败",
+const STATUS_META = {
+  untested: { label: "未测试", variant: "neutral" as const, Icon: CircleDashed },
+  ok: { label: "可用", variant: "success" as const, Icon: CheckCircle2 },
+  failed: { label: "失败", variant: "danger" as const, Icon: AlertCircle },
 };
 
-/** 状态徽标：未测试(灰) / 可用(绿) / 失败(红)，999px 圆角。 */
 export function StatusBadge({ status }: { status: ProviderTestStatus }) {
+  const { label, variant, Icon } = STATUS_META[status];
   return (
-    <span className={`ai-set-badge is-${status}`}>
-      <span className="ai-set-badge-dot" />
-      {STATUS_LABEL[status]}
-    </span>
+    <Badge variant={variant}>
+      <Icon aria-hidden="true" />
+      {label}
+    </Badge>
   );
 }

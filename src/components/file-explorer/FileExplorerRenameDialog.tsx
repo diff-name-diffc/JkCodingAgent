@@ -1,7 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { X } from "lucide-react";
-import { isImeComposing } from "../../lib/keyboard-bindings";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Input } from "../ui/input";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
 import { buildSiblingPath, getRelativePathDisplay } from "../../utils/filePaths";
 
 type RenameTarget = {
@@ -11,18 +18,9 @@ type RenameTarget = {
 };
 
 function validateNextName(nextName: string) {
-  if (!nextName.trim()) {
-    return "名称不能为空";
-  }
-
-  if (nextName === "." || nextName === "..") {
-    return "名称不能是 . 或 ..";
-  }
-
-  if (/[/\\]/.test(nextName)) {
-    return "名称不能包含路径分隔符";
-  }
-
+  if (!nextName.trim()) return "名称不能为空";
+  if (nextName === "." || nextName === "..") return "名称不能是 . 或 ..";
+  if (/[/\\]/.test(nextName)) return "名称不能包含路径分隔符";
   return null;
 }
 
@@ -42,6 +40,9 @@ export function FileExplorerRenameDialog({
   const [nextName, setNextName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const inputId = useId();
+  const previewId = useId();
+  const errorId = useId();
 
   useEffect(() => {
     if (!target) {
@@ -49,149 +50,108 @@ export function FileExplorerRenameDialog({
       setError(null);
       return;
     }
-
     setNextName(target.name);
     setError(null);
   }, [target]);
 
-  useEffect(() => {
-    if (!target) {
-      return;
-    }
-
-    const frameId = window.requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    });
-
-    return () => {
-      window.cancelAnimationFrame(frameId);
-    };
-  }, [target]);
-
   const nextPathPreview = useMemo(() => {
-    if (!target) {
-      return "";
-    }
-
+    if (!target) return "";
     return buildSiblingPath(target.path, nextName.trim() || target.name);
   }, [nextName, target]);
 
-  if (!target) {
-    return null;
-  }
-
-  const handleSubmit = () => {
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
     const trimmedName = nextName.trim();
     const nextError = validateNextName(trimmedName);
     if (nextError) {
       setError(nextError);
+      inputRef.current?.focus();
       return;
     }
-
     setError(null);
     void onSubmit(trimmedName);
   };
 
-  // portal 到 body：本弹窗内联渲染在文件浏览器（导航栏槽位）内，而
-  // `.ai-project-shell > *` 会给每个布局槽位建 position:relative;z-index:1 的
-  // 层叠上下文——主区（会话窗口）在 DOM 序上位于导航栏之后，会把导航栏子树内
-  // 的 overlay 整体压在下面（z-index:100 跳不出父级层叠上下文）。
-  return createPortal(
-    <div
-      className="ai-dialog-overlay"
-      onClick={() => {
-        if (!saving) {
-          onClose();
-        }
+  return (
+    <Dialog
+      open={Boolean(target)}
+      onOpenChange={(open) => {
+        if (!open && !saving) onClose();
       }}
     >
-      <div
-        className="ai-dialog ai-file-rename-dialog"
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          if (isImeComposing(event)) return;
-
-          if (event.key === "Escape" && !saving) {
-            event.preventDefault();
-            onClose();
-          }
-
-          if (event.key === "Enter") {
-            event.preventDefault();
-            handleSubmit();
-          }
+      <DialogContent
+        showCloseButton
+        className="w-[min(480px,calc(100vw-2rem))]"
+        onEscapeKeyDown={(event) => {
+          if (saving) event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (saving) event.preventDefault();
+        }}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          inputRef.current?.focus();
+          inputRef.current?.select();
         }}
       >
-        <div className="ai-dialog-header">
-          <div className="ai-dialog-title-block">
-            <div className="ai-dialog-title">重命名{target.isDir ? "目录" : "文件"}</div>
-            <div className="ai-dialog-subtitle">
-              {getRelativePathDisplay(projectPath, target.path)}
+        {target && (
+          <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+            <DialogHeader>
+              <DialogTitle>重命名{target.isDir ? "目录" : "文件"}</DialogTitle>
+              <DialogDescription className="break-all font-mono text-[11px]">
+                {getRelativePathDisplay(projectPath, target.path)}
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-3 px-5 py-4">
+              <div className="space-y-1.5">
+                <label htmlFor={inputId} className="block text-xs font-medium text-foreground">
+                  新名称
+                </label>
+                <Input
+                  id={inputId}
+                  ref={inputRef}
+                  value={nextName}
+                  onChange={(event) => {
+                    setNextName(event.target.value);
+                    if (error) setError(null);
+                  }}
+                  disabled={saving}
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={error ? `${previewId} ${errorId}` : previewId}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                {error && (
+                  <p id={errorId} className="text-xs leading-5 text-destructive" role="alert">
+                    {error}
+                  </p>
+                )}
+              </div>
+
+              <div
+                id={previewId}
+                className="rounded-lg border border-border-subtle bg-muted/60 p-3"
+              >
+                <p className="text-[11px] text-muted-foreground">重命名后路径</p>
+                <p className="mt-1 break-all font-mono text-xs text-foreground">
+                  {getRelativePathDisplay(projectPath, nextPathPreview)}
+                </p>
+              </div>
             </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={saving}
-            className="ai-dialog-close"
-            aria-label="关闭重命名弹窗"
-          >
-            <X size={16} />
-          </button>
-        </div>
 
-        <div className="ai-dialog-body">
-          <div className="ai-field">
-            <label className="ai-field-label" htmlFor="file-explorer-rename-input">
-              新名称
-            </label>
-            <input
-              id="file-explorer-rename-input"
-              ref={inputRef}
-              value={nextName}
-              onChange={(event) => {
-                setNextName(event.target.value);
-                if (error) {
-                  setError(null);
-                }
-              }}
-              disabled={saving}
-              className="ai-field-input"
-            />
-          </div>
-
-          <div className="ai-file-rename-preview">
-            <div className="ai-file-rename-preview-label">重命名后路径</div>
-            <div className="ai-file-rename-preview-path">
-              {getRelativePathDisplay(projectPath, nextPathPreview)}
-            </div>
-          </div>
-
-          {error && <div className="ai-dialog-error">{error}</div>}
-        </div>
-
-        <div className="ai-dialog-footer">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={saving}
-            className="ai-button ai-button-ghost"
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={saving}
-            className="ai-button ai-button-primary"
-          >
-            {saving ? "重命名中..." : "确认重命名"}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+            <DialogFooter>
+              <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={saving}>
+                取消
+              </Button>
+              <Button type="submit" size="sm" disabled={saving}>
+                {saving ? "重命名中…" : "确认重命名"}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -1,8 +1,10 @@
+import { useId } from "react";
 import { useAhaSettings } from "../use-aha-settings";
 import { Section } from "../Section";
 import type { ModelCategory } from "../../../types";
 import { PURPOSE_DEFS, type PurposeKind } from "./provider-registry";
 import { PurposeSelect } from "./PurposeSelect";
+import { Badge } from "../../ui/badge";
 
 const PURPOSE_GROUPS: Array<{
   id: string;
@@ -18,14 +20,14 @@ const PURPOSE_GROUPS: Array<{
   },
   {
     id: "project",
-    title: "项目智能体",
+    title: "项目模型",
     description: "项目会话对话模型与 Python 教学解释模型。",
     kinds: ["projectChat", "projectSummary"],
   },
   {
     id: "chat",
-    title: "聊天智能体",
-    description: "聊天会话使用的对话与摘要模型。",
+    title: "聊天模型",
+    description: "普通聊天会话使用的对话与摘要模型。",
     kinds: ["chatChat", "chatSummary"],
   },
   {
@@ -36,52 +38,76 @@ const PURPOSE_GROUPS: Array<{
   },
 ];
 
-/**
- * 「模型用途」页：每个用途一个下拉，选项来自「模型服务」页对应分类的模型库条目。
- * 页内分区 + 顶部锚点导航；切换即自动保存。
- */
 export function PurposesPage({
   onNavigateProviders,
 }: {
   onNavigateProviders: (category: ModelCategory) => void;
 }) {
   const store = useAhaSettings();
+  const idPrefix = useId();
 
   if (store.loading || !store.settings) {
-    return <div className="ai-settings-empty">加载中...</div>;
+    return (
+      <div className="py-10 text-center text-xs text-muted-foreground" role="status">
+        正在加载模型用途…
+      </div>
+    );
   }
 
+  const jumpTo = (domId: string) => {
+    const target = document.getElementById(domId);
+    if (!target) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
+    target.focus({ preventScroll: true });
+  };
+
   return (
-    <div className="ai-set-page">
-      {/* 标题由设置外壳头部统一承担（UI-21 去重复标题），此处仅保留描述。 */}
-      <p className="ai-set-page-description">
-        为每个功能选择要使用的模型。模型在「模型服务」页按分类统一维护。
+    <div className="space-y-6">
+      <p className="text-xs leading-5 text-muted-foreground">
+        为每个功能绑定模型库中的条目（按 <code className="font-mono">libraryId</code>{" "}
+        引用，模型库更新后自动跟随）。模型在「模型服务」页统一维护。
       </p>
 
-      <nav className="ai-set-anchor-nav" aria-label="页内导航">
+      <nav
+        className="flex flex-wrap items-center gap-1 rounded-xl border border-border-subtle bg-muted/40 p-1.5"
+        aria-label="模型用途分组导航"
+      >
         {PURPOSE_GROUPS.map((group) => (
-          <a key={group.id} className="ai-set-anchor" href={`#purpose-group-${group.id}`}>
+          <button
+            key={group.id}
+            type="button"
+            className="h-7 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            onClick={() => jumpTo(`${idPrefix}-${group.id}`)}
+          >
             {group.title}
-          </a>
+          </button>
         ))}
       </nav>
 
       {PURPOSE_GROUPS.map((group) => (
         <Section
           key={group.id}
-          id={`purpose-group-${group.id}`}
+          id={`${idPrefix}-${group.id}`}
           title={group.title}
           description={group.description}
-          aside={<span className="ai-set-section-count">{group.kinds.length} 项</span>}
+          aside={
+            <Badge variant="neutral" className="font-normal tabular-nums">
+              {group.kinds.length} 项
+            </Badge>
+          }
         >
-          <div className="ai-set-purpose-list">
+          <div className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-card">
             {group.kinds.map((kind) => {
               const def = PURPOSE_DEFS.find((item) => item.kind === kind)!;
               return (
-                <div key={kind} className="ai-set-purpose-row">
-                  <div className="ai-set-purpose-meta">
-                    <span className="ai-set-purpose-title">{def.title}</span>
-                    <span className="ai-set-purpose-description">{def.description}</span>
+                <div
+                  key={kind}
+                  className="grid grid-cols-1 items-center gap-3 p-4 md:grid-cols-[minmax(0,1fr)_minmax(220px,300px)]"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <h4 className="m-0 text-xs font-semibold text-foreground">{def.title}</h4>
+                    <p className="text-xs leading-5 text-muted-foreground">{def.description}</p>
                   </div>
                   <PurposeSelect def={def} onNavigateProviders={onNavigateProviders} />
                 </div>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   X,
@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { FileGlyph } from "../file-icons";
 import { cn } from "../lib/cn";
+import { Button } from "./ui/button";
+import { Badge } from "./ui/badge";
 import {
   diffFileDisplayPath,
   parseUnifiedDiff,
@@ -25,7 +27,6 @@ import { loadDiffViewMode, saveDiffViewMode, type DiffViewMode } from "../lib/di
 
 interface Props {
   projectPath: string;
-  // "commit" = full commit diff, "file" = working-tree file diff, "commit-file" = single file in a commit
   mode: "commit" | "file" | "commit-file";
   commitHash?: string;
   filePath?: string;
@@ -34,19 +35,22 @@ interface Props {
   onClose: () => void;
 }
 
-// ── File status icon (structured meta, UI-17) ────────────────────────────────
-
 function FileStatusIcon({ file }: { file: ParsedDiffFile }) {
-  if (file.isNew) return <FilePlus2 size={13} color="var(--success)" />;
-  if (file.isDeleted) return <FileMinus2 size={13} color="var(--danger)" />;
-  if (file.renameFrom && file.renameTo) {
-    return <ArrowRightLeft size={13} color="var(--text-secondary)" />;
+  if (file.isNew)
+    return <FilePlus2 size={14} className="shrink-0 text-success" aria-hidden="true" />;
+  if (file.isDeleted) {
+    return <FileMinus2 size={14} className="shrink-0 text-destructive" aria-hidden="true" />;
   }
-  if (file.isBinary) return <Binary size={13} color="var(--text-hint)" />;
-  return <FileText size={13} color="var(--text-hint)" />;
+  if (file.renameFrom && file.renameTo) {
+    return (
+      <ArrowRightLeft size={14} className="shrink-0 text-foreground-secondary" aria-hidden="true" />
+    );
+  }
+  if (file.isBinary) {
+    return <Binary size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />;
+  }
+  return <FileText size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />;
 }
-
-// ── Main component ──────────────────────────────────────────────────────────
 
 export function GitDiffViewer({
   projectPath,
@@ -57,11 +61,11 @@ export function GitDiffViewer({
   title,
   onClose,
 }: Props) {
-  const [diff, setDiff] = useState<string>("");
+  const [diff, setDiff] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // unified / split 视图模式（UI-17 遗留）：全局 UI 偏好，跨会话持久化。
   const [viewMode, setViewMode] = useState<DiffViewMode>(() => loadDiffViewMode());
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const toggleViewMode = () => {
     setViewMode((prev) => {
@@ -77,7 +81,6 @@ export function GitDiffViewer({
 
     const load = async () => {
       try {
-        // 参数组合不满足所选模式时不发请求（与历史行为一致：显示空态）。
         const canLoad =
           (mode === "commit" && !!commitHash) ||
           (mode === "commit-file" && !!commitHash && filePath !== undefined) ||
@@ -101,45 +104,70 @@ export function GitDiffViewer({
       }
     };
 
-    load();
-  }, [projectPath, mode, commitHash, filePath, staged]);
+    void load();
+  }, [projectPath, mode, commitHash, filePath, staged, reloadNonce]);
 
   const parsedFiles = useMemo(() => parseUnifiedDiff(diff), [diff]);
 
   return (
-    <div className="ai-git-diff-shell">
-      {/* Header */}
-      <div className="ai-git-diff-header">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border-subtle bg-card px-3">
         {filePath ? (
-          <FileGlyph path={filePath} size={20} />
+          <FileGlyph path={filePath} size={18} />
         ) : (
-          <FileCode size={14} color="var(--text-muted)" />
+          <FileCode size={15} className="text-muted-foreground" aria-hidden="true" />
         )}
-        <span className="ai-git-diff-title">{title}</span>
-        <button
+        <span
+          className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-foreground"
+          title={title}
+        >
+          {title}
+        </span>
+        <Button
+          type="button"
+          variant={viewMode === "split" ? "secondary" : "ghost"}
+          size="icon-sm"
           onClick={toggleViewMode}
-          className="ai-git-icon-button"
           aria-label={viewMode === "split" ? "切换到单栏视图" : "切换到并排视图"}
           aria-pressed={viewMode === "split"}
           title={viewMode === "split" ? "切换到单栏视图" : "切换到并排视图"}
         >
-          {viewMode === "split" ? <Rows2 size={14} /> : <Columns2 size={14} />}
-        </button>
-        <button onClick={onClose} className="ai-git-icon-button" aria-label="关闭差异视图">
-          <X size={14} />
-        </button>
+          {viewMode === "split" ? <Rows2 aria-hidden="true" /> : <Columns2 aria-hidden="true" />}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={onClose}
+          aria-label="关闭差异视图"
+          title="关闭差异视图"
+        >
+          <X aria-hidden="true" />
+        </Button>
       </div>
 
-      {/* Content */}
-      <div className="ai-git-diff-scroll chat-scroll">
+      <div className="chat-scroll min-h-0 flex-1 overflow-auto">
         {loading ? (
-          <div className="git-diff-empty">正在加载差异…</div>
+          <DiffEmptyState text="正在加载差异…" />
         ) : error ? (
-          <div className="ai-git-diff-error">{error}</div>
+          <div
+            className="m-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs leading-5 text-destructive"
+            role="alert"
+          >
+            <span className="min-w-0 flex-1 break-words">{error}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setReloadNonce((n) => n + 1)}
+            >
+              重试
+            </Button>
+          </div>
         ) : diff.trim() === "" ? (
-          <div className="git-diff-empty">没有变更</div>
+          <DiffEmptyState text="没有变更" />
         ) : (
-          <div className="git-diff-viewer">
+          <div className="select-text py-2.5 pb-4 font-mono text-[13px] leading-5">
             {parsedFiles.map((file, fi) => (
               <DiffFileSection key={fi} file={file} viewMode={viewMode} />
             ))}
@@ -150,29 +178,46 @@ export function GitDiffViewer({
   );
 }
 
-// ── File section ────────────────────────────────────────────────────────────
+function DiffEmptyState({ text }: { text: string }) {
+  return (
+    <div className="px-6 py-8 text-center font-sans text-xs text-muted-foreground" role="status">
+      {text}
+    </div>
+  );
+}
 
-function DiffFileSection({ file, viewMode }: { file: ParsedDiffFile; viewMode: DiffViewMode }) {
+const DiffFileSection = memo(function DiffFileSection({
+  file,
+  viewMode,
+}: {
+  file: ParsedDiffFile;
+  viewMode: DiffViewMode;
+}) {
   const isRename = file.renameFrom !== null && file.renameTo !== null;
   const displayPath = diffFileDisplayPath(file);
 
   return (
-    <div>
+    <section>
       {file.header && (
-        <div className="git-diff-file-header">
+        <div className="sticky top-0 z-2 flex items-center gap-2 border-b border-border-subtle bg-muted px-3.5 py-2 font-sans text-xs font-semibold text-foreground">
           <FileStatusIcon file={file} />
-          <FileGlyph path={displayPath} size={20} />
+          <FileGlyph path={displayPath} size={18} />
           {isRename ? (
-            <span className="git-diff-file-path" title={`${file.renameFrom} → ${file.renameTo}`}>
-              <span className="git-diff-rename-old">{file.renameFrom}</span>
-              <span className="git-diff-rename-arrow"> → </span>
-              <span className="git-diff-rename-new">{file.renameTo}</span>
+            <span
+              className="min-w-0 flex-1 truncate font-mono text-xs"
+              title={`${file.renameFrom} → ${file.renameTo}`}
+            >
+              <span className="text-muted-foreground line-through">{file.renameFrom}</span>
+              <span className="mx-1 text-muted-foreground">→</span>
+              <span className="font-semibold text-foreground">{file.renameTo}</span>
               {file.similarity !== null && (
-                <span className="git-diff-similarity">相似度 {file.similarity}%</span>
+                <Badge variant="neutral" className="ml-2 font-sans font-normal">
+                  相似度 {file.similarity}%
+                </Badge>
               )}
             </span>
           ) : (
-            <span className="git-diff-file-path" title={displayPath}>
+            <span className="min-w-0 flex-1 truncate font-mono text-xs" title={displayPath}>
               {displayPath}
             </span>
           )}
@@ -180,11 +225,15 @@ function DiffFileSection({ file, viewMode }: { file: ParsedDiffFile; viewMode: D
       )}
 
       {file.isBinary ? (
-        <div className="git-diff-binary">二进制文件，不支持文本差异展示</div>
+        <div className="flex min-h-16 items-center justify-center border-b border-border-subtle bg-muted font-sans text-xs text-muted-foreground">
+          二进制文件，不支持文本差异展示
+        </div>
       ) : (
         file.hunks.map((hunk, hi) => (
           <div key={hi}>
-            <div className="git-diff-hunk-header">{hunk.header}</div>
+            <div className="select-none border-t border-border-subtle bg-muted pl-24 pr-3.5 py-1 font-mono text-xs leading-5 text-foreground-secondary">
+              {hunk.header}
+            </div>
             {viewMode === "split" ? (
               <SplitHunkRows hunk={hunk} />
             ) : (
@@ -193,47 +242,49 @@ function DiffFileSection({ file, viewMode }: { file: ParsedDiffFile; viewMode: D
           </div>
         ))
       )}
-    </div>
+    </section>
   );
-}
+});
 
-// ── Individual line ─────────────────────────────────────────────────────────
+const DIFF_ROW_BG: Record<DiffLineInfo["type"], string> = {
+  add: "bg-success/10",
+  del: "bg-destructive/10",
+  ctx: "",
+};
 
-function DiffLineRow({ line }: { line: DiffLineInfo }) {
-  const cls =
-    line.type === "add"
-      ? "git-diff-line git-diff-line--add"
-      : line.type === "del"
-        ? "git-diff-line git-diff-line--del"
-        : "git-diff-line git-diff-line--ctx";
+const DIFF_SIGN_COLOR: Record<DiffLineInfo["type"], string> = {
+  add: "text-success",
+  del: "text-destructive",
+  ctx: "text-muted-foreground",
+};
 
-  const signCls =
-    line.type === "add"
-      ? "git-diff-sign git-diff-sign--add"
-      : line.type === "del"
-        ? "git-diff-sign git-diff-sign--del"
-        : "git-diff-sign";
+const LINE_NUMBER_CLASS =
+  "w-10 shrink-0 select-none pr-2 text-right text-[11px] tabular-nums text-muted-foreground";
 
+const DiffLineRow = memo(function DiffLineRow({ line }: { line: DiffLineInfo }) {
   const signChar = line.type === "add" ? "+" : line.type === "del" ? "−" : " ";
 
   return (
-    <div className={cls}>
-      <span className="git-diff-ln">{line.oldLn ?? ""}</span>
-      <span className="git-diff-ln">{line.newLn ?? ""}</span>
-      <span className={signCls}>{signChar}</span>
-      <span className="git-diff-content">{line.content || " "}</span>
+    <div className={cn("flex min-h-5 whitespace-pre", DIFF_ROW_BG[line.type])}>
+      <span className={LINE_NUMBER_CLASS}>{line.oldLn ?? ""}</span>
+      <span className={LINE_NUMBER_CLASS}>{line.newLn ?? ""}</span>
+      <span
+        className={cn("w-4 shrink-0 select-none text-center font-bold", DIFF_SIGN_COLOR[line.type])}
+        aria-hidden="true"
+      >
+        {signChar}
+      </span>
+      <span className="min-w-0 flex-1 pr-3.5 text-foreground">{line.content || " "}</span>
     </div>
   );
-}
-
-// ── Split (side-by-side) row ──────────────────────────────────────────────────
+});
 
 /**
  * 单个 hunk 的 split 行：buildSplitRows 含配对行的词级 diff 计算（O(m·n)），
  * 以 hunk 身份 memo——parsedFiles 已由上层 useMemo 稳定，viewMode 切换等
  * 重渲染命中缓存不重算。
  */
-function SplitHunkRows({ hunk }: { hunk: DiffHunk }) {
+const SplitHunkRows = memo(function SplitHunkRows({ hunk }: { hunk: DiffHunk }) {
   const rows = useMemo(() => buildSplitRows(hunk), [hunk]);
   return (
     <>
@@ -242,40 +293,66 @@ function SplitHunkRows({ hunk }: { hunk: DiffHunk }) {
       ))}
     </>
   );
-}
+});
 
-function SplitRowView({ row }: { row: SplitRow }) {
+const SplitRowView = memo(function SplitRowView({ row }: { row: SplitRow }) {
   return (
-    <div className="git-diff-split-row">
-      <SplitSideView side={row.left} />
+    <div className="grid grid-cols-2">
+      <SplitSideView side={row.left} isLeft />
       <SplitSideView side={row.right} />
     </div>
   );
-}
+});
 
-function SplitSideView({ side }: { side: SplitSide }) {
-  // empty 占位侧（del/add run 不等长时补齐）：灰底无内容，读屏跳过。
+const SPLIT_SIDE_BG: Record<SplitSide["type"], string> = {
+  add: "bg-success/10",
+  del: "bg-destructive/10",
+  empty: "bg-muted/50",
+  ctx: "",
+};
+
+function SplitSideView({ side, isLeft }: { side: SplitSide; isLeft?: boolean }) {
   if (side.type === "empty") {
-    return <div className="git-diff-split-side git-diff-split-side--empty" aria-hidden="true" />;
+    return (
+      <div
+        className={cn(
+          "min-h-5 min-w-0",
+          SPLIT_SIDE_BG.empty,
+          isLeft && "border-r border-border-subtle",
+        )}
+        aria-hidden="true"
+      />
+    );
   }
 
-  const signCls =
-    side.type === "add"
-      ? "git-diff-sign git-diff-sign--add"
-      : side.type === "del"
-        ? "git-diff-sign git-diff-sign--del"
-        : "git-diff-sign";
   const signChar = side.type === "add" ? "+" : side.type === "del" ? "−" : " ";
 
   return (
-    <div className={cn("git-diff-split-side", `git-diff-split-side--${side.type}`)}>
-      <span className="git-diff-ln">{side.ln ?? ""}</span>
-      <span className={signCls}>{signChar}</span>
-      <span className="git-diff-content">
+    <div
+      className={cn(
+        "flex min-h-5 min-w-0",
+        SPLIT_SIDE_BG[side.type],
+        isLeft && "border-r border-border-subtle",
+      )}
+    >
+      <span className={LINE_NUMBER_CLASS}>{side.ln ?? ""}</span>
+      <span
+        className={cn("w-4 shrink-0 select-none text-center font-bold", DIFF_SIGN_COLOR[side.type])}
+        aria-hidden="true"
+      >
+        {signChar}
+      </span>
+      <span className="min-w-0 flex-1 pr-2.5 break-words whitespace-pre-wrap text-foreground">
         {side.segments
           ? side.segments.map((seg, si) =>
               seg.hl ? (
-                <span key={si} className={cn("git-diff-word-hl", `git-diff-word-hl--${side.type}`)}>
+                <span
+                  key={si}
+                  className={cn(
+                    "rounded-xs",
+                    side.type === "add" ? "bg-success/20" : "bg-destructive/20",
+                  )}
+                >
                   {seg.text}
                 </span>
               ) : (

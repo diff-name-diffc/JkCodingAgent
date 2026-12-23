@@ -32,7 +32,7 @@ export interface DeferredContent {
 
 /**
  * 聊天 markdown 渲染的输入整形（chat/markdown-renderer.tsx 与
- * markdown/MarkdownRendererImpl.tsx 共用）：
+ * chat/markdown-renderer.tsx 共用）：
  *
  * - 流式节流：`streaming=true` 时内容最多每 150ms 冲刷一次。用「上次冲刷
  *   时间戳」调度（leading + trailing）：定时器的触发时刻固定为

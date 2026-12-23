@@ -72,12 +72,12 @@ export function revealCanvasFilePath(canvasId: string): Promise<string> {
  * 序列化为标准 `.excalidraw` 场景 JSON：内联图片 files，清理瞬态
  * appState（选中态/编辑态等），剔除已删除元素。
  */
-export function serializeCanvasScene(scene: CanvasScene): string {
+function serializeCanvasScene(scene: CanvasScene): string {
   return serializeAsJSON(scene.elements, scene.appState, scene.files, "local");
 }
 
 /** 解析 `.excalidraw` JSON 并经 restore 修复；损坏时按空画布打开（不阻断启动）。 */
-export function parseCanvasData(dataJson: string): CanvasScene {
+function parseCanvasData(dataJson: string): CanvasScene {
   try {
     const parsed = JSON.parse(dataJson) as {
       elements?: readonly ExcalidrawElement[] | null;

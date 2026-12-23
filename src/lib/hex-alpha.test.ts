@@ -8,7 +8,7 @@ describe("hexWithAlpha", () => {
   });
 
   it("拒绝非 #rrggbb 颜色（返回 null 而非产出非法色值）", () => {
-    expect(hexWithAlpha("var(--accent)", "1f")).toBeNull();
+    expect(hexWithAlpha("var(--primary)", "1f")).toBeNull();
     expect(hexWithAlpha("#fff", "1f")).toBeNull();
     expect(hexWithAlpha("#297c7", "1f")).toBeNull();
     expect(hexWithAlpha("red", "1f")).toBeNull();

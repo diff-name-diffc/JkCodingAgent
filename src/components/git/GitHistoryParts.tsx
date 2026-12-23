@@ -1,6 +1,16 @@
-import { Check, GitBranch as GitBranchIcon, GitCommit as GitCommitIcon } from "lucide-react";
-import { getGitStatusColor, fileName, fileDir } from "../../utils";
+import { memo, type ReactNode } from "react";
+import {
+  GitBranch as GitBranchIcon,
+  GitCommit as GitCommitIcon,
+  Loader2,
+  Tag,
+  X,
+} from "lucide-react";
+import { fileDir, fileName } from "../../utils";
+import { cn } from "../../lib/cn";
 import { FileGlyph } from "../../file-icons";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 
 export interface GitCommit {
   hash: string;
@@ -29,150 +39,192 @@ export interface GitCommitFile {
   deletions: number;
 }
 
-export function CommitRow({
+function statusClass(status: string): string {
+  if (status === "A") return "text-success";
+  if (status === "D") return "text-destructive";
+  if (status === "R") return "text-info";
+  return "text-warning";
+}
+
+export const CommitRow = memo(function CommitRow({
   commit,
   isSelected,
   isMainActive = false,
-  onClick,
+  onSelect,
 }: {
   commit: GitCommit;
   isSelected: boolean;
-  /** 该提交的 diff 标签当前为主区活动标签（UI-17 对应高亮）。 */
   isMainActive?: boolean;
-  onClick: () => void;
+  onSelect: (commit: GitCommit) => void | Promise<void>;
 }) {
-  const hasBranch = commit.refs.some((r) => !r.startsWith("tag:") && !r.includes("HEAD"));
-  const branchNames = commit.refs
-    .filter((r) => !r.startsWith("tag:") && !r.includes("HEAD ->"))
-    .map((r) => r.trim());
-
-  const rowClass = [
-    "ai-git-commit-row",
-    isSelected ? "is-selected" : "",
-    isMainActive ? "is-active" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const active = isSelected || isMainActive;
+  const subject = commit.message.split("\n", 1)[0] || commit.message;
 
   return (
-    <div onClick={onClick} className={rowClass}>
-      {/* Dot indicator */}
-      <div className="ai-git-commit-dot-wrap">
-        <div
-          className={[
-            "ai-git-commit-dot",
-            isSelected ? "is-selected" : "",
-            hasBranch ? "has-ref" : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-        />
-      </div>
+    <li className="px-1.5">
+      <button
+        type="button"
+        onClick={() => onSelect(commit)}
+        aria-current={isMainActive ? "true" : undefined}
+        title={commit.message}
+        className={cn(
+          "relative flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+          active ? "bg-surface-selected" : "hover:bg-muted",
+        )}
+      >
+        <span
+          className="relative mt-1 flex size-3 shrink-0 items-center justify-center"
+          aria-hidden="true"
+        >
+          <span
+            className={cn(
+              "size-2 rounded-full ring-2 ring-sidebar",
+              active ? "bg-primary" : "bg-control-border",
+            )}
+          />
+        </span>
 
-      <div className="ai-git-commit-main">
-        <div className="ai-git-commit-head">
-          <span className="ai-git-commit-message">{commit.message}</span>
-          {branchNames.map((ref) => (
-            <span key={ref} className="ai-git-ref-pill">
-              {ref}
+        <span className="min-w-0 flex-1 space-y-1">
+          <span className="block truncate text-xs font-medium leading-4 text-foreground">
+            {subject}
+          </span>
+          {commit.refs.length > 0 && (
+            <span className="flex flex-wrap gap-1">
+              {commit.refs.map((ref) => {
+                const isTag = ref.startsWith("tag:");
+                const text = ref.replace(/^tag:\s*/, "").trim();
+                return (
+                  <Badge
+                    key={ref}
+                    variant={isTag ? "warning" : "outline"}
+                    className="max-w-32 px-1.5 text-[10px] font-normal"
+                  >
+                    {isTag ? <Tag aria-hidden="true" /> : <GitBranchIcon aria-hidden="true" />}
+                    <span className="truncate">{text}</span>
+                  </Badge>
+                );
+              })}
             </span>
-          ))}
-        </div>
-        <div className="ai-git-commit-meta">
-          <span>{commit.short_hash}</span>
-          <span>{commit.author}</span>
-          <span>{commit.date}</span>
-        </div>
-      </div>
-    </div>
+          )}
+          <span className="flex min-w-0 items-center gap-2 text-[10px] text-muted-foreground">
+            <span className="shrink-0 font-mono text-foreground-secondary">
+              {commit.short_hash}
+            </span>
+            <span className="min-w-0 flex-1 truncate">{commit.author}</span>
+            <span className="shrink-0 tabular-nums">{commit.date}</span>
+          </span>
+        </span>
+      </button>
+    </li>
   );
-}
-
-export function BranchOption({
-  name,
-  current,
-  active,
-  onClick,
-}: {
-  name: string;
-  current: boolean;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <div
-      onClick={onClick}
-      className={active ? "ai-git-branch-option is-active" : "ai-git-branch-option"}
-    >
-      <GitBranchIcon size={11} />
-      <span className="ai-git-branch-option-name">{name}</span>
-      {current && <span className="ai-git-current-pill">当前</span>}
-      {active && <Check size={11} />}
-    </div>
-  );
-}
+});
 
 export function CommitDetailPanel({
   detail,
   loading,
   onFileClick,
+  onClose,
 }: {
   detail: GitCommitDetail;
   loading: boolean;
   onFileClick?: (path: string) => void;
+  onClose: () => void;
 }) {
-  if (loading) {
-    return <div className="ai-git-empty">加载中…</div>;
-  }
-
   return (
-    <div className="ai-git-detail-scroll chat-scroll">
-      {/* Commit meta */}
-      <div className="ai-git-detail-meta">
-        <div className="ai-git-detail-meta-row">
-          <GitCommitIcon size={12} />
-          <span className="ai-git-detail-hash">{detail.short_hash}</span>
-          <span>{detail.author}</span>
-          <span className="ai-git-detail-date">{detail.date}</span>
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-card">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
+        <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
+          <GitCommitIcon className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+          <span className="font-mono">{detail.short_hash}</span>
         </div>
-        <div className="ai-git-detail-message">{detail.message}</div>
-        <div className="ai-git-detail-summary">
-          共变更 {detail.files.length} 个文件{" "}
-          <span className="ai-git-detail-add">+{detail.total_additions}</span>{" "}
-          <span className="ai-git-detail-del">-{detail.total_deletions}</span>
-        </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="关闭提交详情"
+          title="关闭详情"
+          onClick={onClose}
+        >
+          <X aria-hidden="true" />
+        </Button>
       </div>
 
-      {/* File list */}
-      {detail.files.map((f) => {
-        const color = getGitStatusColor(f.status);
-        const name = fileName(f.path);
-        const dir = fileDir(f.path);
-        const clickable = !!onFileClick;
-        return (
-          <div
-            key={f.path}
-            onClick={clickable ? () => onFileClick(f.path) : undefined}
-            className={clickable ? "ai-git-detail-file-row is-clickable" : "ai-git-detail-file-row"}
-          >
-            <span
-              className="ai-git-detail-status"
-              style={{
-                color,
-              }}
-            >
-              {f.status}
+      {loading ? (
+        <div
+          className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground"
+          role="status"
+        >
+          <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+          加载提交详情…
+        </div>
+      ) : (
+        <div className="chat-scroll min-h-0 flex-1 overflow-y-auto p-3">
+          <p className="whitespace-pre-wrap break-words text-xs font-medium leading-5 text-foreground">
+            {detail.message}
+          </p>
+          <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+            <span className="truncate">{detail.author}</span>
+            <span>·</span>
+            <span className="tabular-nums">{detail.date}</span>
+          </p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-lg bg-muted/60 px-2.5 py-2 text-[11px] text-muted-foreground">
+            <span>{detail.files.length} 个文件</span>
+            <span className="font-mono tabular-nums text-success">+{detail.total_additions}</span>
+            <span className="font-mono tabular-nums text-destructive">
+              -{detail.total_deletions}
             </span>
-            <FileGlyph path={f.path} size={20} />
-            <span className="ai-git-detail-file-name-wrap">
-              <span className="ai-git-detail-file-name">{name}</span>
-              {dir && <span className="ai-git-detail-file-dir">{dir}</span>}
-            </span>
-            <span className="ai-git-detail-add">+{f.additions}</span>
-            <span className="ai-git-detail-del">-{f.deletions}</span>
           </div>
-        );
-      })}
+
+          <ul className="mt-3 space-y-0.5" role="list" aria-label="提交内变更文件">
+            {detail.files.map((f) => {
+              const name = fileName(f.path);
+              const dir = fileDir(f.path);
+              const body: ReactNode = (
+                <>
+                  <span
+                    className={cn(
+                      "w-4 shrink-0 text-center font-mono text-[11px] font-bold",
+                      statusClass(f.status),
+                    )}
+                  >
+                    {f.status}
+                  </span>
+                  <FileGlyph path={f.path} size={16} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs text-foreground">{name}</span>
+                    {dir && (
+                      <span className="block truncate font-mono text-[10px] text-muted-foreground">
+                        {dir}
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-success">
+                    +{f.additions}
+                  </span>
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-destructive">
+                    -{f.deletions}
+                  </span>
+                </>
+              );
+              return (
+                <li key={f.path}>
+                  {onFileClick ? (
+                    <button
+                      type="button"
+                      onClick={() => onFileClick(f.path)}
+                      title={f.path}
+                      className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      {body}
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1.5 px-1.5 py-1.5">{body}</div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

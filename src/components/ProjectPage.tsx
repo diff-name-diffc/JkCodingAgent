@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import type { ModelCategory, Project } from "../types";
+import type { Project } from "../types";
 import { SessionPanel } from "./SessionPanel";
 import { PanelLeftOpen } from "lucide-react";
 import { AppRail } from "./shell/AppRail";
@@ -42,7 +42,6 @@ export function ProjectPage({
   visible = true,
   allProjects = [],
   openProjects,
-  onBack,
   onNavigateHome,
   onSwitchProject,
   onCloseProject,
@@ -54,7 +53,6 @@ export function ProjectPage({
   /** 当前已打开（挂载）的项目窗口，展示在左侧项目栏。必传：项目栏语义
    * 是「仅展示已打开的窗口」，不在组件内回退 allProjects，避免两套语义。 */
   openProjects: Project[];
-  onBack: () => void;
   /** 全局 rail 入口：定向返回欢迎页的聊天/项目/架构空间（UI-07）。 */
   onNavigateHome?: (space: "chat" | "projects" | "architecture") => void;
   onSwitchProject: (project: Project) => void;
@@ -77,11 +75,6 @@ export function ProjectPage({
   // 终端 dock 两态机（UI-19）：mounted 后保持挂载（xterm/PTY 保活），
   // visible 只控制显示；仅「结束会话」卸载组件并 kill shell。
   const [terminalDock, setTerminalDock] = useState<TerminalDockState>(TERMINAL_DOCK_CLOSED);
-  const [showDispatcherSettings, setShowDispatcherSettings] = useState(false);
-  // 「配置模型」深链携带的目标分类（UI-25 遗留）；null 走 ProvidersPage 缺省。
-  const [settingsProvidersCategory, setSettingsProvidersCategory] = useState<ModelCategory | null>(
-    null,
-  );
   const [showMcpStatus, setShowMcpStatus] = useState(false);
   const {
     status: mcpStatus,
@@ -214,9 +207,6 @@ export function ProjectPage({
             project={project}
             activeSessionId={activeSessionId}
             onSelectSession={handleSelectSession}
-            onBack={onBack}
-            onCollapse={() => setSessionSidebarCollapsed(true)}
-            hideChrome
           />
         }
         filesContent={
@@ -258,15 +248,15 @@ export function ProjectPage({
         }
       />
     ) : (
-      <div className="ai-context-nav-collapsed">
+      <div className="flex w-10 shrink-0 flex-col items-center border-r border-border-subtle bg-sidebar py-2">
         <button
           type="button"
-          className="ai-context-nav-collapse"
+          className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           aria-label="展开导航"
           title="展开导航"
           onClick={() => setSessionSidebarCollapsed(false)}
         >
-          <PanelLeftOpen size={14} strokeWidth={2} />
+          <PanelLeftOpen className="size-3.5" aria-hidden="true" />
         </button>
       </div>
     );
@@ -283,10 +273,6 @@ export function ProjectPage({
       onSelectSession={handleSelectSession}
       onOpenMarkdownLink={handleOpenMarkdownLink}
       onOpenMcpStatus={() => setShowMcpStatus(true)}
-      onOpenSettings={(options) => {
-        setSettingsProvidersCategory(options?.providersCategory ?? null);
-        setShowDispatcherSettings(true);
-      }}
       workspaceVisible={visible}
       budget={budget}
       editorPaneRatio={editorPaneRatio}
@@ -330,25 +316,15 @@ export function ProjectPage({
       workbench={workbenchNode}
       shellTerminal={shellTerminalNode}
       statusDock={statusDockNode}
-      mainStyle={{
-        flex: 1,
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-        background: "var(--bg-panel)",
-      }}
     />
   );
 
   const overlayNode = (
     <ProjectOverlays
-      showSettings={showDispatcherSettings}
-      settingsProvidersCategory={settingsProvidersCategory}
       showMcpStatus={showMcpStatus}
       mcpStatus={mcpStatus}
       mcpChecking={mcpChecking}
       mcpUpdatingServer={mcpUpdatingServer}
-      onCloseSettings={() => setShowDispatcherSettings(false)}
       onCloseMcpStatus={() => setShowMcpStatus(false)}
       onRefreshMcpStatus={() => {
         refreshMcpStatus().catch(console.error);
@@ -362,7 +338,6 @@ export function ProjectPage({
   return (
     <ProjectWorkspaceLayout
       visible={visible}
-      rootStyle={{ flex: 1, display: "flex", overflow: "hidden" }}
       rail={railNode}
       sessionPanel={sessionPanelNode}
       main={mainNode}

@@ -90,10 +90,6 @@ export type ModelCategory = "text" | "vision" | "image" | "imageEdit" | "asr" | 
  * 打开设置弹窗的深链参数：「配置模型」等入口可携带目标分类，落到「模型服务」页
  * 对应标签。无参调用打开默认页。
  */
-export interface OpenSettingsOptions {
-  providersCategory?: ModelCategory;
-}
-
 /** 分类模型库条目：每个条目独立持有 url/apiKey/model 与容量（maxTokens/contextWindow），
  * 供「模型用途」页按分类引用——容量与凭据一样以库条目为唯一权威源。 */
 export interface ModelLibraryEntry {

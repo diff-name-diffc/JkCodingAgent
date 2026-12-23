@@ -3,14 +3,23 @@ export interface BrowserLogPaneProps {
   logs: string[];
 }
 
-/** 浏览器日志/错误条（UI-18 拆分）：错误红字置顶，日志保留最近 31 条。 */
 export function BrowserLogPane({ error, logs }: BrowserLogPaneProps) {
   if (!error && logs.length === 0) return null;
   return (
-    <div className="ai-browser-log chat-scroll">
-      {error && <div className="ai-browser-log-error">{error}</div>}
+    <div
+      className="chat-scroll max-h-28 shrink-0 overflow-y-auto border-t border-border-subtle bg-muted/35 px-3 py-2 font-mono text-[11px] leading-4 text-muted-foreground"
+      role="log"
+      aria-label="浏览器运行日志"
+    >
+      {error && (
+        <p className="whitespace-pre-wrap break-all text-destructive" role="alert">
+          错误：{error}
+        </p>
+      )}
       {logs.map((item, index) => (
-        <div key={`${index}-${item}`}>{item}</div>
+        <div key={`${index}-${item}`} className="whitespace-pre-wrap break-all">
+          {item}
+        </div>
       ))}
     </div>
   );

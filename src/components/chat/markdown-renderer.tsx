@@ -20,7 +20,7 @@ import { normalizeMarkdownMath } from "../../lib/normalize-math";
 import { toast } from "../Toast";
 import { MarkdownImage } from "../markdown/MarkdownImage";
 import { MarkdownLink } from "../markdown/MarkdownLink";
-import { chatSafeSchema } from "../markdown/sanitize-schema";
+import { chatSafeSchema, chatUrlTransform } from "../markdown/sanitize-schema";
 import { useDeferredContent } from "../markdown/use-deferred-content";
 import { StatusPill } from "../detail/StatusPill";
 import { useKatexCopy } from "./katex-copy";
@@ -29,34 +29,9 @@ import { createLazyMermaidPlugin } from "./lazy-mermaid-plugin";
 import { markdownTableComponents } from "./markdown-table";
 
 /**
- * Streamdown-based markdown renderer for the chat surface (AI text messages).
- *
- * Replaces the legacy react-markdown pipeline for chat bubbles with
- * <Streamdown>, which is purpose-built for token-streamed markdown:
- *   - unterminated block parsing (remend) while streaming
- *   - per-block memoization — during streaming only the tail block re-renders
- *   - built-in blinking caret on the last block (mode="streaming")
- *   - GFM tables, KaTeX math, Mermaid diagrams, Shiki highlighting via plugins
- *
- * Input shaping (markdown/use-deferred-content.ts, shared with the legacy
- * pipeline): streaming segments are throttled to ~150ms before the
- * normalize+parse pass, and contents over 10KB render a plain-text
- * placeholder for the first frame only. Code highlighting uses our own shiki
- * plugin (shiki-code-plugin.ts — core engine + on-demand languages, replaces
- * @streamdown/code's full bundled registry); mermaid loads on first diagram
- * via lazy-mermaid-plugin.ts.
- *
- * Styling hooks live in styles/tailwind.css under `.ai-streamdown` (code card)
- * and `.ai-md-table` (booktabs-style tables — tables go through the custom
- * renderers in chat/markdown-table.tsx because streamdown's default table DOM
- * carries Tailwind utility classes that outrank components-layer overrides).
- * User messages do NOT go through this — they stay plain text
- * (see user-message.tsx).
- *
- * The Python "Run" button / inline run output is preserved from the legacy
- * renderer via a streamdown custom renderer for python code blocks, wired
- * through PythonRunContext (messageId + codeBlockIndex + codeHash stay
- * compatible with existing python_runs DB records).
+ * 应用统一的 Streamdown Markdown 渲染器：支持流式分块 memo、GFM 表格、KaTeX、
+ * Mermaid、按需 Shiki 语言高亮、图片/安全链接与 Python 代码块运行。
+ * 排版基类为 .ai-streamdown，表格与代码块使用共享语义组件。
  */
 
 export interface MarkdownRendererProps {
@@ -71,6 +46,8 @@ export interface MarkdownRendererProps {
   }) => void;
   pythonRunRecords?: Record<string, PythonCodeRunRecord>;
   className?: string;
+  /** document 提供文件预览更宽松的段落与标题尺度。 */
+  variant?: "chat" | "document";
 }
 
 /** 无围栏时跳过代码块索引（python 运行记录映射用不到）。 */
@@ -138,11 +115,15 @@ function InlineRunOutput({ record }: { record: PythonCodeRunRecord }) {
   if (!stdout && !stderr) {
     if (isRunning) {
       return (
-        <div className="python-inline-output">
-          <div className="python-inline-running">
-            <span className="python-inline-spinner" />
-            <span>运行中…</span>
-          </div>
+        <div
+          className="my-2 flex items-center gap-2 rounded-lg border border-border-subtle bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground"
+          role="status"
+        >
+          <span
+            className="size-3 animate-spin rounded-full border-2 border-border border-t-primary motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+          <span>运行中…</span>
         </div>
       );
     }
@@ -150,15 +131,20 @@ function InlineRunOutput({ record }: { record: PythonCodeRunRecord }) {
   }
 
   return (
-    <div className="python-inline-output">
+    <div className="my-2 overflow-hidden rounded-lg border border-border-subtle bg-muted/40 text-xs leading-5">
       {stdout && (
-        <pre className="python-inline-stdout">
-          <code>{stdout}</code>
+        <pre className="m-0 overflow-x-auto px-3 py-2 whitespace-pre-wrap break-words">
+          <code className="font-mono text-foreground">{stdout}</code>
         </pre>
       )}
       {stderr && (
-        <pre className="python-inline-stderr">
-          <code>{stderr}</code>
+        <pre
+          className={
+            "m-0 overflow-x-auto px-3 py-2 whitespace-pre-wrap break-words" +
+            (stdout ? " border-t border-destructive/20" : "")
+          }
+        >
+          <code className="font-mono text-destructive">{stderr}</code>
         </pre>
       )}
     </div>
@@ -174,12 +160,7 @@ function notifyCodeCopyError(error: Error): void {
   toast.warning(`复制代码失败：${error.message}`);
 }
 
-/**
- * Custom streamdown renderer for python code blocks: streamdown's own
- * <CodeBlock> (Shiki highlighting + header + copy button) plus the Python
- * run button / status badge / inline output carried over from the legacy
- * MarkdownCodeBlock.
- */
+/** Python 代码块：Streamdown CodeBlock 外加运行入口、状态徽标与内联运行输出。 */
 function PythonCodeRenderer({ code, isIncomplete, language }: CustomRendererProps) {
   const { messageId, streaming, onRunPython, pythonRunRecords, codeIndexByHash } =
     useContext(PythonRunContext);
@@ -197,6 +178,7 @@ function PythonCodeRenderer({ code, isIncomplete, language }: CustomRendererProp
         {showRunButton && (
           <button
             type="button"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium focus-visible:outline-2 focus-visible:outline-ring"
             onClick={() => onRunPython?.({ messageId: messageId!, codeBlockIndex, code, codeHash })}
             title="运行 Python 代码"
           >
@@ -205,7 +187,12 @@ function PythonCodeRenderer({ code, isIncomplete, language }: CustomRendererProp
           </button>
         )}
         {isRunning && (
-          <button type="button" disabled title="正在执行…">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium opacity-70"
+            disabled
+            title="正在执行…"
+          >
             <Play size={13} />
             运行中…
           </button>
@@ -240,7 +227,7 @@ const streamdownPlugins = {
 };
 // streamdown 的 rehypePlugins prop 会整体替换默认插件链（raw → sanitize →
 // harden）。自定义链必须自带 rehypeRaw（缺失时 streamdown 会把 raw HTML
-// 降级为纯文本），sanitize 使用与 react-markdown 管线共享的 chatSafeSchema
+// 降级为纯文本），sanitize 使用共享的 chatSafeSchema（含 chat-image:// 白名单）
 // ——默认 schema 的 src 白名单只有 http/https，会静默剥掉 chat-image:// 的
 // <img src>（Agent 生成图因此在聊天气泡里渲染不出来）。不引入 rehype-harden：
 // streamdown 默认 harden 配置为全放行（allowedProtocols:["*"] 等效空操作），
@@ -266,6 +253,8 @@ const streamdownControls = {
   table: false,
 } as const;
 const streamdownLinkSafety = { enabled: false } as const;
+const DOCUMENT_PROSE_CLASS =
+  "text-[15px] leading-[1.8] [&_h1]:text-[1.75em] [&_h2]:text-[1.4em] [&_h3]:text-[1.2em]";
 const shikiTheme = [NEUTRAL_LIGHT_THEME, NEUTRAL_DARK_THEME] as [
   typeof NEUTRAL_LIGHT_THEME,
   typeof NEUTRAL_DARK_THEME,
@@ -278,6 +267,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   onRunPython,
   pythonRunRecords,
   className,
+  variant = "chat",
 }: MarkdownRendererProps) {
   // 已经开始流式渲染的正文继续使用同一分块树；只关闭动画与光标。
   // 切换为 static 会替换整段 DOM，工具轮切换时会丢失正在阅读的选区。
@@ -303,7 +293,13 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   if (deferred) {
     // 大文本首帧降级：先出纯文本让列表可滚动，rAF 后切换完整渲染。
     return (
-      <div className={cn("ai-streamdown text-[15px] leading-7 text-foreground", className)}>
+      <div
+        className={cn(
+          "ai-streamdown text-foreground",
+          variant === "document" ? DOCUMENT_PROSE_CLASS : "text-[15px] leading-7",
+          className,
+        )}
+      >
         <pre className="whitespace-pre-wrap break-words">{effectiveContent}</pre>
       </div>
     );
@@ -311,7 +307,11 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
 
   return (
     <div
-      className={cn("ai-streamdown text-[15px] leading-7 text-foreground", className)}
+      className={cn(
+        "ai-streamdown text-foreground",
+        variant === "document" ? DOCUMENT_PROSE_CLASS : "text-[15px] leading-7",
+        className,
+      )}
       {...katexCopyProps}
     >
       <PythonRunContext.Provider value={pythonRunContext}>
@@ -325,6 +325,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           shikiTheme={shikiTheme}
           controls={streamdownControls}
           linkSafety={streamdownLinkSafety}
+          urlTransform={chatUrlTransform}
         >
           {normalizedContent}
         </Streamdown>

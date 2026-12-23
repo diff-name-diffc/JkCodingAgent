@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from "react";
+import { AlertCircle, AlertTriangle, CheckCircle2, X, type LucideIcon } from "lucide-react";
 import type React from "react";
+import { cn } from "../lib/cn";
 
-export type ToastKind = "success" | "error" | "warning";
+type ToastKind = "success" | "error" | "warning";
 
-/** 同屏 toast 上限，超出丢最旧。 */
 const TOAST_CAP = 4;
 
 export type ToastItem = {
@@ -17,15 +18,12 @@ let nextId = 1;
 const listeners = new Set<() => void>();
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 
-/** success 是即时正向确认，比错误/警告更快消失。 */
-export function toastDurationMs(kind: ToastKind): number {
-  return kind === "success" ? 2500 : 5000;
+/** Errors remain visible until dismissed; transient confirmations auto-dismiss. */
+export function toastDurationMs(kind: ToastKind): number | null {
+  if (kind === "error") return null;
+  return kind === "success" ? 3000 : 6000;
 }
 
-/**
- * 相同 kind+文案的旧条目先移除再追加（重复提示合并并重置时长，
- * 避免自动保存等高频场景堆叠），随后按上限截断丢最旧。
- */
 export function mergeToastList(prev: ToastItem[], next: ToastItem, cap = TOAST_CAP): ToastItem[] {
   return [...prev.filter((t) => !(t.kind === next.kind && t.message === next.message)), next].slice(
     -cap,
@@ -49,16 +47,25 @@ function dismiss(id: number) {
 }
 
 function push(kind: ToastKind, message: string) {
+  for (const item of toasts) {
+    if (item.kind === kind && item.message === message) {
+      const timer = timers.get(item.id);
+      if (timer) clearTimeout(timer);
+      timers.delete(item.id);
+    }
+  }
   const id = nextId++;
   toasts = mergeToastList(toasts, { id, kind, message });
   emit();
-  timers.set(
-    id,
-    setTimeout(() => dismiss(id), toastDurationMs(kind)),
-  );
+  const duration = toastDurationMs(kind);
+  if (duration !== null) {
+    timers.set(
+      id,
+      setTimeout(() => dismiss(id), duration),
+    );
+  }
 }
 
-/** 全局命令式 toast：组件、hooks 与模块级 store（非渲染路径）均可直接调用。 */
 export const toast = {
   success: (message: string) => push("success", message),
   error: (message: string) => push("error", message),
@@ -75,27 +82,65 @@ function getSnapshot(): ToastItem[] {
   return toasts;
 }
 
-function useToasts(): ToastItem[] {
-  return useSyncExternalStore(subscribe, getSnapshot);
-}
+const KIND_META: Record<ToastKind, { Icon: LucideIcon; iconClass: string; borderClass: string }> = {
+  success: {
+    Icon: CheckCircle2,
+    iconClass: "text-success",
+    borderClass: "border-success/35",
+  },
+  warning: {
+    Icon: AlertTriangle,
+    iconClass: "text-warning",
+    borderClass: "border-warning/35",
+  },
+  error: {
+    Icon: AlertCircle,
+    iconClass: "text-destructive",
+    borderClass: "border-destructive/40",
+  },
+};
 
-/** 应用级 toast 视口的唯一挂载点（main.tsx）：children 之后渲染全局右下角提示栈。 */
 export function ToastProvider({ children }: { children: React.ReactNode }) {
-  const items = useToasts();
-  if (items.length === 0) return <>{children}</>;
+  const items = useSyncExternalStore(subscribe, getSnapshot);
   return (
     <>
       {children}
-      <div className="ai-toast-stack" role="status" aria-live="polite">
-        {items.map((t) => (
-          <div key={t.id} className={`ai-toast-item is-${t.kind}`}>
-            <span className="ai-toast-message">{t.message}</span>
-            <button onClick={() => toast.dismiss(t.id)} className="ai-toast-close">
-              ×
-            </button>
-          </div>
-        ))}
-      </div>
+      {items.length > 0 && (
+        <section
+          aria-label="通知"
+          data-toast-viewport=""
+          className="pointer-events-none fixed bottom-4 right-4 z-[600] flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2"
+        >
+          {items.map((item) => {
+            const meta = KIND_META[item.kind];
+            const Icon = meta.Icon;
+            return (
+              <div
+                key={item.id}
+                role={item.kind === "error" ? "alert" : "status"}
+                aria-atomic="true"
+                className={cn(
+                  "pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-popover p-3 text-popover-foreground shadow-md animate-fade-in",
+                  meta.borderClass,
+                )}
+              >
+                <Icon className={cn("mt-0.5 size-4 shrink-0", meta.iconClass)} aria-hidden="true" />
+                <p className="min-w-0 flex-1 break-words text-xs leading-5 text-foreground">
+                  {item.message}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => toast.dismiss(item.id)}
+                  aria-label="关闭通知"
+                  className="-mr-1 -mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
+        </section>
+      )}
     </>
   );
 }

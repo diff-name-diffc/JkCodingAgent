@@ -1,9 +1,8 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useId } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { RefreshCw, GitCommit, Sparkles, RotateCcw } from "lucide-react";
+import { GitCommit, GitPullRequest, Loader2, Minus, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { useCancellableInvoke } from "../hooks/useCancellableInvoke";
 import { fileName } from "../utils";
-import { isImeComposing } from "../lib/keyboard-bindings";
 import {
   ErrorRow,
   FileRow,
@@ -11,8 +10,10 @@ import {
   TopSectionHeader,
   type GitFileChange,
 } from "./git/GitChangesParts";
+import { Button } from "./ui/button";
+import { Textarea } from "./ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
-/** 活动的主区文件 diff 标签描述（UI-17 导航列表 ↔ diff 对应）。 */
 interface ActiveFileDiff {
   path: string;
   staged: boolean;
@@ -23,13 +24,15 @@ interface ActionError {
   retry: () => void;
 }
 
-interface Props {
+export function GitChanges({
+  projectPath,
+  onFileSelect,
+  activeFileDiff = null,
+}: {
   projectPath: string;
   onFileSelect: (filePath: string, staged: boolean, label: string) => void;
   activeFileDiff?: ActiveFileDiff | null;
-}
-
-export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }: Props) {
+}) {
   const [changes, setChanges] = useState<GitFileChange[]>([]);
   const [loading, setLoading] = useState(false);
   const [commitMsg, setCommitMsg] = useState("");
@@ -41,6 +44,8 @@ export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }:
   const [commitMsgError, setCommitMsgError] = useState(false);
   const [trackedCollapsed, setTrackedCollapsed] = useState(false);
   const [untrackedCollapsed, setUntrackedCollapsed] = useState(false);
+  const commitInputId = useId();
+  const messageErrorId = useId();
 
   const { safeInvoke, isCancelled } = useCancellableInvoke();
 
@@ -49,7 +54,7 @@ export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }:
     setLoadError(null);
     try {
       const result = await safeInvoke<GitFileChange[]>("git_status", { projectPath });
-      if (result === null) return; // Component unmounted
+      if (result === null) return;
       setChanges(result);
     } catch (e) {
       if (!isCancelled()) setLoadError(String(e));
@@ -59,7 +64,7 @@ export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }:
   }, [projectPath, safeInvoke, isCancelled]);
 
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh]);
 
   const trackedFiles = changes.filter((c) => c.status !== "?");
@@ -68,31 +73,33 @@ export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }:
   const unstagedFiles = trackedFiles.filter((c) => !c.staged);
   const nothingStaged = stagedFiles.length === 0;
 
-  const stageToggle = async (c: GitFileChange) => {
-    setStageError(null);
-    try {
-      await safeInvoke<void>("git_stage", {
-        projectPath,
-        files: [c.path],
-        unstage: c.staged,
-      });
-      refresh();
-    } catch (err) {
-      if (!isCancelled()) {
-        setStageError({
-          message: String(err),
-          retry: () => void stageToggle(c),
+  const stageToggle = useCallback(
+    async (c: GitFileChange) => {
+      setStageError(null);
+      try {
+        await safeInvoke<void>("git_stage", {
+          projectPath,
+          files: [c.path],
+          unstage: c.staged,
         });
+        await refresh();
+      } catch (err) {
+        if (!isCancelled())
+          setStageError({ message: String(err), retry: () => void stageToggle(c) });
       }
-    }
-  };
+    },
+    [projectPath, safeInvoke, isCancelled, refresh],
+  );
 
-  const handleStageToggle = (c: GitFileChange, e: React.MouseEvent) => {
-    e.stopPropagation();
-    void stageToggle(c);
-  };
+  const handleRowToggle = useCallback((c: GitFileChange) => void stageToggle(c), [stageToggle]);
+  const handleRowOpen = useCallback(
+    (c: GitFileChange) => {
+      const suffix = c.status === "?" ? "（未跟踪）" : c.staged ? "（已暂存）" : "（未暂存）";
+      onFileSelect(c.path, c.staged, `${fileName(c.path)}${suffix}`);
+    },
+    [onFileSelect],
+  );
 
-  /** 全部暂存只作用于「已修改」区列出的未暂存文件（不波及未跟踪区）。 */
   const handleStageAll = async () => {
     setStageError(null);
     try {
@@ -100,11 +107,10 @@ export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }:
         projectPath,
         files: unstagedFiles.map((c) => c.path),
       });
-      refresh();
+      await refresh();
     } catch (err) {
-      if (!isCancelled()) {
+      if (!isCancelled())
         setStageError({ message: String(err), retry: () => void handleStageAll() });
-      }
     }
   };
 
@@ -116,11 +122,10 @@ export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }:
         files: stagedFiles.map((c) => c.path),
         unstage: true,
       });
-      refresh();
+      await refresh();
     } catch (err) {
-      if (!isCancelled()) {
+      if (!isCancelled())
         setStageError({ message: String(err), retry: () => void handleUnstageAll() });
-      }
     }
   };
 
@@ -129,16 +134,12 @@ export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }:
     setCommitError(null);
     try {
       const msg = await safeInvoke<string>("generate_commit_message", { projectPath });
-      if (msg === null) return; // Component unmounted
+      if (msg === null) return;
       setCommitMsg(msg);
       if (commitMsgError) setCommitMsgError(false);
     } catch (err) {
-      if (!isCancelled()) {
-        setCommitError({
-          message: String(err),
-          retry: () => void handleGenerateMsg(),
-        });
-      }
+      if (!isCancelled())
+        setCommitError({ message: String(err), retry: () => void handleGenerateMsg() });
     } finally {
       if (!isCancelled()) setGeneratingMsg(false);
     }
@@ -147,6 +148,7 @@ export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }:
   const handleCommit = async () => {
     if (!commitMsg.trim()) {
       setCommitMsgError(true);
+      document.getElementById(commitInputId)?.focus();
       return;
     }
     setCommitMsgError(false);
@@ -155,9 +157,8 @@ export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }:
     try {
       await invoke("git_commit", { projectPath, message: commitMsg.trim() });
       setCommitMsg("");
-      refresh();
+      await refresh();
     } catch (err) {
-      // 提交文本在失败路径保留，便于修改后重试。
       setCommitError({ message: String(err), retry: () => void handleCommit() });
     } finally {
       setCommitting(false);
@@ -167,19 +168,34 @@ export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }:
   const commitDisabled = committing || generatingMsg || nothingStaged;
 
   return (
-    <div className="ai-git-changes">
-      {/* Header */}
-      <div className="ai-git-header">
-        <span className="ai-git-title">变更</span>
-        <button onClick={refresh} title="刷新" className="ai-git-icon-button">
-          <RefreshCw size={13} className={loading ? "spin" : ""} />
-        </button>
+    <div className="flex h-full min-h-0 flex-col bg-sidebar">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2.5 text-[11px] text-muted-foreground">
+        <span className="tabular-nums">
+          {changes.length === 0 ? "工作区干净" : `${changes.length} 个文件变更`}
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="刷新变更列表"
+          title="刷新变更列表"
+          onClick={() => void refresh()}
+          disabled={loading}
+        >
+          <RefreshCw
+            className={loading ? "animate-spin motion-reduce:animate-none" : ""}
+            aria-hidden="true"
+          />
+        </Button>
       </div>
 
-      {/* File list */}
-      <div className="ai-git-change-list chat-scroll">
+      <div className="chat-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {loadError && (
-          <ErrorRow message={loadError} retry={refresh} onDismiss={() => setLoadError(null)} />
+          <ErrorRow
+            message={loadError}
+            retry={() => void refresh()}
+            onDismiss={() => setLoadError(null)}
+          />
         )}
         {stageError && (
           <ErrorRow
@@ -189,13 +205,17 @@ export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }:
           />
         )}
 
-        {changes.length === 0 && !loading && <div className="ai-git-empty">暂无变更</div>}
+        {changes.length === 0 && !loading && !loadError && (
+          <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-xs text-muted-foreground">
+            <GitPullRequest className="size-5 text-muted-foreground/70" aria-hidden="true" />
+            <span>暂无未提交变更</span>
+          </div>
+        )}
 
-        {/* ── Tracked changes section ── */}
         {trackedFiles.length > 0 && (
-          <>
+          <div className="mb-2">
             <TopSectionHeader
-              label="变更"
+              label="跟踪文件变更"
               count={trackedFiles.length}
               collapsed={trackedCollapsed}
               onToggleCollapse={() => setTrackedCollapsed((v) => !v)}
@@ -207,145 +227,180 @@ export function GitChanges({ projectPath, onFileSelect, activeFileDiff = null }:
                     <SectionHeader
                       label="已暂存"
                       count={stagedFiles.length}
-                      actionIcon="−"
+                      actionIcon={<Minus className="size-3" aria-hidden="true" />}
                       actionTitle="全部取消暂存"
-                      onAction={handleUnstageAll}
+                      onAction={() => void handleUnstageAll()}
                     />
-                    {stagedFiles.map((c) => (
-                      <FileRow
-                        key={`staged-${c.path}`}
-                        change={c}
-                        isActive={
-                          activeFileDiff !== null &&
-                          activeFileDiff.path === c.path &&
-                          activeFileDiff.staged
-                        }
-                        onFileClick={() =>
-                          onFileSelect(c.path, true, `${fileName(c.path)}（已暂存）`)
-                        }
-                        onToggle={(e) => handleStageToggle(c, e)}
-                      />
-                    ))}
+                    <ul className="space-y-0.5 p-0" role="list" aria-label="已暂存文件">
+                      {stagedFiles.map((c) => (
+                        <FileRow
+                          key={c.path}
+                          change={c}
+                          isActive={activeFileDiff?.path === c.path && activeFileDiff.staged}
+                          onOpen={handleRowOpen}
+                          onToggle={handleRowToggle}
+                        />
+                      ))}
+                    </ul>
                   </>
                 )}
                 {unstagedFiles.length > 0 && (
                   <>
                     <SectionHeader
-                      label="已修改"
+                      label="未暂存修改"
                       count={unstagedFiles.length}
-                      actionIcon="+"
+                      actionIcon={<Plus className="size-3" aria-hidden="true" />}
                       actionTitle="全部暂存"
-                      onAction={handleStageAll}
+                      onAction={() => void handleStageAll()}
                     />
-                    {unstagedFiles.map((c) => (
-                      <FileRow
-                        key={`unstaged-${c.path}`}
-                        change={c}
-                        isActive={
-                          activeFileDiff !== null &&
-                          activeFileDiff.path === c.path &&
-                          !activeFileDiff.staged
-                        }
-                        onFileClick={() =>
-                          onFileSelect(c.path, false, `${fileName(c.path)}（未暂存）`)
-                        }
-                        onToggle={(e) => handleStageToggle(c, e)}
-                      />
-                    ))}
+                    <ul className="space-y-0.5 p-0" role="list" aria-label="未暂存文件">
+                      {unstagedFiles.map((c) => (
+                        <FileRow
+                          key={c.path}
+                          change={c}
+                          isActive={activeFileDiff?.path === c.path && !activeFileDiff.staged}
+                          onOpen={handleRowOpen}
+                          onToggle={handleRowToggle}
+                        />
+                      ))}
+                    </ul>
                   </>
                 )}
               </>
             )}
-          </>
+          </div>
         )}
 
-        {/* ── Untracked files section ── */}
         {untrackedFiles.length > 0 && (
-          <>
+          <div>
             <TopSectionHeader
               label="未跟踪文件"
               count={untrackedFiles.length}
               collapsed={untrackedCollapsed}
               onToggleCollapse={() => setUntrackedCollapsed((v) => !v)}
             />
-            {!untrackedCollapsed &&
-              untrackedFiles.map((c) => (
-                <FileRow
-                  key={`untracked-${c.path}`}
-                  change={c}
-                  onFileClick={() => onFileSelect(c.path, false, `${fileName(c.path)}（未跟踪）`)}
-                  onToggle={(e) => handleStageToggle(c, e)}
-                />
-              ))}
-          </>
+            {!untrackedCollapsed && (
+              <ul className="space-y-0.5 p-0" role="list" aria-label="未跟踪文件">
+                {untrackedFiles.map((c) => (
+                  <FileRow
+                    key={c.path}
+                    change={c}
+                    isActive={activeFileDiff?.path === c.path && !activeFileDiff.staged}
+                    onOpen={handleRowOpen}
+                    onToggle={handleRowToggle}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
         )}
       </div>
 
-      {/* Commit area */}
-      <div className="ai-git-commit-panel">
-        <div className="ai-git-commit-scope">
-          {nothingStaged ? "没有已暂存的变更" : `提交暂存的 ${stagedFiles.length} 个文件`}
+      <form
+        className="shrink-0 space-y-2 border-t border-border-subtle bg-card p-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!commitDisabled) void handleCommit();
+        }}
+      >
+        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <span>
+            {nothingStaged ? "尚未暂存文件" : `将提交 ${stagedFiles.length} 个已暂存文件`}
+          </span>
+          <span className="hidden text-[10px] @md:inline">⌘/Ctrl + Enter</span>
         </div>
-        <div className="ai-git-commit-input-wrap">
-          <textarea
+
+        <div className="relative">
+          <label htmlFor={commitInputId} className="sr-only">
+            提交信息
+          </label>
+          <Textarea
+            id={commitInputId}
             value={commitMsg}
             onChange={(e) => {
               setCommitMsg(e.target.value);
               if (commitMsgError) setCommitMsgError(false);
             }}
-            placeholder={nothingStaged ? "先暂存要提交的变更…" : "提交信息…"}
+            placeholder={nothingStaged ? "先暂存要提交的文件…" : "提交信息（首行写清变更摘要）…"}
             rows={3}
-            className={
-              commitMsgError ? "ai-git-commit-textarea is-error" : "ai-git-commit-textarea"
-            }
+            aria-invalid={commitMsgError}
+            aria-describedby={commitMsgError ? messageErrorId : undefined}
+            className="min-h-20 max-h-36 resize-y pr-10 text-xs leading-5"
             onKeyDown={(e) => {
-              if (!isImeComposing(e) && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                if (!commitDisabled) handleCommit();
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                if (!commitDisabled) e.currentTarget.form?.requestSubmit();
               }
             }}
           />
-          <button
-            onClick={handleGenerateMsg}
-            disabled={generatingMsg || nothingStaged}
-            title={nothingStaged ? "没有已暂存的变更" : "用 AI 生成提交信息"}
-            className={
-              generatingMsg ? "ai-git-commit-generate is-active" : "ai-git-commit-generate"
-            }
-          >
-            <Sparkles size={14} className={generatingMsg ? "spin" : ""} />
-          </button>
-        </div>
-        {commitMsgError && <div className="ai-git-commit-error">请输入提交信息</div>}
-        {commitError && (
-          <div className="ai-git-commit-failure">
-            <div className="ai-git-commit-failure-message">{commitError.message}</div>
-            <div className="ai-git-commit-failure-actions">
-              <button type="button" onClick={commitError.retry} className="ai-git-commit-retry">
-                <RotateCcw size={12} />
-                重试
-              </button>
-              <button
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
                 type="button"
-                onClick={() => setCommitError(null)}
-                className="ai-git-commit-dismiss"
+                variant="ghost"
+                size="icon-sm"
+                className="absolute right-1.5 top-1.5 text-primary hover:bg-primary-soft"
+                onClick={() => void handleGenerateMsg()}
+                disabled={generatingMsg || committing || nothingStaged}
+                aria-label={generatingMsg ? "正在生成提交信息" : "用 AI 生成提交信息"}
               >
-                知道了
-              </button>
+                {generatingMsg ? (
+                  <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                ) : (
+                  <Sparkles aria-hidden="true" />
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">
+              {nothingStaged ? "没有已暂存的变更" : "根据暂存差异生成提交信息"}
+            </TooltipContent>
+          </Tooltip>
+        </div>
+
+        {commitMsgError && (
+          <p id={messageErrorId} className="text-xs text-destructive" role="alert">
+            请输入提交信息
+          </p>
+        )}
+
+        {commitError && (
+          <div
+            className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-2.5"
+            role="alert"
+          >
+            <p className="break-words text-xs leading-5 text-destructive">{commitError.message}</p>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 text-[11px]"
+                onClick={commitError.retry}
+              >
+                重试
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 text-[11px]"
+                onClick={() => setCommitError(null)}
+              >
+                关闭
+              </Button>
             </div>
           </div>
         )}
-        <div className="ai-git-commit-actions">
-          <button
-            onClick={handleCommit}
-            disabled={commitDisabled}
-            title={nothingStaged ? "没有已暂存的变更" : "提交已暂存的变更"}
-            className="ai-git-commit-button"
-          >
-            <GitCommit size={13} />
-            {committing ? "提交中…" : "提交"}
-          </button>
-        </div>
-      </div>
+
+        <Button type="submit" size="sm" className="w-full" disabled={commitDisabled}>
+          <GitCommit aria-hidden="true" />
+          {committing
+            ? "提交中…"
+            : nothingStaged
+              ? "暂存文件后可提交"
+              : `提交 ${stagedFiles.length} 个文件`}
+        </Button>
+      </form>
     </div>
   );
 }

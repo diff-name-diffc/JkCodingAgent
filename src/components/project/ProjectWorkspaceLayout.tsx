@@ -1,23 +1,17 @@
 import type React from "react";
-import type { CSSProperties, ReactNode, RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
+import { cn } from "../../lib/cn";
 
 interface ProjectWorkspaceLayoutProps {
   visible: boolean;
-  rootStyle: CSSProperties;
   rail: ReactNode;
   sessionPanel?: ReactNode;
   main: ReactNode;
   overlays?: ReactNode;
 }
 
-/**
- * 项目工作区外壳（UI-18 收敛后）：rail / 上下文导航 / 主区 / 覆盖层四槽。
- * 旧右面板槽（浏览器）与旧右工具栏槽（UI-07 废弃）均已移除——浏览器迁入
- * 主区标签，工具栏由 main 内 StatusDockBar 取代。
- */
 export function ProjectWorkspaceLayout({
   visible,
-  rootStyle,
   rail,
   sessionPanel,
   main,
@@ -25,15 +19,10 @@ export function ProjectWorkspaceLayout({
 }: ProjectWorkspaceLayoutProps) {
   return (
     <div
-      className="ai-project-shell"
-      style={{
-        ...rootStyle,
-        position: "absolute",
-        inset: 0,
-        visibility: visible ? "visible" : "hidden",
-        pointerEvents: visible ? "auto" : "none",
-        zIndex: visible ? 1 : 0,
-      }}
+      className={cn(
+        "absolute inset-0 flex min-h-0 min-w-0 overflow-hidden bg-background text-foreground",
+        visible ? "visible z-10" : "invisible z-0 pointer-events-none",
+      )}
     >
       {rail}
       {sessionPanel}
@@ -45,38 +34,16 @@ export function ProjectWorkspaceLayout({
 
 interface ProjectMainAreaProps {
   workbench: ReactNode;
-  subProcessTabs?: ReactNode;
-  /** 终端 dock（UI-19）：隐藏 = 组件内 CSS display:none（PTY 保活）；
-   * 仅面板头部「结束会话」卸载组件并 kill shell，槽位本身不承载生命周期。 */
   shellTerminal?: ReactNode;
-  /** 底部 24px 状态/dock 条（UI-07 StatusDockBar）。 */
   statusDock?: ReactNode;
-  mainStyle: CSSProperties;
 }
 
-export function ProjectMainArea({
-  workbench,
-  subProcessTabs,
-  shellTerminal,
-  statusDock,
-  mainStyle,
-}: ProjectMainAreaProps) {
+export function ProjectMainArea({ workbench, shellTerminal, statusDock }: ProjectMainAreaProps) {
   return (
-    <div className="ai-project-main" style={{ ...mainStyle, flexDirection: "column" }}>
-      <div
-        className="ai-project-workbench-frame"
-        style={{
-          flex: 1,
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-          minHeight: 0,
-          position: "relative",
-        }}
-      >
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {workbench}
       </div>
-      {subProcessTabs}
       {shellTerminal}
       {statusDock}
     </div>
@@ -86,7 +53,6 @@ export function ProjectMainArea({
 interface ProjectWorkbenchProps {
   workspaceSplitRef: RefObject<HTMLDivElement | null>;
   columnCount: number;
-  /** 由空间预算纯函数算出的 grid 列定义（双栏为像素三列，单栏 1fr）。 */
   gridTemplateColumns: string;
   showSessionPane: boolean;
   sessionPane?: ReactNode;
@@ -96,7 +62,6 @@ interface ProjectWorkbenchProps {
   onEditorPaneResizeStart: (event: React.MouseEvent<HTMLDivElement>) => void;
   onEditorPaneResizeKey?: (event: React.KeyboardEvent<HTMLDivElement>) => void;
   onEditorPaneResizeDoubleClick?: () => void;
-  /** 编辑区占比（0..1），用于分隔条 aria-valuenow 百分比读数（UI-23c）。 */
   editorPaneRatio?: number;
 }
 
@@ -117,23 +82,17 @@ export function ProjectWorkbench({
   return (
     <div
       ref={workspaceSplitRef}
-      className="ai-project-workbench-grid"
-      style={{
-        flex: 1,
-        minHeight: 0,
-        display: "grid",
-        gridTemplateColumns,
-        overflow: "hidden",
-        background: "var(--bg-panel)",
-      }}
+      className="grid min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+      style={{ gridTemplateColumns }}
     >
       {showSessionPane && (
-        <div className="ai-project-chat-pane ai-project-workbench-pane">{sessionPane}</div>
+        <div className="flex min-h-0 min-w-0 overflow-hidden [&>*]:h-full [&>*]:min-w-0">
+          {sessionPane}
+        </div>
       )}
 
       {columnCount === 2 && (
         <div
-          className="ai-splitter ai-project-splitter"
           role="separator"
           aria-orientation="vertical"
           aria-label="拖拽或方向键调整会话与编辑区宽度，双击恢复默认"
@@ -148,21 +107,17 @@ export function ProjectWorkbench({
           onMouseDown={onEditorPaneResizeStart}
           onKeyDown={onEditorPaneResizeKey}
           onDoubleClick={onEditorPaneResizeDoubleClick}
-          style={{
-            width: 8,
-            cursor: "col-resize",
-          }}
-        />
+          className="group relative h-full cursor-col-resize select-none bg-background focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring"
+        >
+          <span
+            aria-hidden="true"
+            className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border-subtle transition-colors group-hover:bg-primary group-focus-visible:bg-primary"
+          />
+        </div>
       )}
 
       {showEditorPane && (
-        <div
-          className="ai-project-editor-pane ai-project-workbench-pane"
-          style={{
-            borderLeft: columnCount === 2 ? "1px solid var(--border-dim)" : "none",
-            background: "var(--bg-panel)",
-          }}
-        >
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden border-l border-border-subtle bg-background [&>*]:min-h-0 [&>*]:w-full [&>*]:flex-1">
           {editorPane}
         </div>
       )}

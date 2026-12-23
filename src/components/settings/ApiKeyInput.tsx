@@ -1,10 +1,8 @@
 import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
+import { Input } from "../ui/input";
+import { Button } from "../ui/button";
 
-/**
- * API Key 输入框：右侧内嵌眼睛图标切换明文/密文，作用域仅限本字段。
- * 替代旧的全局「显示 Key」开关。
- */
 export function ApiKeyInput({
   value,
   onChange,
@@ -20,9 +18,9 @@ export function ApiKeyInput({
 }) {
   const [visible, setVisible] = useState(false);
   return (
-    <div className="ai-set-key-wrap">
-      <input
-        className="ai-settings-input ai-set-key-input"
+    <div className="relative flex items-center">
+      <Input
+        className="pr-10 font-mono text-xs"
         type={visible ? "text" : "password"}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -32,16 +30,18 @@ export function ApiKeyInput({
         autoComplete="off"
         disabled={disabled}
       />
-      <button
+      <Button
         type="button"
-        className="ai-set-key-toggle"
+        variant="ghost"
+        size="icon-sm"
+        className="absolute right-1 text-muted-foreground hover:text-foreground"
         onClick={() => setVisible((v) => !v)}
         aria-label={visible ? "隐藏 API Key" : "显示 API Key"}
         title={visible ? "隐藏 API Key" : "显示 API Key"}
-        tabIndex={-1}
+        disabled={disabled}
       >
-        {visible ? <EyeOff size={16} strokeWidth={1.5} /> : <Eye size={16} strokeWidth={1.5} />}
-      </button>
+        {visible ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+      </Button>
     </div>
   );
 }

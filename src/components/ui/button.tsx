@@ -4,25 +4,23 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/cn";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors duration-normal ease-motion focus-visible:outline-none active:opacity-80 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-[13px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.8]",
   {
     variants: {
       variant: {
         default: "bg-primary text-primary-foreground hover:bg-primary-hover",
-        destructive: "bg-destructive text-destructive-foreground hover:opacity-90",
-        outline: "border border-border bg-card hover:bg-secondary hover:text-secondary-foreground",
-        secondary: "bg-secondary text-secondary-foreground hover:opacity-90",
-        ghost: "hover:bg-secondary hover:text-secondary-foreground",
-        link: "text-[var(--text-link)] underline-offset-4 hover:text-[var(--text-link-hover)] hover:underline",
+        destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+        outline: "border border-border bg-card text-foreground hover:bg-muted",
+        secondary: "bg-secondary text-secondary-foreground hover:bg-surface-hover",
+        ghost: "text-foreground-secondary hover:bg-muted hover:text-foreground",
+        link: "text-link underline-offset-4 hover:text-link-hover hover:underline",
       },
       size: {
-        // 密度定稿（design/tokens.md）：文本按钮 32px 行高对齐工具行，
-        // 图标按钮 32×32，紧凑档不低于 24×24（WCAG 2.2 目标尺寸）。
-        default: "h-8 px-3 py-1.5",
+        default: "h-8 px-3",
         sm: "h-7 rounded-md px-2.5 text-xs",
-        lg: "h-9 rounded-md px-4",
+        lg: "h-9 rounded-lg px-4 text-sm",
         icon: "h-8 w-8",
-        "icon-sm": "h-6 w-6 rounded-md",
+        "icon-sm": "h-7 w-7 rounded-md [&_svg]:size-3.5",
       },
     },
     defaultVariants: {
@@ -38,10 +36,15 @@ export interface ButtonProps
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
+  ({ className, variant, size, asChild = false, type, ...props }, ref) => {
     const Comp = asChild ? Slot : "button";
     return (
-      <Comp className={cn(buttonVariants({ variant, size, className }))} ref={ref} {...props} />
+      <Comp
+        className={cn(buttonVariants({ variant, size, className }))}
+        ref={ref}
+        type={asChild ? undefined : (type ?? "button")}
+        {...props}
+      />
     );
   },
 );

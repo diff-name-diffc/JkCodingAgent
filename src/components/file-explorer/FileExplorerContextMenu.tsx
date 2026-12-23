@@ -2,11 +2,9 @@ import * as ContextMenu from "@radix-ui/react-context-menu";
 import { useEffect } from "react";
 import type React from "react";
 import { FileGlyph } from "../../file-icons";
+import { cn } from "../../lib/cn";
 import type { TreeNode } from "./tree";
 import type { FileContextActionGroup } from "./fileContextActions";
-
-/* 单一受控菜单：行不再各自挂载 Radix ContextMenu（每行一个 Root 的首装/稳态
-   开销大），由 FileExplorer 在列表上做事件委托，右键时设定目标节点。 */
 
 function FileExplorerContextMenuContent({
   node,
@@ -18,9 +16,9 @@ function FileExplorerContextMenuContent({
   groups: FileContextActionGroup[];
 }) {
   return (
-    <ContextMenu.Content className="file-explorer-context-menu">
-      <div className="file-explorer-context-menu-header">
-        <div className="file-explorer-context-menu-icon">
+    <ContextMenu.Content className="z-[400] w-56 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-md animate-fade-in">
+      <div className="mb-1 flex items-center gap-2.5 rounded-lg bg-muted/60 px-2.5 py-2">
+        <span className="shrink-0">
           <FileGlyph
             name={node.name}
             path={node.path}
@@ -28,46 +26,46 @@ function FileExplorerContextMenuContent({
             isDir={node.is_dir}
             size={18}
           />
-        </div>
-        <div className="file-explorer-context-menu-meta">
-          <div className="file-explorer-context-menu-title">{node.name}</div>
-          <div className="file-explorer-context-menu-path">{relativePath}</div>
-        </div>
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-xs font-semibold text-foreground">{node.name}</span>
+          <span className="mt-0.5 line-clamp-2 break-all font-mono text-[10px] leading-3.5 text-muted-foreground">
+            {relativePath}
+          </span>
+        </span>
       </div>
 
       {groups.map((group, groupIndex) => (
         <div key={group.id}>
-          {groupIndex > 0 && (
-            <ContextMenu.Separator className="file-explorer-context-menu-separator" />
-          )}
+          {groupIndex > 0 && <ContextMenu.Separator className="-mx-1 my-1 h-px bg-border-subtle" />}
           {group.label && (
-            <ContextMenu.Label className="file-explorer-context-menu-group-label">
+            <ContextMenu.Label className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
               {group.label}
             </ContextMenu.Label>
           )}
           {group.items.map((item) => {
             const Icon = item.icon;
-
             return (
               <ContextMenu.Item
                 key={item.id}
-                className={[
-                  "file-explorer-context-menu-item",
-                  item.tone === "danger" ? "file-explorer-context-menu-item-danger" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
+                className={cn(
+                  "flex cursor-pointer select-none items-start gap-2 rounded-md px-2 py-1.5 text-xs outline-none transition-colors focus:bg-muted focus:text-foreground",
+                  item.tone === "danger" && "text-destructive focus:text-destructive",
+                )}
                 onSelect={() => {
                   void item.onSelect();
                 }}
               >
-                <span className="file-explorer-context-menu-item-icon">
-                  <Icon size={15} strokeWidth={2} />
-                </span>
-                <span className="file-explorer-context-menu-item-copy">
-                  <span className="file-explorer-context-menu-item-label">{item.label}</span>
+                <Icon
+                  className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block leading-4">{item.label}</span>
                   {item.caption && (
-                    <span className="file-explorer-context-menu-item-caption">{item.caption}</span>
+                    <span className="mt-0.5 block text-[10px] leading-3.5 text-muted-foreground">
+                      {item.caption}
+                    </span>
                   )}
                 </span>
               </ContextMenu.Item>
@@ -88,26 +86,14 @@ export function FileExplorerContextMenu({
   children,
 }: {
   open: boolean;
-  /** 需为稳定引用（state setter 或 useCallback）：下方收敛 effect 依赖它，
-   * 内联箭头函数会导致 effect 每次渲染都执行（当前守卫下无副作用，但脆弱）。 */
   onOpenChange: (open: boolean) => void;
   node: TreeNode | null;
   relativePath: string;
   groups: FileContextActionGroup[];
   children: React.ReactNode;
 }) {
-  // 受控契约：open 与 node 必须由调用方同步更新。open=true 而 node=null
-  // 属于非法状态（Radix Root 打开但无 Content，菜单静默不渲染），主动收敛。
-  // 正常路径下调用方在同一事件内同步设置两者，不应走到这里；一旦触发说明
-  // 受控契约被破坏（如 Radix 回调顺序变化后某处仍依赖内部 onOpenChange），
-  // 打印告警便于定位，否则菜单会静默失效且无任何报错。
   useEffect(() => {
-    if (open && !node) {
-      console.warn(
-        "[FileExplorerContextMenu] open=true 但 node 为空：受控契约被破坏，菜单被主动收敛关闭",
-      );
-      onOpenChange(false);
-    }
+    if (open && !node) onOpenChange(false);
   }, [open, node, onOpenChange]);
 
   return (

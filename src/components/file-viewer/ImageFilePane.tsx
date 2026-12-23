@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, Loader2 } from "lucide-react";
+import { Button } from "../ui/button";
 import { ImagePreviewPane } from "./ImagePreviewPane";
 import { FilePaneHeader } from "./FilePaneHeader";
 
@@ -23,6 +24,7 @@ export function ImageFilePane({
   const [imagePreview, setImagePreview] = useState<ImagePreviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,10 +49,10 @@ export function ImageFilePane({
     return () => {
       cancelled = true;
     };
-  }, [filePath, projectPath]);
+  }, [filePath, projectPath, reloadNonce]);
 
   return (
-    <div className="ai-file-pane">
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-background">
       <FilePaneHeader
         projectPath={projectPath}
         filePath={filePath}
@@ -61,12 +63,31 @@ export function ImageFilePane({
         }
       />
 
-      <div className="ai-file-pane-body">
-        {loading && <div className="ai-file-pane-state">加载中...</div>}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {loading && (
+          <div
+            className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground"
+            role="status"
+          >
+            <Loader2 className="size-4 animate-spin text-primary" aria-hidden="true" />
+            正在读取图片…
+          </div>
+        )}
         {error && !loading && (
-          <div className="ai-file-pane-state is-error">
-            <AlertCircle size={28} strokeWidth={1.7} />
-            <div>{error}</div>
+          <div
+            className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center"
+            role="alert"
+          >
+            <AlertCircle className="size-6 text-destructive" strokeWidth={1.7} aria-hidden="true" />
+            <p className="max-w-md break-words text-xs leading-5 text-foreground">{error}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setReloadNonce((n) => n + 1)}
+            >
+              重试加载
+            </Button>
           </div>
         )}
         {!loading && !error && imagePreview && (

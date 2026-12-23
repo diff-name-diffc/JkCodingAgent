@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
 import { ArrowUpRight, Plus } from "lucide-react";
 import type { ChatCategory } from "../../types";
 import { cn } from "../../lib/cn";
@@ -9,14 +8,6 @@ import { Button } from "../ui/button";
 import { ChatNewCategoryDialog, type ChatCategoryCreateConfig } from "../ChatNewCategoryDialog";
 import { ChatWelcomeHeading } from "./chat-welcome-heading";
 
-/**
- * 「选择分类开始新对话」空态（未选会话时取代消息区渲染）。
- *
- * 背景：新建会话不再默认落在某个隐式分类（旧 ensureSession 硬编码
- * "tech"）——分类决定会话的系统提示词、可用工具与子智能体，必须由
- * 用户显式选择。点击分类卡片即在对应分类下创建新会话；没有分类时
- * 可就地新建（与侧边栏「新建分类」共用同一个弹窗与回调）。
- */
 export interface CategoryPickerStateProps {
   categories: ChatCategory[];
   loading?: boolean;
@@ -33,73 +24,62 @@ export function CategoryPickerState({
   className,
 }: CategoryPickerStateProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
-  const reducedMotion = useReducedMotion();
 
   return (
     <div
       className={cn(
-        "ai-category-picker flex min-h-0 flex-1 flex-col items-center px-4 py-8",
+        "@container chat-scroll flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-8",
         className,
       )}
+      aria-busy={loading}
     >
-      <motion.div
-        initial={reducedMotion ? false : { opacity: 0, scale: 0.98 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.25, ease: [0.2, 0.8, 0.2, 1] }}
-        className="flex flex-col items-center text-center"
-      >
+      <div className="my-auto flex w-full max-w-3xl flex-col items-center py-4">
         <ChatWelcomeHeading
-          title="今天，想一起完成什么？"
-          copy="选择一个分类，让对话从合适的工具和上下文开始。"
+          title="选择分类，开始新对话"
+          copy="分类决定对话的系统提示词、可用工具集合与共享工程目录。"
         />
-      </motion.div>
 
-      {loading ? (
-        <div className="ai-category-picker-grid mt-8 w-full max-w-xl">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <div key={index} className="ai-category-picker-card is-loading" aria-hidden="true" />
-          ))}
-        </div>
-      ) : categories.length === 0 ? (
-        <div className="mt-9 flex flex-col items-center gap-3 text-sm text-muted-foreground">
-          <p>还没有分类。先创建一个分类，再开始新对话。</p>
-          {onCreateCategory && (
-            <Button variant="outline" size="sm" onClick={() => setDialogOpen(true)}>
-              <Plus size={14} strokeWidth={2} />
-              新建分类
-            </Button>
-          )}
-        </div>
-      ) : (
-        <motion.div
-          initial={reducedMotion ? false : "hidden"}
-          animate="show"
-          variants={{
-            hidden: {},
-            show: { transition: { staggerChildren: 0.04, delayChildren: 0.1 } },
-          }}
-          className="ai-category-picker-grid mt-8 w-full max-w-xl"
-        >
-          {categories.map((category) => (
-            <CategoryCard
-              key={category.id}
-              category={category}
-              onPick={() => onPickCategory(category.id)}
-            />
-          ))}
-        </motion.div>
-      )}
+        {loading ? (
+          <div className="mt-7 grid w-full grid-cols-1 gap-2.5 @lg:grid-cols-2" aria-hidden="true">
+            {Array.from({ length: 6 }).map((_, index) => (
+              <div
+                key={index}
+                className="h-[68px] animate-pulse rounded-xl border border-border-subtle bg-muted"
+              />
+            ))}
+          </div>
+        ) : categories.length === 0 ? (
+          <div className="mt-7 flex flex-col items-center gap-3 text-xs text-muted-foreground">
+            <p>还没有分类。先创建一个分类来组织对话。</p>
+            {onCreateCategory && (
+              <Button variant="outline" size="sm" onClick={() => setDialogOpen(true)}>
+                <Plus aria-hidden="true" />
+                新建分类
+              </Button>
+            )}
+          </div>
+        ) : (
+          <ul className="mt-7 grid w-full grid-cols-1 gap-2.5 p-0 @lg:grid-cols-2" role="list">
+            {categories.map((category) => (
+              <li key={category.id} className="min-w-0">
+                <CategoryCard category={category} onPick={() => onPickCategory(category.id)} />
+              </li>
+            ))}
+          </ul>
+        )}
 
-      {!loading && categories.length > 0 && onCreateCategory && (
-        <button
-          type="button"
-          className="ai-category-picker-create mt-5 text-xs text-muted-foreground"
-          onClick={() => setDialogOpen(true)}
-        >
-          <Plus size={12} strokeWidth={2} aria-hidden="true" />
-          新建分类
-        </button>
-      )}
+        {!loading && categories.length > 0 && onCreateCategory && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mt-4 text-muted-foreground"
+            onClick={() => setDialogOpen(true)}
+          >
+            <Plus aria-hidden="true" />
+            新建分类
+          </Button>
+        )}
+      </div>
 
       {onCreateCategory && (
         <ChatNewCategoryDialog
@@ -121,31 +101,33 @@ export function CategoryPickerState({
 
 function CategoryCard({ category, onPick }: { category: ChatCategory; onPick: () => void }) {
   const Icon = resolveCategoryIcon(category.icon);
-  // 分类色是运行期数据，走内联 tint；非 hex 时回退 CSS 类中的中性令牌色。
-  const tint = hexWithAlpha(category.color, "1f");
+  const tint = hexWithAlpha(category.color, "1c");
   const iconStyle = tint ? { color: category.color, background: tint } : undefined;
+
   return (
-    <motion.button
-      variants={{
-        hidden: { opacity: 0, y: 8 },
-        show: { opacity: 1, y: 0 },
-      }}
+    <button
       type="button"
-      className="ai-category-picker-card group"
-      title={`在「${category.name}」分类下开始新对话`}
-      aria-label={`在「${category.name}」分类下开始新对话`}
+      className="group flex min-h-[68px] w-full items-center gap-3 rounded-xl border border-border-subtle bg-card px-3.5 py-3 text-left transition-colors hover:border-primary-border hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       onClick={onPick}
     >
-      <span className="ai-category-picker-card-icon" style={iconStyle}>
-        <Icon size={16} strokeWidth={2} aria-hidden="true" />
+      <span
+        className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground-secondary"
+        style={iconStyle}
+      >
+        <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
       </span>
-      <span className="min-w-0 flex-1 text-left">
-        <span className="ai-category-picker-card-name">{category.name}</span>
-        <span className="ai-category-picker-card-meta">
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-xs font-semibold text-foreground">
+          {category.name}
+        </span>
+        <span className="mt-1 block text-[11px] text-muted-foreground tabular-nums">
           {category.sessionCount > 0 ? `${category.sessionCount} 个会话` : "还没有会话"}
         </span>
       </span>
-      <ArrowUpRight className="ai-prompt-card-arrow mt-0.5 h-4 w-4 shrink-0" />
-    </motion.button>
+      <ArrowUpRight
+        className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
+        aria-hidden="true"
+      />
+    </button>
   );
 }

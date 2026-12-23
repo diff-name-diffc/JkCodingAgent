@@ -112,4 +112,3 @@ export function observeBrowserPreview(subscriber: Subscriber): () => void {
 
 export const getBrowserPreviewFrame = (scope: PreviewScope) => frames.get(scope);
 export const freezeBrowserPreview = (scope: PreviewScope) => frames.freeze(scope);
-export const clearBrowserPreviewSession = (sessionId: string) => frames.clearSession(sessionId);

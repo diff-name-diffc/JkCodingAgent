@@ -62,9 +62,9 @@ describe("mergeToastList", () => {
 });
 
 describe("toastDurationMs", () => {
-  it("success 更快消失，error/warning 保持长时长", () => {
-    expect(toastDurationMs("success")).toBe(2500);
-    expect(toastDurationMs("error")).toBe(5000);
-    expect(toastDurationMs("warning")).toBe(5000);
+  it("success/warning 自动消失，error 常驻直到手动关闭", () => {
+    expect(toastDurationMs("success")).toBe(3000);
+    expect(toastDurationMs("error")).toBeNull();
+    expect(toastDurationMs("warning")).toBe(6000);
   });
 });

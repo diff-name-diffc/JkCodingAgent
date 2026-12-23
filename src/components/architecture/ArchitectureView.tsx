@@ -5,10 +5,12 @@ import "@excalidraw/excalidraw/index.css";
 import "./excalidraw-setup";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
-import { Bot } from "lucide-react";
+import { Bot, Loader2, TriangleAlert } from "lucide-react";
 import { useIsDarkTheme } from "../../hooks/useIsDarkTheme";
 import { useDockedBrowserPanel } from "../../hooks/useDockedBrowserPanel";
 import { ErrorBoundary } from "../ErrorBoundary";
+import { Button } from "../ui/button";
+import { useSplitterKeyboard } from "../../hooks/use-splitter-keyboard";
 import { resolveCanvasTheme } from "./architecture-theme";
 import type { CanvasBlockInfo } from "./canvas-block-info";
 import { EMPTY_CANVAS_SCENE, type CanvasScene } from "./canvas-files";
@@ -37,18 +39,24 @@ function CanvasBlockedPanel({
   }, [info, onShown]);
 
   return (
-    <div className="ai-arch-canvas-blocked">
-      <div className="ai-arch-canvas-blocked-icon">⚠</div>
-      <div className="ai-arch-canvas-blocked-title">画布渲染崩溃</div>
-      <div className="ai-arch-canvas-blocked-message">
-        <p>{info.message || "未知渲染错误"}</p>
-      </div>
-      {info.stack ? <pre className="ai-arch-canvas-blocked-stack">{info.stack}</pre> : null}
-      {onRetry && (
-        <button type="button" className="ai-arch-canvas-blocked-retry" onClick={onRetry}>
+    <div className="chat-scroll absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-sidebar px-6 py-8 text-center">
+      <span className="flex size-11 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
+        <TriangleAlert className="size-5" strokeWidth={1.8} aria-hidden="true" />
+      </span>
+      <p className="text-sm font-semibold text-foreground">画布渲染崩溃</p>
+      <p className="max-w-xl break-words text-xs leading-5 text-muted-foreground" role="alert">
+        {info.message || "未知渲染错误"}
+      </p>
+      {info.stack ? (
+        <pre className="chat-scroll max-h-36 w-full max-w-xl overflow-auto rounded-lg border border-border-subtle bg-card p-3 text-left font-mono text-[11px] leading-5 text-muted-foreground whitespace-pre-wrap break-all">
+          {info.stack}
+        </pre>
+      ) : null}
+      {onRetry ? (
+        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
           重新加载画布
-        </button>
-      )}
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -95,7 +103,7 @@ const ArchitectureCanvas = memo(function ArchitectureCanvas({
   );
 
   return (
-    <div className="ai-arch-excalidraw-host">
+    <div className="relative h-full w-full min-h-0 min-w-0">
       <Excalidraw
         key={epoch}
         initialData={initialData}
@@ -110,11 +118,7 @@ const ArchitectureCanvas = memo(function ArchitectureCanvas({
 });
 
 export interface ArchitectureViewProps {
-  /**
-   * 视图当前是否可见（缺省 true）。保活隐藏时（visibility:hidden 而非卸载）
-   * 传 false：内部架构助手的 MessageList 不注册应用级快捷键，避免与聊天
-   * pane 的 MessageList 叠加触发 `Mod+Shift+E`（失败工具详情复制）。
-   */
+  /** 保活隐藏时为 false（外层 visibility:hidden 隐藏画布与助手）。 */
   visible?: boolean;
 }
 
@@ -122,6 +126,7 @@ export function ArchitectureView({ visible = true }: ArchitectureViewProps) {
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   /** 画布渲染阻断原因（ErrorBoundary 捕获的崩溃信息）。 */
   const blockInfoRef = useRef<CanvasBlockInfo | null>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
   const [shapeCount, setShapeCount] = useState(0);
   const doc = useCanvasDocument();
 
@@ -174,10 +179,11 @@ export function ArchitectureView({ visible = true }: ArchitectureViewProps) {
   // 在视图内）时接管——视图保活隐藏后不劫持全局快捷键。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!visible) return;
       if ((event.key !== "s" && event.key !== "S") || (!event.ctrlKey && !event.metaKey)) return;
+      const shell = shellRef.current;
       const target = event.target as HTMLElement | null;
-      const inShell = Boolean(target?.closest?.(".ai-arch-shell"));
-      const shell = document.querySelector(".ai-arch-shell");
+      const inShell = Boolean(target && shell?.contains(target));
       const shellVisible =
         shell && typeof shell.checkVisibility === "function"
           ? shell.checkVisibility({ checkVisibilityCSS: true })
@@ -186,107 +192,134 @@ export function ArchitectureView({ visible = true }: ArchitectureViewProps) {
       event.preventDefault();
       event.stopPropagation();
       if (!saveStateRef.current.ready) return;
-      // 未命名画板先让用户命名；已命名直接落盘最新快照。
       if (saveStateRef.current.canvasId === null) setSaveNameDialogOpen(true);
       else void saveNow(undefined, snapshotScene());
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [saveNow, snapshotScene]);
+  }, [visible, saveNow, snapshotScene]);
 
   const chat = useArchitectureChat({ getCanvasApi });
 
   // 助手默认宽像素锚定 360（设计 §5.6 规格 320–400px）；此前按视口 28% 计算，
   // 1920px 视口默认会漂到 ~537px，画布不再占主导。
-  const { effectiveWidth, handleResizeStart } = useDockedBrowserPanel(ARCH_CHAT_WIDTH_KEY, {
+  const {
+    effectiveWidth,
+    handleResizeStart,
+    commitWidth: commitChatWidth,
+    getWidthBounds: getChatWidthBounds,
+    getDefaultWidth: getDefaultChatWidth,
+  } = useDockedBrowserPanel(ARCH_CHAT_WIDTH_KEY, {
     minWidth: 320,
     defaultWidthPx: 360,
     maxRatio: 0.6,
   });
 
   const collapsed = chat.prefs.collapsed;
+  const chatResizerKeyboard = useSplitterKeyboard({
+    orientation: "vertical",
+    mode: "px",
+    invert: true,
+    ariaLabel: "方向键调整架构助手面板宽度，双击恢复默认",
+    getValue: () => effectiveWidth,
+    getBounds: getChatWidthBounds,
+    getDefaultValue: getDefaultChatWidth,
+    onCommit: commitChatWidth,
+  });
 
   return (
-    <div className="ai-home-pane">
-      <div className="ai-arch-shell">
-        <div className="ai-arch-canvas">
-          {doc.ready ? (
-            <>
-              <ErrorBoundary
-                label="架构画布"
-                fallback={(error, reset) => (
-                  <CanvasBlockedPanel
-                    info={{ kind: "crash", message: error.message, stack: error.stack }}
-                    onRetry={() => {
-                      reset();
-                      // 崩溃重试：以磁盘最新保存重载画板（epoch 推进触发重挂载）。
-                      void doc.reloadCurrent();
-                    }}
-                    onShown={handleBlockState}
-                  />
-                )}
-              >
-                <ArchitectureCanvas
-                  epoch={doc.epoch}
-                  scene={doc.initialScene}
-                  onApi={handleApi}
-                  onBlockState={handleBlockState}
-                  onSceneChange={handleSceneChange}
-                />
-              </ErrorBoundary>
-              <CanvasFileBar
-                current={doc.current}
-                canvases={doc.canvases}
-                onOpen={(canvasId) => void doc.openCanvas(canvasId)}
-                onCreate={() => void doc.createCanvas()}
-                onRename={(name) => void doc.renameCanvas(name)}
-                onDelete={(canvasId) => void doc.deleteCanvas(canvasId)}
-              />
-              <CanvasNameDialog
-                open={saveNameDialogOpen}
-                title="保存画板"
-                initialName={doc.current.name}
-                onCancel={() => setSaveNameDialogOpen(false)}
-                onSubmit={(name) => {
-                  setSaveNameDialogOpen(false);
-                  void doc.saveNow(name, snapshotScene());
-                }}
-              />
-            </>
-          ) : (
-            <div className="ai-arch-canvas-loading">正在加载画板…</div>
-          )}
-        </div>
-
-        {collapsed ? (
-          <button
-            type="button"
-            className="ai-arch-chat-dock"
-            onClick={() => chat.updatePrefs({ collapsed: false })}
-            title="展开架构助手"
-          >
-            <Bot size={15} strokeWidth={1.9} />
-            <span className="ai-arch-chat-dock-label">架构助手</span>
-          </button>
-        ) : (
+    <div
+      ref={shellRef}
+      className="relative flex h-full min-h-0 min-w-0 w-full flex-1 overflow-hidden bg-background"
+    >
+      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        {doc.ready ? (
           <>
-            <div
-              className="ai-arch-chat-resizer"
-              onMouseDown={handleResizeStart}
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="调整架构助手面板宽度"
-            />
-            <aside className="ai-arch-chat-aside" style={{ width: effectiveWidth }}>
-              <ArchitectureChatPanel
-                chat={chat}
-                canvasShapeCount={shapeCount}
-                shortcutsEnabled={visible}
+            <ErrorBoundary
+              label="架构画布"
+              fallback={(error, reset) => (
+                <CanvasBlockedPanel
+                  info={{ kind: "crash", message: error.message, stack: error.stack }}
+                  onRetry={() => {
+                    reset();
+                    void doc.reloadCurrent();
+                  }}
+                  onShown={handleBlockState}
+                />
+              )}
+            >
+              <ArchitectureCanvas
+                epoch={doc.epoch}
+                scene={doc.initialScene}
+                onApi={handleApi}
+                onBlockState={handleBlockState}
+                onSceneChange={handleSceneChange}
               />
-            </aside>
+            </ErrorBoundary>
+            <CanvasFileBar
+              current={doc.current}
+              canvases={doc.canvases}
+              onOpen={(canvasId) => void doc.openCanvas(canvasId)}
+              onCreate={() => void doc.createCanvas()}
+              onRename={(name) => void doc.renameCanvas(name)}
+              onDelete={(canvasId) => void doc.deleteCanvas(canvasId)}
+            />
+            <CanvasNameDialog
+              open={saveNameDialogOpen}
+              title="保存画板"
+              initialName={doc.current.name}
+              onCancel={() => setSaveNameDialogOpen(false)}
+              onSubmit={(name) => {
+                setSaveNameDialogOpen(false);
+                void doc.saveNow(name, snapshotScene());
+              }}
+            />
           </>
+        ) : (
+          <div
+            className="absolute inset-0 flex items-center justify-center gap-2 bg-sidebar text-xs text-muted-foreground"
+            role="status"
+          >
+            <Loader2 className="size-4 animate-spin text-primary" aria-hidden="true" />
+            正在加载画板…
+          </div>
         )}
       </div>
+
+      {collapsed ? (
+        <button
+          type="button"
+          className="flex w-11 shrink-0 flex-col items-center gap-2.5 border-l border-border-subtle bg-sidebar py-3 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+          onClick={() => chat.updatePrefs({ collapsed: false })}
+          title="展开架构助手"
+          aria-label="展开架构助手"
+        >
+          <Bot className="size-4 text-primary" strokeWidth={1.8} aria-hidden="true" />
+          <span className="text-xs tracking-widest [writing-mode:vertical-rl]" aria-hidden="true">
+            架构助手
+          </span>
+        </button>
+      ) : (
+        <>
+          <div
+            {...chatResizerKeyboard}
+            onMouseDown={handleResizeStart}
+            className="group relative z-10 w-2 shrink-0 cursor-col-resize touch-none bg-sidebar focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+          >
+            <span
+              aria-hidden="true"
+              className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border-subtle group-hover:bg-primary group-focus-visible:bg-primary"
+            />
+          </div>
+          <aside
+            aria-label="架构助手面板"
+            className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-border-subtle bg-background"
+            style={{ width: effectiveWidth }}
+          >
+            <ArchitectureChatPanel chat={chat} canvasShapeCount={shapeCount} />
+          </aside>
+        </>
+      )}
     </div>
   );
 }

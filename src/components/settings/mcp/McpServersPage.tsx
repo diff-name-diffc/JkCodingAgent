@@ -5,7 +5,7 @@ import { Plug, Plus, RefreshCw } from "lucide-react";
 import type { McpConfig } from "../../../types";
 import { cn } from "../../../lib/cn";
 import { ConfirmDialog } from "../ConfirmDialog";
-import { EmptyState } from "../EmptyState";
+import { EmptyState } from "../../ui/empty-state";
 import { Section } from "../Section";
 import { useAutoSaveSource } from "../use-auto-save-source";
 import { McpServerCard } from "./McpServerCard";
@@ -19,14 +19,12 @@ import {
   type EditorMode,
   type McpEntry,
 } from "./mcp-config";
+import { Textarea } from "../../ui/textarea";
+import { Button } from "../../ui/button";
 
 /**
  * 设置弹窗的「MCP 服务器」页：全局 MCP 注册表编辑器。
- * 全局服务器对所有项目与聊天生效；项目可在自身 mcp.json 中定义同名服务器覆盖。
  * 支持表单与 JSON 两种编辑模式，共享同一份条目状态与自动保存管线。
- *
- * UI-22a：纯逻辑（条目/配置转换、解析、命名）抽至 `mcp-config.ts`（含单测），
- * 服务器条目卡抽至 `McpServerCard.tsx`，本文件仅保留页面状态与保存管线。
  */
 export function McpServersPage() {
   const [entries, setEntries] = useState<McpEntry[]>([]);
@@ -70,7 +68,7 @@ export function McpServersPage() {
   });
 
   useEffect(() => {
-    loadConfig();
+    void loadConfig();
   }, [loadConfig]);
 
   function updateEntry(index: number, updater: (entry: McpEntry) => McpEntry) {
@@ -143,18 +141,19 @@ export function McpServersPage() {
       setEntries(toEntries(parsed.config));
       scheduleSave();
     } else {
-      // 无效 JSON 不进条目、不触发保存：上一份有效配置仍然生效。
       setJsonError(parsed.error);
       cancelPending();
     }
   }
 
-  /** Tab 插入两个空格而不是移动焦点，方便在编辑器内调整缩进。 */
+  /** 选中多行时 Tab 缩进行首；单行光标不拦截 Tab，保留键盘焦点顺序。 */
   function handleJsonKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== "Tab") return;
-    event.preventDefault();
+    if (event.key !== "Tab" || event.shiftKey) return;
     const target = event.currentTarget;
-    target.setRangeText("  ", target.selectionStart, target.selectionEnd, "end");
+    if (target.selectionStart === target.selectionEnd) return;
+    event.preventDefault();
+    const lineStart = target.value.lastIndexOf("\n", target.selectionStart - 1) + 1;
+    target.setRangeText("  ", lineStart, lineStart, "preserve");
     handleJsonChange(target.value);
   }
 
@@ -167,57 +166,103 @@ export function McpServersPage() {
   }
 
   return (
-    <div className="ai-set-page">
+    <div className="space-y-6">
       <Section
         id="mcp-servers"
-        title="MCP 服务器"
-        description="全局 MCP 注册表：这里的服务器对所有聊天会话与项目生效，配置保存在应用数据库，跟应用生命周期相同。项目可在自身 .jkcodingagent/mcp.json 中定义同名服务器覆盖全局条目。全局服务器没有项目语境，cwd 必须使用绝对路径。表单模式逐条编辑，JSON 模式直接编辑整份配置，均自动保存。"
+        title="全局 MCP 注册表"
+        description="这里的服务器对所有聊天会话与项目生效。项目可在自身 .jkcodingagent/mcp.json 中定义同名服务器覆盖全局条目；全局服务器 cwd 必须使用绝对路径。"
       >
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="ai-set-segment">
-              <button
-                type="button"
-                className={cn("ai-set-segment-button", mode === "form" && "is-active")}
-                onClick={switchToForm}
-              >
-                表单
-              </button>
-              <button
-                type="button"
-                className={cn("ai-set-segment-button", mode === "json" && "is-active")}
-                onClick={switchToJson}
-              >
-                JSON
-              </button>
-            </div>
-            <div className="flex-1" />
-            <button
-              type="button"
-              className="ai-set-ghost-button"
-              onClick={() => void refreshForMode()}
-              disabled={loading}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="group"
+              aria-label="编辑模式"
+              className="inline-flex items-center rounded-lg border border-border-subtle bg-muted p-0.5"
             >
-              <RefreshCw size={16} strokeWidth={1.5} />
-              刷新
-            </button>
-            {mode === "form" && (
-              <button type="button" className="ai-set-ghost-button" onClick={addServer}>
-                <Plus size={16} strokeWidth={1.5} />
-                添加服务器
-              </button>
-            )}
+              {(
+                [
+                  { key: "form", label: "表单" },
+                  { key: "json", label: "JSON" },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.key}
+                  type="button"
+                  aria-pressed={mode === option.key}
+                  className={cn(
+                    "h-7 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    mode === option.key
+                      ? "bg-card text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                  onClick={option.key === "form" ? switchToForm : switchToJson}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void refreshForMode()}
+                disabled={loading}
+              >
+                <RefreshCw
+                  className={cn(loading && "animate-spin motion-reduce:animate-none")}
+                  aria-hidden="true"
+                />
+                刷新
+              </Button>
+              {mode === "form" && (
+                <Button type="button" size="sm" onClick={addServer}>
+                  <Plus aria-hidden="true" />
+                  添加服务器
+                </Button>
+              )}
+            </div>
           </div>
 
-          {loadError && <p className="ai-set-field-error">{loadError}</p>}
-          {saveError && <p className="ai-set-field-error">{saveError.message}</p>}
+          {loadError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+            >
+              <span className="min-w-0 break-words">加载 MCP 配置失败：{loadError}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void refreshForMode()}
+                disabled={loading}
+              >
+                重试
+              </Button>
+            </div>
+          )}
+          {saveError && (
+            <p
+              role="alert"
+              className="rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs leading-5 text-destructive"
+            >
+              保存失败：{saveError.message}
+            </p>
+          )}
 
-          {loading ? (
-            <div className="ai-settings-empty">加载中...</div>
+          {loading && entries.length === 0 ? (
+            <div
+              className="rounded-xl border border-border-subtle bg-card py-10 text-center text-xs text-muted-foreground"
+              role="status"
+            >
+              正在加载 MCP 配置…
+            </div>
           ) : mode === "json" ? (
-            <div className="flex flex-col gap-2">
-              <textarea
-                className="ai-settings-textarea ai-set-json-editor font-mono"
+            <div className="space-y-2">
+              <Textarea
+                aria-label="MCP JSON 配置"
+                aria-invalid={Boolean(jsonError)}
+                className="min-h-[300px] resize-y font-mono text-xs"
                 value={jsonText}
                 spellCheck={false}
                 placeholder={
@@ -227,23 +272,31 @@ export function McpServersPage() {
                 onKeyDown={handleJsonKeyDown}
               />
               {jsonError ? (
-                <p className="ai-set-field-error">{jsonError}</p>
+                <p role="alert" className="text-xs leading-5 text-destructive">
+                  {jsonError}
+                </p>
               ) : (
-                <p className="ai-settings-hint">
+                <p className="text-xs leading-5 text-muted-foreground">
                   形状与项目级 .jkcodingagent/mcp.json 相同；JSON
-                  有效时自动保存，无效时不会保存（上一份有效配置仍然生效）。
+                  有效时自动保存，无效时保留上一份有效配置。选中多行按 Tab 缩进，单行光标按 Tab
+                  切换焦点。
                 </p>
               )}
             </div>
           ) : entries.length === 0 ? (
             <EmptyState
-              icon={Plug}
+              className="rounded-xl border border-dashed border-border-subtle bg-card/60 py-8"
+              icon={<Plug />}
               title="还没有全局 MCP 服务器"
-              actionLabel="添加服务器"
-              onAction={addServer}
+              headingLevel="h4"
+              action={
+                <Button type="button" size="sm" onClick={addServer}>
+                  添加服务器
+                </Button>
+              }
             />
           ) : (
-            <div className="flex flex-col gap-2">
+            <div className="space-y-2.5">
               {entries.map((entry, index) => (
                 <McpServerCard
                   key={`${entry.name}-${index}`}

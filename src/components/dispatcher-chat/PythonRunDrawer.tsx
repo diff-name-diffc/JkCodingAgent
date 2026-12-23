@@ -1,12 +1,12 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import { RotateCcw, Square, Trash2, X } from "lucide-react";
+import { Info, RotateCcw, Square, Trash2, X } from "lucide-react";
 import type { PythonCodeRunRecord, PythonCodeRunTarget, PythonRunToolEvent } from "../../types";
 import { MarkdownRenderer } from "../markdown/MarkdownRenderer";
-import { IconButton } from "../IconButton";
 import { ActivityTimeline } from "../detail/ActivityTimeline";
 import { DetailSection } from "../detail/DetailSection";
 import { OutputBlock } from "../detail/OutputBlock";
 import { StatusPill } from "../detail/StatusPill";
+import { Button } from "../ui/button";
 import {
   formatPythonRunDuration,
   formatPythonRunStartedAt,
@@ -23,12 +23,6 @@ interface PythonRunDrawerProps {
   onClear: (target: PythonCodeRunTarget) => void;
 }
 
-/**
- * Python 运行详情（UI-20）：状态/耗时/来源统一头部，状态视觉与代码块
- * 内联徽章同源（StatusPill domain="python"）。运行中耗时以 1s 间隔驱动，
- * interval 仅在本组件（抽屉打开且 running）内挂载，不触发全局重渲染。
- * 记录无 exitCode 字段：失败反馈由 status + 错误原因承担（不虚构退出码）。
- */
 export const PythonRunDrawer = memo(function PythonRunDrawer({
   target,
   record,
@@ -48,7 +42,6 @@ export const PythonRunDrawer = memo(function PythonRunDrawer({
   );
   const canRun = Boolean(target) && !running;
 
-  // 运行中每 1s 推进耗时读数；终态直接用 updatedAt−createdAt（纯函数复算）。
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     if (!running || !record) return;
@@ -72,62 +65,81 @@ export const PythonRunDrawer = memo(function PythonRunDrawer({
   );
 
   return (
-    <div className="ai-python-run-body">
-      <div className="ai-python-run-header">
-        <div className="ai-python-run-title-wrap">
-          <span className="ai-python-run-kicker">Python Runner</span>
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-card">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-4 py-3.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-foreground">Python 运行详情</span>
           <StatusPill domain="python" status={record ? record.status : "idle"} />
-          {duration && <span className="ai-python-run-duration">耗时 {duration}</span>}
+          {duration && (
+            <span className="text-[11px] tabular-nums text-muted-foreground">耗时 {duration}</span>
+          )}
         </div>
-        <IconButton icon={<X size={16} />} title="关闭" onClick={onClose} size={28} />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="关闭 Python 运行详情"
+          title="关闭"
+          onClick={onClose}
+        >
+          <X aria-hidden="true" />
+        </Button>
       </div>
 
       {source && (
-        <div className="ai-python-run-meta">
+        <div className="flex flex-wrap gap-x-3 gap-y-1 px-4 pt-3 text-[11px] text-muted-foreground">
           <span>{pythonRunSourceLabel(source)}</span>
           {startedAt && <span>开始于 {startedAt}</span>}
         </div>
       )}
 
-      <div className="ai-python-run-notice">
-        使用全应用共享 uv 虚拟环境执行。依赖会自动安装并保留，适合连续学习，但结果会受已安装包影响。
-      </div>
+      <p className="mx-4 mt-3 flex items-start gap-2 rounded-lg bg-muted/70 px-3 py-2 text-[11px] leading-5 text-foreground-secondary">
+        <Info className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span>
+          使用全应用共享 uv 虚拟环境执行；依赖会保留并跨运行复用，结果可能受已安装包影响。
+        </span>
+      </p>
 
-      <div className="ai-python-run-actions">
-        <button
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-3">
+        <Button
           type="button"
-          className="ai-python-run-action"
+          size="sm"
           disabled={!canRun || !target}
           onClick={() => target && onRun(target)}
         >
-          <RotateCcw size={14} />
+          <RotateCcw aria-hidden="true" />
           {record ? "重新运行" : "运行"}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="ai-python-run-action"
+          size="sm"
+          variant="outline"
           disabled={!running || !record}
           onClick={() => record && onStop(record.runId)}
         >
-          <Square size={13} />
+          <Square aria-hidden="true" />
           停止
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="ai-python-run-action"
+          size="sm"
+          variant="ghost"
+          className="text-muted-foreground hover:text-destructive"
           disabled={!target || !record || running}
           onClick={() => target && onClear(target)}
         >
-          <Trash2 size={13} />
-          清空
-        </button>
+          <Trash2 aria-hidden="true" />
+          清空记录
+        </Button>
       </div>
 
-      <div className="ai-python-run-body ai-python-run-content">
+      <div className="chat-scroll min-h-0 flex-1 space-y-5 overflow-y-auto border-t border-border-subtle px-4 py-4">
         {target ? (
           <>
             <DetailSection title={`代码块 #${target.codeBlockIndex + 1}`}>
-              <pre className="ai-python-run-code chat-scroll">{target.code}</pre>
+              <pre className="chat-scroll m-0 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border-subtle bg-muted/50 p-3 font-mono text-xs leading-relaxed text-foreground">
+                {target.code}
+              </pre>
             </DetailSection>
 
             {record?.errorReason && (
@@ -137,29 +149,30 @@ export const PythonRunDrawer = memo(function PythonRunDrawer({
             )}
 
             <DetailSection title="标准输出">
-              <pre className="ai-python-run-output chat-scroll">{record?.stdout || "暂无输出"}</pre>
+              <OutputBlock text={record?.stdout ?? ""} emptyHint="暂无标准输出" />
             </DetailSection>
 
             <DetailSection title="标准错误">
-              <pre className="ai-python-run-output chat-scroll">
-                {record?.stderr || "暂无错误输出"}
-              </pre>
+              <OutputBlock text={record?.stderr ?? ""} emptyHint="无错误输出" />
             </DetailSection>
 
             {installedPackages.length > 0 && (
-              <DetailSection title="已安装依赖">
-                <div className="ai-python-run-chip-row">
+              <DetailSection title="已安装依赖" hint={`${installedPackages.length} 个`}>
+                <ul className="flex flex-wrap gap-1.5 p-0" role="list">
                   {installedPackages.map((pkg) => (
-                    <span key={pkg} className="ai-python-run-chip">
+                    <li
+                      key={pkg}
+                      className="rounded-md border border-border-subtle bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground-secondary"
+                    >
                       {pkg}
-                    </span>
+                    </li>
                   ))}
-                </div>
+                </ul>
               </DetailSection>
             )}
 
             {toolEvents.length > 0 && (
-              <DetailSection title="执行步骤">
+              <DetailSection title="执行步骤" hint={`${toolEvents.length} 步`}>
                 <ActivityTimeline rows={timelineRows} />
               </DetailSection>
             )}
@@ -168,12 +181,16 @@ export const PythonRunDrawer = memo(function PythonRunDrawer({
               {record?.explanationMarkdown ? (
                 <MarkdownRenderer content={record.explanationMarkdown} variant="chat" />
               ) : (
-                <div className="ai-python-run-muted">运行完成后会显示解释。</div>
+                <p className="rounded-lg border border-dashed border-border-subtle px-3 py-4 text-center text-xs text-muted-foreground">
+                  运行完成后会在这里显示结果解释。
+                </p>
               )}
             </DetailSection>
           </>
         ) : (
-          <div className="ai-python-run-empty">点击 Python 代码块右上角 Run 查看执行结果。</div>
+          <p className="py-10 text-center text-xs leading-6 text-muted-foreground">
+            点击代码块右上角的运行按钮查看执行结果。
+          </p>
         )}
       </div>
     </div>

@@ -1,63 +1,45 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import postcss from "postcss";
+import ts from "typescript";
 
 const ROOT = process.cwd();
 const SOURCE_ROOT = path.join(ROOT, "src");
 const STYLE_FILE = path.join(SOURCE_ROOT, "styles/tailwind.css");
 const APP_CSS_FILE = path.join(SOURCE_ROOT, "App.css");
-const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".css"]);
+const STYLE_FILES = [STYLE_FILE, APP_CSS_FILE];
 
-// 动态生成 `.ai-*` class 时必须在这里完整枚举所有实际 class，防止静态扫描误删。
-// 当前代码没有动态 `.ai-*` class；`is-*` 等状态 modifier 不属于本清单。
-const DYNAMIC_AI_CLASS_VALUES = new Map([
-  ["ai-status-pill--", ["success", "error", "running", "warn", "neutral", "pending"]],
-  ["ai-tool-call-node--", ["running", "success", "error", "planned"]],
-  ["ai-activity-timeline-dot--", ["running", "success", "error", "neutral"]],
+// 动态拼接 class 时必须在这里显式枚举全部取值；每个枚举值也必须真实存在于 CSS 定义中。
+// 当前所有自定义 class 均以静态字符串或显式映射字面量给出，动态前缀清单为空。
+const DYNAMIC_AI_CLASS_VALUES = new Map();
+const DYNAMIC_LEGACY_CLASS_VALUES = new Map();
+
+const ALLOWED_DYNAMIC_PREFIXES = new Set([
+  ...DYNAMIC_AI_CLASS_VALUES.keys(),
+  ...DYNAMIC_LEGACY_CLASS_VALUES.keys(),
 ]);
-const AI_CLASS_SAFELIST = new Set(
-  [...DYNAMIC_AI_CLASS_VALUES].flatMap(([prefix, values]) =>
+const SAFELIST_VALUES = new Set([
+  ...[...DYNAMIC_AI_CLASS_VALUES.entries()].flatMap(([prefix, values]) =>
     values.map((value) => `${prefix}${value}`),
   ),
-);
-
-// App.css 遗留类（非 ai-*）的动态拼接枚举，与上方 ai 清单同理。
-const DYNAMIC_LEGACY_CLASS_VALUES = new Map([
-  ["git-diff-split-side--", ["add", "del", "ctx", "empty"]],
-  ["git-diff-word-hl--", ["add", "del"]],
-  ["markdown-surface--", ["chat", "document"]],
-  ["markdown-image-thumbnail-wrap--", ["full", "thumb"]],
-]);
-const LEGACY_CLASS_SAFELIST = new Set(
-  [...DYNAMIC_LEGACY_CLASS_VALUES].flatMap(([prefix, values]) =>
+  ...[...DYNAMIC_LEGACY_CLASS_VALUES.entries()].flatMap(([prefix, values]) =>
     values.map((value) => `${prefix}${value}`),
   ),
-);
-
-// 纳入检查的 App.css 自建类（定义可落在 App.css 或 styles/tailwind.css 任一）：
-// - 前缀族：整族纳入；
-// - 精确名：单词类（避免误伤 monaco 主题名 "nezha-dark" 等字符串常量）。
-// 第三方 DOM 类（cm- / shiki / katex 等只作样式目标、源码无引用的）不纳入。
-const LEGACY_TRACKED_PREFIXES = [
-  "radix-select-",
-  "branch-popover-",
-  "file-viewer-tab-",
-  "file-explorer-context-menu-",
-  "markdown-",
-  "md-preview-",
-  "python-inline-",
-  "git-diff-",
-];
-const LEGACY_TRACKED_EXACT = new Set([
-  "spin",
-  "chat-attachment-preview",
-  "nezha-brand-surface",
-  "nezha-chat-home",
 ]);
 
-// 现存历史债务基线：新增无引用定义会让 CI 失败；清理后应同步下调，禁止反向增长。
-const MAX_UNREFERENCED_AI_CLASSES = 0;
-const MAX_UNREFERENCED_LEGACY_CLASSES = 0;
+function isThirdPartyOrRuntimeSelectorClass(name) {
+  return (
+    name === "dark" ||
+    name === "group" ||
+    name === "peer" ||
+    name === "shiki" ||
+    name === "sticky" ||
+    name.startsWith("animate-") ||
+    name.startsWith("cm-") ||
+    name.startsWith("katex")
+  );
+}
 
 async function listSourceFiles(directory) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -65,136 +47,216 @@ async function listSourceFiles(directory) {
     entries.map(async (entry) => {
       const entryPath = path.join(directory, entry.name);
       if (entry.isDirectory()) return listSourceFiles(entryPath);
-      if (!SOURCE_EXTENSIONS.has(path.extname(entry.name))) return [];
-      return path.resolve(entryPath) === path.resolve(STYLE_FILE) ? [] : [entryPath];
+      if (!/\.(ts|tsx)$/.test(entry.name)) return [];
+      if (entry.name.endsWith(".test.ts") || entry.name.endsWith(".test.tsx")) return [];
+      if (entry.name.endsWith(".d.ts")) return [];
+      return [path.resolve(entryPath)];
     }),
   );
   return nested.flat();
 }
 
-function collectMatches(source, pattern) {
-  return new Set([...source.matchAll(pattern)].map((match) => match[1]));
+function isInsideAtRule(node, names) {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (parent.type === "atrule" && names.includes(parent.name.toLowerCase())) return true;
+  }
+  return false;
 }
 
-// CSS 注释里提到的类名（如「去掉 .markdown-surface img」）既非定义也非引用，
-// 定义收集前先剥离注释，否则注释里的退役类名会造成无引用误报/漏报。
-const stripCssComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, "");
-const styleSource = stripCssComments(await readFile(STYLE_FILE, "utf8"));
-const appCssSource = stripCssComments(await readFile(APP_CSS_FILE, "utf8"));
+function extractSelectorClasses(selector) {
+  const classes = [];
+  let quote = null;
+  let bracketDepth = 0;
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i];
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === "[") {
+      bracketDepth += 1;
+      continue;
+    }
+    if (ch === "]") {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+      continue;
+    }
+    if (ch === "." && bracketDepth === 0) {
+      let j = i + 1;
+      let token = "";
+      while (j < selector.length && /[\w-]/.test(selector[j])) {
+        token += selector[j];
+        j += 1;
+      }
+      if (token && /^[a-zA-Z_]/.test(token)) classes.push(token);
+      i = j - 1;
+    }
+  }
+  return classes;
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 const sourceFiles = await listSourceFiles(SOURCE_ROOT);
-const sources = await Promise.all(sourceFiles.map((file) => readFile(file, "utf8")));
-// ai-* 消费者口径保持历史行为（含 App.css 中 base 层选择器对 ai-* 类的引用）。
-const consumerSource = sources.join("\n");
-// 遗留类消费者口径：排除两个 CSS 定义文件自身（防止把定义当引用）。
-const legacyConsumerSource = sourceFiles
-  .map((file, index) => (path.resolve(file) === path.resolve(APP_CSS_FILE) ? "" : sources[index]))
-  .join("\n");
+const printer = ts.createPrinter({ removeComments: true });
+const consumerChunks = [];
+const templateExpressions = [];
 
-// ── .ai-*（styles/tailwind.css）────────────────────────────────────
-const defined = collectMatches(styleSource, /\.((?:ai)-[a-zA-Z0-9_-]+)/g);
-const referenced = collectMatches(consumerSource, /\b((?:ai)-[a-zA-Z0-9_-]+)\b/g);
-for (const className of AI_CLASS_SAFELIST) referenced.add(className);
+for (const file of sourceFiles) {
+  const text = await readFile(file, "utf8");
+  const sourceFile = ts.createSourceFile(
+    file,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  consumerChunks.push(printer.printFile(sourceFile));
+  const visit = (node) => {
+    if (ts.isTemplateExpression(node)) {
+      templateExpressions.push({ file, text: node.getText(sourceFile), before: node.head.text });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+}
+consumerChunks.push(await readFile(path.join(ROOT, "index.html"), "utf8"));
+const consumerSource = consumerChunks.join("\n");
+const referenceCache = new Map();
+const isReferenced = (className) => {
+  let pattern = referenceCache.get(className);
+  if (!pattern) {
+    pattern = new RegExp(`(?<![\\w-])${escapeRegExp(className)}(?![\\w-])`);
+    referenceCache.set(className, pattern);
+  }
+  return pattern.test(consumerSource) || SAFELIST_VALUES.has(className);
+};
 
-const dynamicPrefixes = new Set(
-  [...DYNAMIC_AI_CLASS_VALUES.keys()].map((prefix) => prefix.replace(/-+$/, "")),
-);
-const undefinedReferences = [...referenced]
-  .filter(
-    (className) =>
-      !defined.has(className) &&
-      !AI_CLASS_SAFELIST.has(className) &&
-      !dynamicPrefixes.has(className),
-  )
-  .sort();
-const unreferencedDefinitions = [...defined]
-  .filter((className) => !referenced.has(className))
-  .sort();
+const definedLocations = new Map();
+const roots = [];
+for (const file of STYLE_FILES) {
+  const root = postcss.parse(await readFile(file, "utf8"), { from: file });
+  roots.push(root);
+  root.walkRules((rule) => {
+    if (isInsideAtRule(rule, ["keyframes", "theme"])) return;
+    for (const className of extractSelectorClasses(rule.selector)) {
+      if (isThirdPartyOrRuntimeSelectorClass(className)) continue;
+      if (!definedLocations.has(className)) definedLocations.set(className, []);
+      definedLocations
+        .get(className)
+        .push(`${path.relative(ROOT, file)}:${rule.source.start.line}`);
+    }
+  });
+}
 
-// ── App.css 遗留类 ─────────────────────────────────────────────────
-const legacyClassDefRe = /\.([a-zA-Z][\w-]*)/g;
-const isTrackedLegacy = (name) =>
-  LEGACY_TRACKED_EXACT.has(name) ||
-  LEGACY_TRACKED_PREFIXES.some((prefix) => name.startsWith(prefix));
-const definedLegacy = new Set(
-  [...styleSource.matchAll(legacyClassDefRe), ...appCssSource.matchAll(legacyClassDefRe)]
-    .map((match) => match[1])
-    .filter(isTrackedLegacy),
-);
-// 引用匹配用否定后顾排除路径段（"./markdown-renderer"）与前缀词内嵌（"animate-spin"）；
-// 结尾 \b 与 ai 通道一致：模板拼接（`markdown-surface--${variant}`）会回退到基名匹配。
-const legacyRefRe = new RegExp(
-  `(?<![\\w-/])((?:${LEGACY_TRACKED_PREFIXES.join("|")})[\\w-]+|${[...LEGACY_TRACKED_EXACT].join("|")})\\b`,
-  "g",
-);
-const referencedLegacy = collectMatches(legacyConsumerSource, legacyRefRe);
-for (const className of LEGACY_CLASS_SAFELIST) referencedLegacy.add(className);
-
-const legacyDynamicPrefixes = new Set(
-  [...DYNAMIC_LEGACY_CLASS_VALUES.keys()].map((prefix) => prefix.replace(/-+$/, "")),
-);
-const legacyUndefinedReferences = [...referencedLegacy]
-  .filter(
-    (className) =>
-      !definedLegacy.has(className) &&
-      !LEGACY_CLASS_SAFELIST.has(className) &&
-      !legacyDynamicPrefixes.has(className),
-  )
-  .sort();
-const legacyUnreferencedDefinitions = [...definedLegacy]
-  .filter((className) => !referencedLegacy.has(className))
+const definedCustom = new Set(definedLocations.keys());
+const unreferencedDefinitions = [...definedCustom]
+  .filter((className) => !isReferenced(className))
   .sort();
 
-// ── 动态拼接探测（ai-*）────────────────────────────────────────────
-const dynamicExpressions = sourceFiles.flatMap((file, index) => {
-  // 只匹配动态生成 `.ai-*` token 的写法（`ai-prefix-${value}`）；
-  // `ai-static${condition ? " is-active" : ""}` 只动态追加非 ai modifier，不在此列。
-  const matches = [...sources[index].matchAll(/ai-[a-zA-Z0-9_-]*-\$\{/g)];
-  return matches.map((match) => ({
-    location: `${path.relative(ROOT, file)}:${match.index}`,
-    prefix: match[0].slice(0, -2),
-  }));
+const aiReferences = new Set();
+for (const match of consumerSource.matchAll(/(?<![\w-])(ai-[a-zA-Z0-9_-]+)(?![\w-])/g)) {
+  aiReferences.add(match[1]);
+}
+const undefinedAiReferences = [...aiReferences]
+  .filter((className) => !definedCustom.has(className))
+  .sort();
+
+const staleSafelistValues = [...SAFELIST_VALUES]
+  .filter((className) => !definedCustom.has(className))
+  .sort();
+
+// 禁止未枚举的动态自定义 class 前缀（如 `ai-foo--${state}`）。
+const unenumeratedDynamic = templateExpressions.filter(({ text, before }) => {
+  const literalTail = before.trimEnd().split(/\s+/).pop() ?? "";
+  if (!literalTail.endsWith("-")) return false;
+  if (/ai-[a-zA-Z0-9_-]*-$/.test(literalTail) && ALLOWED_DYNAMIC_PREFIXES.has(literalTail)) {
+    return false;
+  }
+  return (
+    [...definedCustom].some((className) => className.startsWith(literalTail)) && text.includes("${")
+  );
 });
-const unsafelistedDynamicExpressions = dynamicExpressions.filter(
-  ({ prefix }) => !DYNAMIC_AI_CLASS_VALUES.has(prefix),
-);
+
+// 自定义属性闭包可达性：@theme 键由 Tailwind 编译器消费，不当作普通 CSS 变量检查。
+const customPropOwners = new Map();
+for (const root of roots) {
+  root.walkDecls((decl) => {
+    if (!decl.prop.startsWith("--") || isInsideAtRule(decl, ["theme"])) return;
+    if (!customPropOwners.has(decl.prop)) customPropOwners.set(decl.prop, []);
+    customPropOwners.get(decl.prop).push(decl);
+  });
+}
+const usedVars = new Set();
+const collectVarRefs = (value) => {
+  for (const match of value.matchAll(/var\(\s*(--[\w-]+)/g)) usedVars.add(match[1]);
+};
+for (const root of roots) {
+  root.walkDecls((decl) => {
+    if (isInsideAtRule(decl, ["theme"])) {
+      if (decl.prop.startsWith("--")) collectVarRefs(decl.value);
+    } else if (!decl.prop.startsWith("--")) {
+      collectVarRefs(decl.value);
+    }
+  });
+}
+for (const match of consumerSource.matchAll(/--[a-zA-Z][\w-]*/g)) usedVars.add(match[0]);
+const queue = [...usedVars];
+while (queue.length > 0) {
+  const name = queue.pop();
+  for (const decl of customPropOwners.get(name) ?? []) {
+    const before = usedVars.size;
+    collectVarRefs(decl.value);
+    if (usedVars.size > before) {
+      for (const match of decl.value.matchAll(/var\(\s*(--[\w-]+)/g)) queue.push(match[1]);
+    }
+  }
+}
+const unusedCustomProperties = [...customPropOwners.keys()]
+  .filter((name) => !usedVars.has(name))
+  .sort();
 
 console.log(
-  `AI class 引用报告：${defined.size} 个定义，${referenced.size} 个引用，${unreferencedDefinitions.length} 个无引用定义。`,
+  `样式引用报告（全量自定义类）：${definedCustom.size} 个定义，${aiReferences.size} 个 ai-* 引用，${unreferencedDefinitions.length} 个无引用定义，${undefinedAiReferences.length} 个未定义 ai-* 引用，${unusedCustomProperties.length} 个未使用自定义属性。`,
 );
-if (unreferencedDefinitions.length > 0) {
-  console.log(`无引用定义：\n${unreferencedDefinitions.join("\n")}`);
-}
-console.log(
-  `遗留类（App.css 族）引用报告：${definedLegacy.size} 个定义，${referencedLegacy.size} 个引用，${legacyUnreferencedDefinitions.length} 个无引用定义。`,
-);
-if (legacyUnreferencedDefinitions.length > 0) {
-  console.log(`无引用定义：\n${legacyUnreferencedDefinitions.join("\n")}`);
-}
 
 const failures = [];
-if (unreferencedDefinitions.length > MAX_UNREFERENCED_AI_CLASSES) {
+if (unreferencedDefinitions.length > 0) {
   failures.push(
-    `无引用定义从基线 ${MAX_UNREFERENCED_AI_CLASSES} 增长到 ${unreferencedDefinitions.length}；请删除死样式或确认后更新基线`,
+    `无引用自定义 class（直接删除死样式）：\n${unreferencedDefinitions
+      .map((name) => `  - ${name} [${definedLocations.get(name).join(", ")}]`)
+      .join("\n")}`,
   );
 }
-if (undefinedReferences.length > 0) {
-  failures.push(`静态引用但未定义：${undefinedReferences.join(", ")}`);
+if (undefinedAiReferences.length > 0) {
+  failures.push(`源码引用但未定义的 ai-* class：${undefinedAiReferences.join(", ")}`);
 }
-if (legacyUnreferencedDefinitions.length > MAX_UNREFERENCED_LEGACY_CLASSES) {
+if (staleSafelistValues.length > 0) {
   failures.push(
-    `遗留类无引用定义从基线 ${MAX_UNREFERENCED_LEGACY_CLASSES} 增长到 ${legacyUnreferencedDefinitions.length}；请删除死样式或确认后更新基线`,
+    `动态枚举清单含 CSS 中不存在的值（同步精简清单）：${staleSafelistValues.join(", ")}`,
   );
 }
-if (legacyUndefinedReferences.length > 0) {
-  failures.push(`遗留类静态引用但未定义：${legacyUndefinedReferences.join(", ")}`);
-}
-if (unsafelistedDynamicExpressions.length > 0) {
+if (unenumeratedDynamic.length > 0) {
   failures.push(
-    `发现未枚举的动态 .ai-* class：${unsafelistedDynamicExpressions
-      .map(({ location, prefix }) => `${location} (${prefix}*)`)
-      .join(", ")}`,
+    `发现未在 DYNAMIC_*_CLASS_VALUES 枚举的动态自定义 class：\n${unenumeratedDynamic
+      .map((item) => `  - ${path.relative(ROOT, item.file)}: ${item.text}`)
+      .join("\n")}`,
   );
 }
+if (unusedCustomProperties.length > 0) {
+  failures.push(`不可达（无消费方）的 CSS 自定义属性：${unusedCustomProperties.join(", ")}`);
+}
+
 if (failures.length > 0) {
-  throw new Error(`AI class 静态检查失败：\n- ${failures.join("\n- ")}`);
+  throw new Error(`样式静态检查失败（基线恒为 0）：\n- ${failures.join("\n- ")}`);
 }

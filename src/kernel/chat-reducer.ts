@@ -430,7 +430,7 @@ function addNotice(
 }
 
 /** 结束所有仍在流式中的草稿（流关闭 / 回合收尾时，防止光标常驻）。 */
-export function finalizeDrafts(state: KernelChatState): KernelChatState {
+function finalizeDrafts(state: KernelChatState): KernelChatState {
   if (!state.blocks.some((b) => b.type === "agent" && b.streaming)) return state;
   return {
     ...state,

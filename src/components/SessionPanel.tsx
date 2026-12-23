@@ -1,28 +1,19 @@
 import { useState, useEffect, useMemo, useCallback, useRef, memo } from "react";
-import {
-  Search,
-  ChevronLeft,
-  PanelLeftClose,
-  Plus,
-  Trash2,
-  LoaderCircle,
-  MoreHorizontal,
-} from "lucide-react";
+import { Search, Plus, Trash2, LoaderCircle, MoreHorizontal, X } from "lucide-react";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useKernelThreadStore } from "../kernel/thread-store";
 import type { Project } from "../types";
-import { ProjectAvatar } from "./ProjectAvatar";
 import { formatRelativeTime } from "../utils";
+import { Button } from "./ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
-import { SidebarFooterActions } from "./SidebarFooterActions";
 import { BranchBar } from "./task-panel/BranchBar";
 import { moveListFocus } from "../lib/list-focus";
-
+import { cn } from "../lib/cn";
 import {
   flattenSessionPages,
   useCreateProjectSession,
@@ -32,14 +23,9 @@ import {
   useSessionSearchQuery,
 } from "../hooks/use-session-queries";
 
-/** 列表 ↑↓ 导航的焦点目标（行根 button，排除「更多」菜单触发器）。 */
-const SESSION_ROW_SELECTOR = "button.ai-project-session-row";
+const SESSION_ROW_SELECTOR = '[data-project-session-row="true"]';
 const LIST_NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End"]);
 
-/**
- * 会话行：memo 隔离，避免高频会话更新事件（kernel-thread-updated / kernel-threads-changed）
- * 触发整表重渲染；依赖 props 均为稳定回调与标量。
- */
 const SessionRow = memo(function SessionRow({
   id,
   title,
@@ -57,46 +43,61 @@ const SessionRow = memo(function SessionRow({
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
-  // UI-10：行根改为 button（键盘可达）+ 更多菜单；与聊天侧
-  // SidebarConversationItem 的语义对齐（li>button + DropdownMenu）。
   return (
-    <li className="ai-project-session-item">
+    <li
+      className={cn(
+        "group relative flex min-h-11 items-center rounded-lg transition-colors",
+        isActive
+          ? "bg-surface-selected text-foreground"
+          : "text-foreground-secondary hover:bg-muted hover:text-foreground",
+      )}
+    >
       <button
         type="button"
-        className={isActive ? "ai-project-session-row is-active" : "ai-project-session-row"}
+        data-project-session-row="true"
+        className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-2.5 py-2 pr-9 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         onClick={() => onSelect(id)}
-        aria-current={isActive ? "true" : undefined}
+        aria-current={isActive ? "page" : undefined}
         title={title}
       >
-        <div className="ai-project-session-row-main">
-          <div className="ai-project-session-row-title">
-            <span>{title}</span>
-            {isRunning && (
-              <>
-                <LoaderCircle size={13} className="spin ai-project-session-running" />
-                <span className="ai-project-session-running-text">运行中</span>
-              </>
-            )}
-          </div>
-          <div className="ai-project-session-row-sub">{formatRelativeTime(updatedAt)}</div>
-        </div>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 flex-1 truncate text-xs font-medium leading-4 text-foreground">
+            {title}
+          </span>
+          {isRunning && (
+            <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-primary">
+              <LoaderCircle
+                className="size-3 animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              运行中
+            </span>
+          )}
+        </span>
+        <span className="text-[10px] leading-4 text-muted-foreground tabular-nums">
+          {formatRelativeTime(updatedAt)}
+        </span>
       </button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            className="ai-project-session-more"
+            className={cn(
+              "absolute right-1.5 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-all hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-background data-[state=open]:text-foreground data-[state=open]:opacity-100",
+              "opacity-100 hover-capable:opacity-0 hover-capable:group-hover:opacity-100 hover-capable:group-focus-within:opacity-100",
+              isActive && "!opacity-100",
+            )}
             aria-label={`会话 ${title} 的更多操作`}
           >
-            <MoreHorizontal size={13} />
+            <MoreHorizontal className="size-3.5" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem
             onSelect={() => onDelete(id)}
-            className="ai-project-session-delete-item"
+            className="text-destructive focus:text-destructive"
           >
-            <Trash2 size={13} />
+            <Trash2 aria-hidden="true" />
             删除会话
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -109,27 +110,20 @@ export function SessionPanel({
   project,
   activeSessionId,
   onSelectSession,
-  onBack,
-  onCollapse,
-  hideChrome = false,
 }: {
   project: Project;
   activeSessionId: string | null;
   onSelectSession: (id: string | null) => void;
-  onBack: () => void;
-  onCollapse: () => void;
-  /** 嵌入 ContextNav 时隐藏自带头部/底部（外壳 chrome 由导航统一提供，UI-07）。 */
-  hideChrome?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [creating, setCreating] = useState(false);
   const creatingSessionRef = useRef(false);
   const activeSessionIdRef = useRef(activeSessionId);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const initialSyncProjectRef = useRef<string | null>(null);
   activeSessionIdRef.current = activeSessionId;
 
-  // 数据层：与聊天侧共用的会话列表 / 事件合并 / 搜索 hook（project scope）
   useSessionListEventMerge({ kind: "project", projectId: project.id });
   const sessionsQuery = useProjectSessionsQuery(project.id);
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = sessionsQuery;
@@ -142,7 +136,6 @@ export function SessionPanel({
     projectId: project.id,
   });
 
-  // 搜索防抖（260ms，与聊天侧一致）；搜索结果缓存由共享数据层失效逻辑驱动刷新
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query), 260);
     return () => window.clearTimeout(timer);
@@ -151,6 +144,7 @@ export function SessionPanel({
   const handleNewSession = useCallback(async (): Promise<boolean> => {
     if (creatingSessionRef.current) return false;
     creatingSessionRef.current = true;
+    setCreating(true);
     try {
       const newSession = await createProjectSession({
         projectId: project.id,
@@ -164,10 +158,10 @@ export function SessionPanel({
       return false;
     } finally {
       creatingSessionRef.current = false;
+      setCreating(false);
     }
   }, [createProjectSession, onSelectSession, project.id, project.path]);
 
-  // 首屏同步：列表加载完成后校正选中项；空列表自动新建（每个项目仅执行一次）
   useEffect(() => {
     if (!sessionsQuery.isSuccess) return;
     if (initialSyncProjectRef.current === project.id) return;
@@ -178,8 +172,6 @@ export function SessionPanel({
         onSelectSession(sessions[0].id);
       }
     } else {
-      // 创建失败时复位标记，允许列表下次变化时重试，
-      // 避免面板永久停留在「没有找到会话」空态。
       void handleNewSession().then((ok) => {
         if (!ok) initialSyncProjectRef.current = null;
       });
@@ -201,7 +193,7 @@ export function SessionPanel({
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   const kernelThreads = useKernelThreadStore((s) => s.threads);
-  const dispatcherRunningSessionIds = useMemo(() => {
+  const runningSessionIds = useMemo(() => {
     const running = new Set<string>();
     for (const session of sessions) {
       if (kernelThreads[session.id]?.running) running.add(session.id);
@@ -209,7 +201,6 @@ export function SessionPanel({
     return running;
   }, [kernelThreads, sessions]);
 
-  // 删除回调用 ref 读取最新列表/选中态，保持引用稳定供 memo 行跳过重渲染。
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
   const handleDeleteSession = useCallback(
@@ -227,9 +218,7 @@ export function SessionPanel({
         if (activeSessionIdRef.current === id) {
           onSelectSession(remaining[0]?.id ?? null);
         }
-        if (remaining.length === 0) {
-          await handleNewSession();
-        }
+        if (remaining.length === 0) await handleNewSession();
       } catch (err) {
         console.error("删除会话失败:", err);
       }
@@ -238,10 +227,6 @@ export function SessionPanel({
   );
 
   const handleSelect = useCallback((id: string) => onSelectSession(id), [onSelectSession]);
-
-  // 列表键盘导航（UI-23d）：搜索框 ArrowDown 进入列表；列表内 ↑↓/Home/End
-  // 在会话行间移动焦点（li>button 保持天然 tabbable，Enter 打开=既有 onClick）。
-  // Radix「更多」菜单打开时其方向键处理已 preventDefault——按 defaultPrevented 让路。
   const listRef = useRef<HTMLDivElement | null>(null);
   const handleSearchKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -259,8 +244,6 @@ export function SessionPanel({
   const trimmedQuery = query.trim();
   const hasSearchQuery = trimmedQuery.length > 0;
   const searchPending = hasSearchQuery && trimmedQuery !== debouncedQuery.trim();
-  // 有结果可展示时不切到「正在搜索」：防抖窗口与后台重查期间保留旧结果
-  // （useSessionSearchQuery 的 placeholderData），消除逐键闪烁。
   const searchResults = hasSearchQuery ? (searchQuery.data ?? null) : null;
   const searching = hasSearchQuery && !searchResults && (searchPending || searchQuery.isFetching);
   const searchError =
@@ -269,66 +252,103 @@ export function SessionPanel({
       : null;
 
   return (
-    <div className="ai-project-session-panel">
-      {/* Project header（嵌入导航时由 ContextNav 提供外壳） */}
-      {!hideChrome && (
-        <div className="ai-project-session-header">
-          <button className="ai-project-session-icon-btn" onClick={onBack} title="返回项目页">
-            <ChevronLeft size={15} strokeWidth={2} />
-          </button>
-          <ProjectAvatar name={project.name} size={22} />
-          <span className="ai-project-session-title">{project.name}</span>
-          <button className="ai-project-session-icon-btn" onClick={onCollapse} title="折叠会话列表">
-            <PanelLeftClose size={15} strokeWidth={2} />
-          </button>
+    <div className="flex h-full min-h-0 flex-col bg-sidebar">
+      <div className="px-3 pb-2 pt-3">
+        <Button
+          size="sm"
+          className="w-full justify-start"
+          onClick={() => void handleNewSession()}
+          disabled={creating}
+        >
+          {creating ? (
+            <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          ) : (
+            <Plus aria-hidden="true" />
+          )}
+          {creating ? "创建中…" : "新建会话"}
+        </Button>
+      </div>
+
+      <div className="px-3 pb-2.5">
+        <div className="flex h-9 items-center rounded-md border border-control-border bg-input px-2.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
+          {searching ? (
+            <LoaderCircle
+              className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+          ) : (
+            <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          )}
+          <input
+            aria-label="搜索项目会话"
+            placeholder="搜索会话…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
+            className="min-w-0 flex-1 bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="清除会话搜索"
+              onClick={() => setQuery("")}
+              className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <X className="size-3" aria-hidden="true" />
+            </button>
+          )}
         </div>
-      )}
-
-      {/* New Session row (primary action) */}
-      <div className="ai-project-session-actions">
-        <button className="ai-project-new-session-btn" onClick={handleNewSession}>
-          <Plus size={14} strokeWidth={2.5} />
-          新建会话
-        </button>
       </div>
 
-      {/* Search */}
-      <div className="ai-field ai-project-session-search">
-        {searching ? (
-          <LoaderCircle size={13} className="spin" color="var(--text-muted)" />
-        ) : (
-          <Search size={13} strokeWidth={2} color="var(--text-muted)" />
-        )}
-        <input
-          placeholder="搜索会话..."
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={handleSearchKeyDown}
-        />
+      <div className="px-2.5 pb-2.5">
+        <BranchBar projectPath={project.path} />
       </div>
 
-      {/* Branch bar */}
-      <BranchBar projectPath={project.path} />
-
-      <div className="ai-project-session-divider" />
-
-      {/* Session list */}
       <div
-        className="ai-project-session-list chat-scroll"
+        className="chat-scroll min-h-0 flex-1 overflow-y-auto border-t border-border-subtle px-2 py-2"
         ref={listRef}
         onKeyDown={handleListKeyDown}
+        role="region"
+        aria-label="会话列表"
       >
+        {hasSearchQuery && searchPending && searchResults && (
+          <p className="px-2 pb-1 text-[10px] text-muted-foreground" role="status">
+            正在更新筛选结果…
+          </p>
+        )}
+
         {hasSearchQuery ? (
           searching ? (
-            <div className="ai-project-session-empty">正在搜索…</div>
+            <div className="px-2 py-8 text-center text-xs text-muted-foreground" role="status">
+              正在搜索…
+            </div>
           ) : searchError ? (
-            <div className="ai-project-session-empty is-error" title={searchError}>
-              搜索失败，请重试
+            <div
+              className="m-1 rounded-lg border border-destructive/25 bg-destructive/5 p-3 text-center"
+              role="alert"
+            >
+              <p className="text-xs font-medium text-destructive">搜索失败</p>
+              <p
+                className="mt-1 line-clamp-3 break-all text-[11px] text-muted-foreground"
+                title={searchError}
+              >
+                {searchError}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-2.5"
+                onClick={() => void searchQuery.refetch()}
+              >
+                重新搜索
+              </Button>
             </div>
           ) : searchResults?.length === 0 ? (
-            <div className="ai-project-session-empty">没有找到匹配的会话</div>
+            <div className="px-2 py-8 text-center text-xs text-muted-foreground">
+              没有找到匹配的会话
+            </div>
           ) : (
-            <ul className="ai-project-session-ul" role="list" aria-label="会话列表">
+            <ul className="space-y-0.5" role="list" aria-label="搜索结果">
               {searchResults?.map((r) => (
                 <SessionRow
                   key={r.sessionId}
@@ -336,17 +356,43 @@ export function SessionPanel({
                   title={r.sessionTitle}
                   updatedAt={r.updatedAt}
                   isActive={activeSessionId === r.sessionId}
-                  isRunning={dispatcherRunningSessionIds.has(r.sessionId)}
+                  isRunning={runningSessionIds.has(r.sessionId)}
                   onSelect={handleSelect}
-                  onDelete={handleDeleteSession}
+                  onDelete={(id) => void handleDeleteSession(id)}
                 />
               ))}
             </ul>
           )
+        ) : sessionsQuery.isError && sessions.length === 0 ? (
+          <div
+            className="m-1 rounded-lg border border-destructive/25 bg-destructive/5 p-3 text-center"
+            role="alert"
+          >
+            <p className="text-xs font-medium text-destructive">会话列表加载失败</p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-2.5"
+              onClick={() => void sessionsQuery.refetch()}
+            >
+              重试
+            </Button>
+          </div>
+        ) : sessions.length === 0 && !sessionsQuery.isLoading ? (
+          <div className="px-2 py-8 text-center">
+            <p className="text-xs text-muted-foreground">还没有会话</p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3"
+              onClick={() => void handleNewSession()}
+            >
+              新建会话
+            </Button>
+          </div>
         ) : (
           <>
-            {sessions.length === 0 && <div className="ai-project-session-empty">没有找到会话</div>}
-            <ul className="ai-project-session-ul" role="list" aria-label="会话列表">
+            <ul className="space-y-0.5" role="list" aria-label="会话">
               {sessions.map((session) => (
                 <SessionRow
                   key={session.id}
@@ -354,24 +400,21 @@ export function SessionPanel({
                   title={session.title}
                   updatedAt={session.updatedAt}
                   isActive={activeSessionId === session.id}
-                  isRunning={
-                    Boolean(session.isRunning) || dispatcherRunningSessionIds.has(session.id)
-                  }
+                  isRunning={Boolean(session.isRunning) || runningSessionIds.has(session.id)}
                   onSelect={handleSelect}
-                  onDelete={handleDeleteSession}
+                  onDelete={(id) => void handleDeleteSession(id)}
                 />
               ))}
             </ul>
-            {hasNextPage && <div ref={sentinelRef} style={{ height: 1, width: "100%" }} />}
+            {hasNextPage && <div ref={sentinelRef} className="h-px w-full" aria-hidden="true" />}
+            {isFetchingNextPage && (
+              <p className="py-2 text-center text-[11px] text-muted-foreground" role="status">
+                加载更多会话…
+              </p>
+            )}
           </>
         )}
       </div>
-
-      {!hideChrome && (
-        <div className="ai-project-session-footer">
-          <SidebarFooterActions />
-        </div>
-      )}
     </div>
   );
 }

@@ -1,19 +1,19 @@
 import { CircleHelp } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
-/**
- * 表单标签：文本 + 可选的「?」tooltip（术语首次出现时解释）。
- * 与输入框间距 6px 由 .ai-set-field 样式保证。
- */
 export function FieldLabel({ label, tip }: { label: string; tip?: string }) {
   return (
-    <span className="ai-set-field-label">
-      {label}
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+      <span>{label}</span>
       {tip && (
         <Tooltip>
           <TooltipTrigger asChild>
-            <button type="button" className="ai-set-field-help" aria-label={`${label}说明`}>
-              <CircleHelp size={14} strokeWidth={1.5} />
+            <button
+              type="button"
+              className="inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+              aria-label={`${label}说明`}
+            >
+              <CircleHelp className="size-3.5" strokeWidth={1.6} aria-hidden="true" />
             </button>
           </TooltipTrigger>
           <TooltipContent side="top" className="max-w-64">

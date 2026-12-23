@@ -12,7 +12,7 @@ export const KernelSubagentCard = memo(function KernelSubagentCard({
   const failed = block.status === "failed" || block.status === "error" || Boolean(block.error);
 
   return (
-    <div className="pl-[60px]">
+    <div>
       <details
         className={cn(
           "group rounded-lg border bg-muted/20",

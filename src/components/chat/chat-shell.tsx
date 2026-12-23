@@ -3,7 +3,6 @@ import type {
   ChatCategory,
   ChatSession,
   ImageSegment,
-  OpenSettingsOptions,
   PythonCodeRunRecord,
   ModelCategory,
 } from "../../types";
@@ -37,7 +36,6 @@ export interface ChatShellProps {
   onDeleteSession?: (sessionId: string) => void;
   searchValue: string;
   onSearchChange: (value: string) => void;
-  onOpenSettings: (options?: OpenSettingsOptions) => void;
   onCreateCategory?: (
     name: string,
     config?: { systemPrompt?: string; allowedTools?: string[] },
@@ -51,6 +49,7 @@ export interface ChatShellProps {
   composerMode: ComposerMode;
   onSend: () => void;
   onStop: () => void;
+  onSteer?: () => void;
   isStopping?: boolean;
   attachments?: ImageSegment[];
   onAttachImages?: (files: File[]) => void;
@@ -98,7 +97,6 @@ export function ChatShell({
   onDeleteSession,
   searchValue,
   onSearchChange,
-  onOpenSettings,
   onCreateCategory,
   onRenameCategory,
   onDeleteCategory,
@@ -108,6 +106,7 @@ export function ChatShell({
   composerMode,
   onSend,
   onStop,
+  onSteer,
   isStopping = false,
   attachments,
   onAttachImages,
@@ -155,7 +154,7 @@ export function ChatShell({
   const shellRef = containerRef ?? internalShellRef;
   const focusPrompt = React.useCallback(() => {
     const textarea = shellRef.current?.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="消息输入框"]',
+      'textarea[data-prompt-input="true"]',
     );
     textarea?.focus();
   }, [shellRef]);
@@ -166,18 +165,14 @@ export function ChatShell({
       onNewConversation,
       onToggleSidebar: toggleSidebar,
       onFocusPrompt: focusPrompt,
-      onCloseArtifact: () => {},
-      onToggleArtifactPanel: () => {},
     },
     { enabled },
   );
 
-  const onOpenSettingsRef = React.useRef(onOpenSettings);
-  React.useEffect(() => {
-    onOpenSettingsRef.current = onOpenSettings;
-  }, [onOpenSettings]);
   const handleConfigureModel = React.useCallback((category?: ModelCategory) => {
-    onOpenSettingsRef.current({ providersCategory: category ?? "text" });
+    useUIStore
+      .getState()
+      .openAppSettings({ tab: "providers", providersCategory: category ?? "text" });
   }, []);
 
   return (
@@ -185,7 +180,6 @@ export function ChatShell({
       chatFilesEnabled={isPlainChat && !embedded}
       containerRef={shellRef}
       chatHeader={projectHeader}
-      artifactOverlay={embedded}
       sidebar={
         embedded ? undefined : (
           <Sidebar
@@ -193,11 +187,11 @@ export function ChatShell({
             categories={categories}
             activeSessionId={sessionId}
             onActiveSessionChange={onActiveSessionChange}
+            onNewConversation={onNewConversation}
             onNewSessionInCategory={onNewSessionInCategory}
             onDeleteSession={onDeleteSession}
             searchValue={searchValue}
             onSearchChange={onSearchChange}
-            onOpenSettings={onOpenSettings}
             onCreateCategory={onCreateCategory}
             onRenameCategory={onRenameCategory}
             onDeleteCategory={onDeleteCategory}
@@ -218,6 +212,7 @@ export function ChatShell({
             mode={composerMode}
             onSend={onSend}
             onStop={onStop}
+            onSteer={onSteer}
             stopping={isStopping}
             attachments={attachments}
             onAttachImages={onAttachImages}
@@ -262,7 +257,6 @@ export function ChatShell({
           onSelectSession={onActiveSessionChange}
           onFocusPrompt={focusPrompt}
           onToggleSidebar={toggleSidebar}
-          onOpenSettings={onOpenSettings}
         />
       )}
     </ChatCategoryFilesLayout>

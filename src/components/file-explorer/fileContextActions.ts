@@ -109,4 +109,4 @@ export function buildFileContextActionGroups({
   ];
 }
 
-export type { FileContextActionGroup, FileContextActionItem };
+export type { FileContextActionGroup };

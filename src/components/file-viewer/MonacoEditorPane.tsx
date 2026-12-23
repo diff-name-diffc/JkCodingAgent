@@ -9,8 +9,8 @@ import tsWorker from "monaco-editor/languages/features/typescript/ts.worker?work
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
 import { useIsDarkTheme } from "../../hooks/useIsDarkTheme";
 
-const MONACO_THEME_LIGHT = "nezha-light";
-const MONACO_THEME_DARK = "nezha-dark";
+const MONACO_THEME_LIGHT = "jkcoding-light";
+const MONACO_THEME_DARK = "jkcoding-dark";
 
 let monacoConfigured = false;
 let themesRegistered = false;
@@ -236,7 +236,7 @@ export const MonacoEditorPane = forwardRef<
   }, [active]);
 
   return (
-    <div className="monaco-pane">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface [&>*]:min-h-0 [&>*]:min-w-0 [&>*]:flex-1">
       <Editor
         path={filePath}
         defaultValue={initialValue}
@@ -247,7 +247,11 @@ export const MonacoEditorPane = forwardRef<
         }}
         onMount={handleMount}
         onChange={undefined}
-        loading={<div className="monaco-loading">编辑器加载中...</div>}
+        loading={
+          <div className="flex h-full items-center justify-center bg-background text-xs text-muted-foreground">
+            编辑器加载中…
+          </div>
+        }
         options={{
           automaticLayout: true,
           minimap: { enabled: false },

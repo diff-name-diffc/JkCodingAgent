@@ -1,22 +1,34 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useId } from "react";
 import { useCancellableInvoke } from "../hooks/useCancellableInvoke";
 import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
   ChevronDown,
   GitBranch as GitBranchIcon,
   Loader2,
   RefreshCw,
   RotateCcw,
   Search,
-  Filter,
+  X,
 } from "lucide-react";
 import {
-  BranchOption,
   CommitDetailPanel,
   CommitRow,
   type GitCommit,
   type GitCommitDetail,
 } from "./git/GitHistoryParts";
 import type { GitBranchInfo } from "../types";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Badge } from "./ui/badge";
+import { cn } from "../lib/cn";
 
 interface GitRemoteCounts {
   ahead: number;
@@ -24,23 +36,20 @@ interface GitRemoteCounts {
   branch: string;
 }
 
-/** 历史分页每页条数（UI-17 遗留：--skip 位置分页）。 */
 const HISTORY_PAGE_SIZE = 50;
-
-interface Props {
-  projectPath: string;
-  onCommitSelect: (hash: string, message: string) => void;
-  onFileClick?: (hash: string, filePath: string, label: string) => void;
-  /** 活动的主区提交 diff 标签 hash（UI-17 导航列表 ↔ diff 对应）。 */
-  activeCommitHash?: string | null;
-}
+const SEARCH_DEBOUNCE_MS = 200;
 
 export function GitHistory({
   projectPath,
   onCommitSelect,
   onFileClick,
   activeCommitHash = null,
-}: Props) {
+}: {
+  projectPath: string;
+  onCommitSelect: (hash: string, message: string) => void;
+  onFileClick?: (hash: string, filePath: string, label: string) => void;
+  activeCommitHash?: string | null;
+}) {
   const [commits, setCommits] = useState<GitCommit[]>([]);
   const [remoteCounts, setRemoteCounts] = useState<GitRemoteCounts>({
     ahead: 0,
@@ -48,80 +57,66 @@ export function GitHistory({
     branch: "",
   });
   const [branches, setBranches] = useState<GitBranchInfo[]>([]);
-  const [selectedBranch, setSelectedBranch] = useState<string>("");
+  const [selectedBranch, setSelectedBranch] = useState<string | null>(null);
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<GitCommitDetail | null>(null);
+  const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
   const [pushing, setPushing] = useState(false);
   const [pulling, setPulling] = useState(false);
-  const [branchOpen, setBranchOpen] = useState(false);
-  // 分页（UI-17 遗留）：nextSkip=下一页 --skip 值，hasMore=可能还有更多，
-  // loadingMore=「加载更多」进行中（与首屏 loading 区分，避免整列表闪加载态）。
   const [nextSkip, setNextSkip] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const branchDropRef = useRef<HTMLDivElement>(null);
+  const searchId = useId();
 
   const { safeInvoke, isCancelled } = useCancellableInvoke();
 
   useEffect(() => {
-    if (!branchOpen) return;
-    const handleClick = (e: MouseEvent) => {
-      if (!branchDropRef.current?.contains(e.target as Node)) {
-        setBranchOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [branchOpen]);
+    const timer = window.setTimeout(() => setSearchQuery(searchInput.trim()), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
 
   const loadBranches = useCallback(async () => {
     try {
       const list = await safeInvoke<GitBranchInfo[]>("git_list_branches", { projectPath });
-      if (list === null) return; // Component unmounted
+      if (list === null) return;
       setBranches(list);
-      // Set initial branch to current if not yet set
-      setSelectedBranch((prev) => {
-        if (prev) return prev;
-        return list.find((b) => b.current)?.name ?? "";
-      });
+      setSelectedBranch((prev) => prev ?? list.find((b) => b.current)?.name ?? "");
     } catch {
-      // ignore
+      setSelectedBranch((prev) => prev ?? "");
     }
   }, [projectPath, safeInvoke]);
 
   const refresh = useCallback(
-    async (query?: string, branch?: string) => {
+    async (query = searchQuery, branch = selectedBranch) => {
       setLoading(true);
       setError(null);
-      const activeBranch = branch ?? selectedBranch;
+      const activeBranch = branch || null;
       try {
         const [log, remote] = await Promise.all([
           safeInvoke<GitCommit[]>("git_log", {
             projectPath,
             limit: HISTORY_PAGE_SIZE,
-            search: query ?? searchQuery,
-            branch: activeBranch || null,
+            search: query,
+            branch: activeBranch,
             skip: 0,
           }),
           safeInvoke<GitRemoteCounts>("git_remote_counts", {
             projectPath,
-            branch: activeBranch || null,
+            branch: activeBranch,
           }).catch(() => ({ ahead: 0, behind: 0, branch: "" })),
         ]);
-        if (log === null) return; // Component unmounted
+        if (log === null) return;
         setCommits(log);
-        // 首页：下一页 --skip = 一页条数；满页才可能有更多。
         setNextSkip(HISTORY_PAGE_SIZE);
         setHasMore(log.length === HISTORY_PAGE_SIZE);
-        setRemoteCounts((remote as GitRemoteCounts) ?? { ahead: 0, behind: 0, branch: "" });
+        setRemoteCounts(remote ?? { ahead: 0, behind: 0, branch: "" });
       } catch (e) {
-        if (!isCancelled()) {
-          setError({ message: String(e), retry: () => void refresh() });
-        }
+        if (!isCancelled())
+          setError({ message: String(e), retry: () => void refresh(query, branch) });
       } finally {
         if (!isCancelled()) setLoading(false);
       }
@@ -129,10 +124,8 @@ export function GitHistory({
     [projectPath, searchQuery, selectedBranch, safeInvoke, isCancelled],
   );
 
-  // 加载更多：按 --skip 位置分页追加，按 hash 去重（化解刷新后位置漂移导致的
-  // 重复）；满页才置 hasMore，末页（返回不足一页）停止。
   const loadMore = useCallback(async () => {
-    if (loadingMore || !hasMore) return;
+    if (loadingMore || !hasMore || selectedBranch === null) return;
     setLoadingMore(true);
     setError(null);
     try {
@@ -143,7 +136,7 @@ export function GitHistory({
         branch: selectedBranch || null,
         skip: nextSkip,
       });
-      if (log === null) return; // Component unmounted
+      if (log === null) return;
       setCommits((prev) => {
         const seen = new Set(prev.map((c) => c.hash));
         const appended = log.filter((c) => !seen.has(c.hash));
@@ -152,9 +145,7 @@ export function GitHistory({
       setNextSkip((s) => s + HISTORY_PAGE_SIZE);
       setHasMore(log.length === HISTORY_PAGE_SIZE);
     } catch (e) {
-      if (!isCancelled()) {
-        setError({ message: String(e), retry: () => void loadMore() });
-      }
+      if (!isCancelled()) setError({ message: String(e), retry: () => void loadMore() });
     } finally {
       if (!isCancelled()) setLoadingMore(false);
     }
@@ -170,27 +161,17 @@ export function GitHistory({
   ]);
 
   useEffect(() => {
-    setSelectedBranch("");
-    loadBranches();
+    setSelectedBranch(null);
     setSelectedHash(null);
     setSelectedDetail(null);
+    setSearchInput("");
+    setSearchQuery("");
+    void loadBranches();
   }, [projectPath, loadBranches]);
 
   useEffect(() => {
-    if (selectedBranch !== "") {
-      refresh(undefined, selectedBranch);
-    }
-    // refresh 依赖 searchQuery，若加入 deps 会在搜索变化时触发此 effect（不预期的行为）
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedBranch]);
-
-  const handleSearch = useCallback(
-    (q: string) => {
-      setSearchQuery(q);
-      refresh(q);
-    },
-    [refresh],
-  );
+    if (selectedBranch !== null) void refresh();
+  }, [refresh, selectedBranch]);
 
   const handleSelectCommit = useCallback(
     async (commit: GitCommit) => {
@@ -202,7 +183,7 @@ export function GitHistory({
           projectPath,
           commitHash: commit.hash,
         });
-        if (detail === null) return; // Component unmounted
+        if (detail === null) return;
         setSelectedDetail(detail);
       } catch {
         if (!isCancelled()) setSelectedDetail(null);
@@ -213,16 +194,19 @@ export function GitHistory({
     [projectPath, onCommitSelect, safeInvoke, isCancelled],
   );
 
+  const handleCloseDetail = useCallback(() => {
+    setSelectedHash(null);
+    setSelectedDetail(null);
+  }, []);
+
   const handlePull = async () => {
     setPulling(true);
     setError(null);
     try {
       await safeInvoke("git_pull", { projectPath });
-      if (!isCancelled()) refresh();
+      if (!isCancelled()) await refresh();
     } catch (e) {
-      if (!isCancelled()) {
-        setError({ message: String(e), retry: () => void handlePull() });
-      }
+      if (!isCancelled()) setError({ message: String(e), retry: () => void handlePull() });
     } finally {
       if (!isCancelled()) setPulling(false);
     }
@@ -234,165 +218,224 @@ export function GitHistory({
     try {
       await safeInvoke("git_push", { projectPath, branch: selectedBranch || null });
       if (!isCancelled()) {
-        refresh();
+        await refresh();
         await loadBranches();
       }
     } catch (e) {
-      if (!isCancelled()) {
-        setError({ message: String(e), retry: () => void handlePush() });
-      }
+      if (!isCancelled()) setError({ message: String(e), retry: () => void handlePush() });
     } finally {
       if (!isCancelled()) setPushing(false);
     }
   };
 
-  return (
-    <div className="ai-git-history">
-      {/* Header */}
-      <div className="ai-git-history-header">
-        <div className="ai-git-history-title-row">
-          <span className="ai-git-history-title">历史</span>
+  const syncing = pulling || pushing;
 
-          <button
-            onClick={handlePull}
-            disabled={pulling}
-            title="拉取"
-            className="ai-git-sync-button"
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-sidebar">
+      <div className="space-y-2 px-2.5 pb-2.5 pt-2">
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            onClick={() => void handlePull()}
+            disabled={syncing}
+            title="拉取远端更新"
           >
-            拉取 ↓{remoteCounts.behind}
-          </button>
-          <button
-            onClick={handlePush}
-            disabled={pushing}
-            title="推送"
-            className={pushing ? "ai-git-sync-button is-active" : "ai-git-sync-button"}
+            {pulling ? (
+              <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+            ) : (
+              <ArrowDownToLine className="size-3" aria-hidden="true" />
+            )}
+            {pulling ? "拉取中" : "拉取"}
+            {remoteCounts.behind > 0 && (
+              <Badge variant="primary" className="px-1.5 py-0 text-[10px] tabular-nums">
+                {remoteCounts.behind}
+              </Badge>
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            onClick={() => void handlePush()}
+            disabled={syncing}
+            title="推送到远端"
           >
             {pushing ? (
-              <>
-                <Loader2 size={11} className="spin" />
-                推送中…
-              </>
+              <Loader2 className="size-3 animate-spin" aria-hidden="true" />
             ) : (
-              <>推送 ↑{remoteCounts.ahead}</>
+              <ArrowUpFromLine className="size-3" aria-hidden="true" />
             )}
-          </button>
-          <button onClick={() => refresh()} title="刷新" className="ai-git-icon-button">
-            <RefreshCw size={13} />
-          </button>
+            {pushing ? "推送中" : "推送"}
+            {remoteCounts.ahead > 0 && (
+              <Badge variant="primary" className="px-1.5 py-0 text-[10px] tabular-nums">
+                {remoteCounts.ahead}
+              </Badge>
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="ml-auto"
+            aria-label="刷新提交历史"
+            title="刷新提交历史"
+            onClick={() => void refresh()}
+            disabled={loading || syncing}
+          >
+            <RefreshCw
+              className={loading ? "animate-spin motion-reduce:animate-none" : ""}
+              aria-hidden="true"
+            />
+          </Button>
         </div>
 
-        {/* Branch selector */}
-        <div ref={branchDropRef} className="ai-git-branch-wrap">
-          <button
-            onClick={() => setBranchOpen((o) => !o)}
-            className={branchOpen ? "ai-git-branch-trigger is-open" : "ai-git-branch-trigger"}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className="group flex h-8 w-full items-center gap-2 rounded-md px-2 text-xs text-foreground-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-muted"
+            >
+              <GitBranchIcon className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate text-left font-mono text-[11px]">
+                {selectedBranch || "选择分支"}
+              </span>
+              <ChevronDown
+                className="size-3 text-muted-foreground transition-transform group-data-[state=open]:rotate-180"
+                aria-hidden="true"
+              />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="start"
+            className="max-h-64 overflow-y-auto w-[var(--radix-dropdown-menu-trigger-width)]"
           >
-            <GitBranchIcon size={11} className="ai-git-branch-trigger-icon" />
-            <span>{selectedBranch || "…"}</span>
-            <ChevronDown size={11} className="ai-git-branch-chevron" />
-          </button>
+            <DropdownMenuRadioGroup
+              value={selectedBranch ?? ""}
+              onValueChange={(value) => setSelectedBranch(value)}
+            >
+              {branches.map((b) => (
+                <DropdownMenuRadioItem key={`${b.remote ?? "local"}:${b.name}`} value={b.name}>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{b.name}</span>
+                  {b.current && (
+                    <Badge variant="neutral" className="px-1 text-[10px]">
+                      当前
+                    </Badge>
+                  )}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
-          {branchOpen && (
-            <div className="ai-git-branch-menu chat-scroll">
-              {branches.map((b) => {
-                const active = selectedBranch === b.name;
-                return (
-                  <BranchOption
-                    key={b.name}
-                    name={b.name}
-                    current={b.current}
-                    active={active}
-                    onClick={() => {
-                      setSelectedBranch(b.name);
-                      setBranchOpen(false);
-                    }}
-                  />
-                );
-              })}
-            </div>
+        <div className="relative flex items-center">
+          <label htmlFor={searchId} className="sr-only">
+            搜索提交
+          </label>
+          <Search
+            className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            id={searchId}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="搜索提交信息或作者"
+            className="h-8 pl-8 pr-8 text-xs"
+          />
+          {searchInput && (
+            <button
+              type="button"
+              aria-label="清除历史搜索"
+              onClick={() => setSearchInput("")}
+              className="absolute right-1 flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <X className="size-3" aria-hidden="true" />
+            </button>
           )}
         </div>
       </div>
 
-      {/* Error: 就近反馈（推送/拉取/刷新失败，带重试） */}
       {error && (
-        <div className="ai-git-inline-error">
-          <span className="ai-git-inline-error-message">{error.message}</span>
+        <div
+          className="mx-2 mb-2 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-2.5 text-xs text-destructive"
+          role="alert"
+        >
+          <span className="min-w-0 flex-1 break-words leading-5">{error.message}</span>
           <button
             type="button"
             onClick={error.retry}
-            className="ai-git-inline-error-action"
+            className="flex size-6 shrink-0 items-center justify-center rounded hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
+            aria-label="重试该操作"
             title="重试"
           >
-            <RotateCcw size={12} />
+            <RotateCcw className="size-3" aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={() => setError(null)}
-            className="ai-git-inline-error-action"
-            title="关闭"
+            className="flex size-6 shrink-0 items-center justify-center rounded hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
+            aria-label="关闭错误提示"
           >
-            ×
+            <X className="size-3" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {/* Search */}
-      <div className="ai-git-history-search">
-        <div className="ai-git-history-search-box">
-          <Search size={12} />
-          <input
-            value={searchQuery}
-            onChange={(e) => handleSearch(e.target.value)}
-            placeholder="搜索提交"
-            className="ai-git-history-search-input"
-          />
-          <Filter size={12} />
-        </div>
-      </div>
-
-      {/* Commit list */}
-      <div
-        className="ai-git-commit-list chat-scroll"
-        style={{
-          flex: selectedDetail ? "0 0 auto" : 1,
-          maxHeight: selectedDetail ? "50%" : undefined,
-        }}
-      >
-        {loading && commits.length === 0 && <div className="ai-git-empty">加载中…</div>}
-        {commits.map((commit) => {
-          const isSelected = commit.hash === selectedHash;
-          const isMainActive = commit.hash === activeCommitHash;
-          return (
-            <CommitRow
-              key={commit.hash}
-              commit={commit}
-              isSelected={isSelected}
-              isMainActive={isMainActive}
-              onClick={() => handleSelectCommit(commit)}
-            />
-          );
-        })}
-        {hasMore && (
-          <button
-            type="button"
-            className="ai-git-load-more"
-            onClick={() => void loadMore()}
-            disabled={loadingMore}
-          >
-            {loadingMore ? <Loader2 size={12} className="spin" /> : null}
-            {loadingMore ? "加载中…" : "加载更多"}
-          </button>
+      <ul
+        className={cn(
+          "chat-scroll min-h-0 overflow-y-auto py-1",
+          selectedDetail ? "max-h-[45%] shrink-0 border-b border-border-subtle" : "flex-1",
         )}
-        {!loading && commits.length === 0 && <div className="ai-git-empty">没有找到提交记录</div>}
-      </div>
+        role="list"
+        aria-label="提交历史"
+        aria-busy={loading}
+      >
+        {loading && commits.length === 0 && (
+          <li className="py-10 text-center text-xs text-muted-foreground" role="status">
+            正在加载提交…
+          </li>
+        )}
+        {commits.map((commit) => (
+          <CommitRow
+            key={commit.hash}
+            commit={commit}
+            isSelected={commit.hash === selectedHash}
+            isMainActive={commit.hash === activeCommitHash}
+            onSelect={handleSelectCommit}
+          />
+        ))}
+        {hasMore && (
+          <li className="p-2 text-center">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full"
+              onClick={() => void loadMore()}
+              disabled={loadingMore}
+            >
+              {loadingMore && <Loader2 className="size-3 animate-spin" aria-hidden="true" />}
+              {loadingMore ? "加载中…" : "加载更多提交"}
+            </Button>
+          </li>
+        )}
+        {!loading && commits.length === 0 && (
+          <li className="py-10 text-center text-xs text-muted-foreground">
+            {searchQuery ? "没有匹配的提交" : "没有找到提交记录"}
+          </li>
+        )}
+      </ul>
 
-      {/* Commit detail */}
       {selectedDetail && (
-        <div className="ai-git-detail-shell">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <CommitDetailPanel
             detail={selectedDetail}
             loading={loadingDetail}
+            onClose={handleCloseDetail}
             onFileClick={
               onFileClick
                 ? (path) =>

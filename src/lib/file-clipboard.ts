@@ -13,7 +13,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 
-function normalizePaths(paths: readonly string[]): string[] {
+export function normalizePaths(paths: readonly string[]): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const path of paths) {
@@ -49,5 +49,3 @@ export async function readFilesFromClipboard(): Promise<string[]> {
   const paths = await invoke<string[]>("clipboard_read_files");
   return Array.isArray(paths) ? normalizePaths(paths) : [];
 }
-
-export const __testing = { normalizePaths };

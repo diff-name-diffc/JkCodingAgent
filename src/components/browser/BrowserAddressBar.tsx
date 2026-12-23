@@ -1,20 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { KeyboardEvent } from "react";
-import { RefreshCw } from "lucide-react";
+import { ArrowRight, Lock, RefreshCw } from "lucide-react";
 import { isImeComposing } from "../../lib/keyboard-bindings";
 
 export interface BrowserAddressBarProps {
-  /** 当前页面 URL（status.url，未连接时为空串）。 */
   url: string;
   connected: boolean;
   busy: boolean;
   hasSession: boolean;
   onReload: () => void;
-  /** 提交导航（归一化与防重在命令层）。 */
   onNavigate: (url: string) => void;
 }
 
-/** 地址栏（UI-18 拆分）：显示态点击进入编辑；Enter/blur 提交，Escape 取消；IME 组合期不提交。 */
+const BUTTON_CLASS =
+  "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
+
 export function BrowserAddressBar({
   url,
   connected,
@@ -26,13 +26,9 @@ export function BrowserAddressBar({
   const displayUrl = url || "about:blank";
   const [urlInput, setUrlInput] = useState(displayUrl);
   const [isEditingUrl, setIsEditingUrl] = useState(false);
-  const urlInputRef = useRef<HTMLInputElement>(null);
 
-  // 非编辑态时输入框内容跟随页面 URL
   useEffect(() => {
-    if (!isEditingUrl) {
-      setUrlInput(displayUrl);
-    }
+    if (!isEditingUrl) setUrlInput(displayUrl);
   }, [displayUrl, isEditingUrl]);
 
   const submit = () => {
@@ -43,72 +39,91 @@ export function BrowserAddressBar({
     onNavigate(value);
   };
 
-  // blur 仅在 URL 实际变更时提交（与拆分前一致）；Enter 后的连带 blur
-  // 由命令层 submittingUrlRef 防重。
   const handleBlur = () => {
     const value = urlInput.trim();
-    if (value && value !== displayUrl) {
-      submit();
-    } else {
-      setIsEditingUrl(false);
-    }
+    if (value && value !== displayUrl) submit();
+    else setIsEditingUrl(false);
   };
 
   return (
-    <div className="ai-browser-urlbar">
+    <div className="flex shrink-0 items-center gap-1.5 border-b border-border-subtle bg-sidebar px-2.5 py-1.5">
       <button
         type="button"
         title="刷新页面"
+        aria-label="刷新页面"
         onClick={onReload}
         disabled={!hasSession || !connected || busy}
-        className="ai-browser-icon-button"
+        className={BUTTON_CLASS}
       >
-        <RefreshCw size={13} />
+        <RefreshCw className="size-3.5" aria-hidden="true" />
       </button>
-      <div className={isEditingUrl ? "ai-browser-address is-editing" : "ai-browser-address"}>
+
+      <form
+        className="flex min-w-0 flex-1 items-center gap-1 rounded-lg border border-control-border bg-input px-2 transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
         {connected && url && url !== "about:blank" && url.startsWith("https://") && (
-          <span className="ai-browser-lock">https</span>
-        )}
-        {isEditingUrl ? (
-          <input
-            ref={urlInputRef}
-            type="text"
-            disabled={!hasSession || busy}
-            value={urlInput}
-            onChange={(e) => setUrlInput(e.target.value)}
-            onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
-              if (isImeComposing(e)) return;
-              if (e.key === "Enter") {
-                e.preventDefault();
-                submit();
-              } else if (e.key === "Escape") {
-                setIsEditingUrl(false);
-                setUrlInput(displayUrl);
-              }
-            }}
-            onBlur={handleBlur}
-            autoFocus
-            className="ai-browser-address-input"
-          />
-        ) : (
-          <span
-            onClick={() => {
-              if (!hasSession || busy) return;
-              setIsEditingUrl(true);
-              setUrlInput(url || "");
-              setTimeout(() => urlInputRef.current?.select(), 0);
-            }}
-            className={
-              url && url !== "about:blank"
-                ? "ai-browser-address-text"
-                : "ai-browser-address-text is-empty"
-            }
-            title={url}
-          >
-            {displayUrl}
+          <span className="flex shrink-0 items-center text-success" title="HTTPS 安全连接">
+            <Lock className="size-3" aria-hidden="true" />
+            <span className="sr-only">HTTPS 安全连接</span>
           </span>
         )}
-      </div>
+
+        {isEditingUrl ? (
+          <>
+            <input
+              type="text"
+              aria-label="浏览器地址"
+              disabled={!hasSession || busy}
+              value={urlInput}
+              onChange={(e) => setUrlInput(e.target.value)}
+              onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+                if (e.key === "Escape" && !isImeComposing(e)) {
+                  e.preventDefault();
+                  setIsEditingUrl(false);
+                  setUrlInput(displayUrl);
+                }
+              }}
+              onBlur={handleBlur}
+              onFocus={(event) => event.currentTarget.select()}
+              autoFocus
+              spellCheck={false}
+              autoComplete="off"
+              className="h-8 min-w-0 flex-1 bg-transparent px-1 font-mono text-xs text-foreground outline-none"
+            />
+            <button
+              type="submit"
+              aria-label="打开该地址"
+              title="打开该地址"
+              className="flex size-6 shrink-0 items-center justify-center rounded text-primary transition-colors hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <ArrowRight className="size-3.5" aria-hidden="true" />
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            disabled={!hasSession || busy}
+            onClick={() => {
+              setIsEditingUrl(true);
+              setUrlInput(url || "");
+            }}
+            title={url || "输入要打开的网址"}
+            className="flex h-8 min-w-0 flex-1 items-center rounded px-1 text-left font-mono text-xs text-foreground transition-colors hover:bg-muted/60 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <span
+              className={
+                url && url !== "about:blank" ? "truncate" : "truncate text-muted-foreground"
+              }
+            >
+              {displayUrl}
+            </span>
+          </button>
+        )}
+      </form>
     </div>
   );
 }

@@ -14,13 +14,19 @@ export const LargeFileVirtualLine = memo(function LargeFileVirtualLine({
 }: LargeFileVirtualLineProps) {
   return (
     <div
-      className="ai-large-file-line"
-      style={{ position: "absolute", top: idx * LARGE_FILE_LINE_HEIGHT }}
+      className="absolute left-0 right-0 flex items-stretch hover:bg-muted/50"
+      style={{ top: idx * LARGE_FILE_LINE_HEIGHT, height: LARGE_FILE_LINE_HEIGHT }}
     >
-      <span className="ai-large-file-gutter" style={{ width: gutterWidth }}>
+      <span
+        className="shrink-0 select-none pr-3 text-right text-xs text-muted-foreground [line-height:22px]"
+        style={{ width: gutterWidth }}
+      >
         {idx + 1}
       </span>
-      <span data-line={idx} className="ai-large-file-content">
+      <span
+        data-line={idx}
+        className="block h-full min-w-0 flex-1 overflow-hidden whitespace-pre pl-2 [line-height:22px]"
+      >
         {text}
       </span>
     </div>

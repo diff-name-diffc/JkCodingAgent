@@ -44,6 +44,58 @@ export type KernelRenderEntry =
     }
   | { kind: "conclusion"; key: string; block: AgentBlock };
 
+/**
+ * 过程段内部展示项：连续「无正文」步骤（只有 think / 工具，没有可见草稿正文或额外卡片）
+ * 合并为一个折叠活动块，避免逐条平铺拖长消息流；带正文的步骤保持原顺序独立渲染。
+ */
+export type KernelProcessItem =
+  | {
+      kind: "activity";
+      key: string;
+      reasoningCount: number;
+      summaries: string[];
+      tools: ToolBlock[];
+    }
+  | { kind: "step"; key: string; step: KernelStep };
+
+function stepHasVisibleBody(step: KernelStep): boolean {
+  return step.extras.length > 0 || step.drafts.some((d) => d.text.trim().length > 0);
+}
+
+export function groupKernelProcessItems(steps: KernelStep[]): KernelProcessItem[] {
+  const items: KernelProcessItem[] = [];
+  let pending: Extract<KernelProcessItem, { kind: "activity" }> | null = null;
+
+  for (const step of steps) {
+    if (stepHasVisibleBody(step)) {
+      pending = null;
+      items.push({ kind: "step", key: step.key, step });
+      continue;
+    }
+    if (step.reasoning.length === 0 && step.tools.length === 0 && step.summaries.length === 0) {
+      continue;
+    }
+    if (!pending) {
+      pending = {
+        kind: "activity",
+        key: `activity:${step.key}`,
+        reasoningCount: 0,
+        summaries: [],
+        tools: [],
+      };
+      items.push(pending);
+    }
+    pending.reasoningCount += step.reasoning.length;
+    for (const s of step.summaries) {
+      if (pending.summaries[pending.summaries.length - 1] !== s) {
+        pending.summaries.push(s);
+      }
+    }
+    pending.tools.push(...step.tools);
+  }
+  return items;
+}
+
 interface Segment {
   key: string;
   lead: Extract<KernelBlock, { type: "user" }> | null;
@@ -81,6 +133,7 @@ function buildSteps(blocks: KernelBlock[], skipIndex: number): KernelStep[] {
   for (let i = 0; i < blocks.length; i += 1) {
     if (i === skipIndex) continue;
     const block = blocks[i];
+    if (block.type === "turnSummary") continue;
     let step: KernelStep | null = cur;
     if (block.type === "reasoning") {
       if (step && (step.tools.length > 0 || step.drafts.length > 0)) {

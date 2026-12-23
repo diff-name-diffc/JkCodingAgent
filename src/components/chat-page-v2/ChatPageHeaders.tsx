@@ -1,33 +1,22 @@
-import { GitBranch, Loader2, MoreHorizontal, Settings, Trash2, X } from "lucide-react";
+import { useUIStore } from "../../stores/ui-store";
+import { GitBranch, Loader2, Settings, X } from "lucide-react";
 import type { McpStatus } from "../../types";
 import { getMcpConnectionStatus } from "../../hooks/use-mcp-status";
 import { hexWithAlpha } from "../../lib/hex-alpha";
 import { resolveCategoryIcon } from "../../lib/category-icon";
 import { StatusPill } from "../detail/StatusPill";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "../ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 interface CommonHeaderProps {
   isLoading: boolean;
-  /** 停止请求进行中（UI-11：运行/停止状态双编码可辨）。 */
   isStopping?: boolean;
-  hasMessages: boolean;
   mcpStatus: McpStatus | null;
   mcpChecking: boolean;
   onOpenMcpStatus?: () => void;
-  onClearMessages: () => void;
-  onOpenSettings: () => void;
 }
 
-/**
- * 运行状态双编码（图标/点 + 文字），收敛「只靠彩点」的实现
- * （tokens.md §5 评审结论 4；空闲时不渲染，不占头部空间）。
- */
 function RunStateIndicator({
   isLoading,
   isStopping,
@@ -37,30 +26,23 @@ function RunStateIndicator({
 }) {
   if (isStopping) {
     return (
-      <span className="ai-chat-header-runstate is-stopping" role="status">
-        <Loader2 size={12} strokeWidth={2} className="animate-spin" aria-hidden="true" />
+      <Badge variant="warning" role="status">
+        <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
         停止中
-      </span>
+      </Badge>
     );
   }
   if (isLoading) {
     return (
-      <span className="ai-chat-header-runstate is-running" role="status">
-        <span className="ai-chat-header-runstate-dot" aria-hidden="true" />
+      <Badge variant="primary" role="status">
+        <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
         运行中
-      </span>
+      </Badge>
     );
   }
   return null;
 }
 
-/**
- * 头部 MCP 连接状态入口（UI-22b）：双编码 StatusPill（图标 + 文字）取代旧
- * 「内联硬编码色点 + Tailwind 工具类」，并保留后端 aggregate 的 degraded /
- * invalid_config 区分（不再都压成「异常」）。点击打开 MCP 状态弹窗查看真实
- * 失败服务器与原因。用原生 button + .ai-chat-header-mcp 而非 ui/Button，避免
- * 后者 `[&_svg]:size-4` 把 pill 的 11px 图标放大。
- */
 function McpStatusButton({
   mcpStatus,
   mcpChecking,
@@ -72,54 +54,21 @@ function McpStatusButton({
   onOpen?: () => void;
   title: string;
 }) {
+  if (!onOpen) return null;
   const status = getMcpConnectionStatus(mcpStatus, mcpChecking);
   return (
-    <button type="button" className="ai-chat-header-mcp" onClick={onOpen} title={title}>
-      <span className="ai-chat-header-mcp-label">MCP</span>
+    <button
+      type="button"
+      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      onClick={onOpen}
+      title={title}
+    >
+      <span>MCP</span>
       <StatusPill domain="connection" status={status} />
     </button>
   );
 }
 
-/**
- * 更多菜单（UI-11）：清空为破坏性动作，仅在已有消息时可用；
- * 设置一并收入，头部只保留当前任务最重要的动作。
- */
-function HeaderMoreMenu({
-  hasMessages,
-  onClearMessages,
-  onOpenSettings,
-}: {
-  hasMessages: boolean;
-  onClearMessages: () => void;
-  onOpenSettings: () => void;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="更多操作">
-          <MoreHorizontal size={14} strokeWidth={2} />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem
-          disabled={!hasMessages}
-          onClick={onClearMessages}
-          className="text-destructive focus:text-destructive"
-        >
-          <Trash2 aria-hidden="true" />
-          清空对话
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={onOpenSettings}>
-          <Settings aria-hidden="true" />
-          设置
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/** 头部分类徽标的最小形状（chat_categories 记录的子集）。 */
 export interface ChatHeaderCategory {
   id: string;
   name: string;
@@ -127,26 +76,41 @@ export interface ChatHeaderCategory {
   color: string;
 }
 
-/**
- * 当前会话所属分类徽标：分类决定系统提示词与可用工具，是「这场对话
- * 在用什么能力」的首要提示，放在标题行最前作视觉前缀。分类色为运行期
- * 数据走内联 tint，非 hex 时回退 CSS 类的中性令牌色。
- */
 function CategoryBadge({ category }: { category: ChatHeaderCategory }) {
   const Icon = resolveCategoryIcon(category.icon);
-  const tint = hexWithAlpha(category.color, "14");
-  const border = hexWithAlpha(category.color, "4d");
+  const tint = hexWithAlpha(category.color, "18");
+  const border = hexWithAlpha(category.color, "45");
   const style =
     tint && border ? { color: category.color, background: tint, borderColor: border } : undefined;
   return (
-    <span
-      className="ai-chat-header-category-pill"
+    <Badge
+      variant="outline"
+      className="max-w-40 gap-1 px-2 font-medium"
       style={style}
-      title={`当前分类：${category.name} —— 分类决定本会话的系统提示词与可用工具`}
+      title={`当前分类：${category.name}`}
     >
-      <Icon size={11} strokeWidth={2} aria-hidden="true" />
+      <Icon strokeWidth={2} aria-hidden="true" />
       <span className="truncate">{category.name}</span>
-    </span>
+    </Badge>
+  );
+}
+
+function SettingsAction() {
+  const openAppSettings = useUIStore((s) => s.openAppSettings);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="打开应用设置"
+          onClick={() => openAppSettings()}
+        >
+          <Settings aria-hidden="true" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">应用设置</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -155,41 +119,30 @@ export function PlainChatHeader({
   category,
   isLoading,
   isStopping,
-  hasMessages,
   mcpStatus,
   mcpChecking,
   onOpenMcpStatus,
-  onClearMessages,
-  onOpenSettings,
 }: CommonHeaderProps & { title: string | null; category?: ChatHeaderCategory | null }) {
   const displayTitle = title?.trim() || "新对话";
   return (
-    <div className="ai-chat-header">
-      <div className="ai-chat-header-main">
-        <div className="ai-chat-header-title-row">
-          {category && <CategoryBadge category={category} />}
-          <span className="ai-chat-header-title" title={displayTitle}>
-            {displayTitle}
-          </span>
-          <RunStateIndicator isLoading={isLoading} isStopping={isStopping} />
-        </div>
+    <header className="flex min-h-14 items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+      <div className="flex min-w-0 items-center gap-2.5">
+        {category && <CategoryBadge category={category} />}
+        <h1 className="min-w-0 truncate text-sm font-semibold text-foreground" title={displayTitle}>
+          {displayTitle}
+        </h1>
+        <RunStateIndicator isLoading={isLoading} isStopping={isStopping} />
       </div>
-      <div className="ai-chat-header-actions">
-        {onOpenMcpStatus && (
-          <McpStatusButton
-            mcpStatus={mcpStatus}
-            mcpChecking={mcpChecking}
-            onOpen={onOpenMcpStatus}
-            title="查看全局 MCP 状态"
-          />
-        )}
-        <HeaderMoreMenu
-          hasMessages={hasMessages}
-          onClearMessages={onClearMessages}
-          onOpenSettings={onOpenSettings}
+      <div className="flex shrink-0 items-center gap-1">
+        <McpStatusButton
+          mcpStatus={mcpStatus}
+          mcpChecking={mcpChecking}
+          onOpen={onOpenMcpStatus}
+          title="查看全局 MCP 状态"
         />
+        <SettingsAction />
       </div>
-    </div>
+    </header>
   );
 }
 
@@ -199,15 +152,11 @@ export function ProjectChatHeader({
   branchName,
   isLoading,
   isStopping,
-  hasMessages,
   mcpStatus,
   mcpChecking,
   onOpenMcpStatus,
-  onClearMessages,
-  onOpenSettings,
   onClosePanel,
 }: CommonHeaderProps & {
-  /** 当前会话任务标题（UI-11：任务身份优先，替代旧硬编码「调度智能体」）。 */
   sessionTitle: string | null;
   projectName?: string | null;
   branchName?: string | null;
@@ -215,44 +164,46 @@ export function ProjectChatHeader({
 }) {
   const displayTitle = sessionTitle?.trim() || "新会话";
   return (
-    <div className="ai-chat-header">
-      <div className="ai-chat-header-main">
-        <div className="ai-chat-header-title-row">
-          <span className="ai-chat-header-title" title={displayTitle}>
+    <header className="flex min-h-14 items-center justify-between gap-3 px-4 py-2 sm:px-5">
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <h1
+            className="min-w-0 truncate text-sm font-semibold text-foreground"
+            title={displayTitle}
+          >
             {displayTitle}
-          </span>
+          </h1>
           <RunStateIndicator isLoading={isLoading} isStopping={isStopping} />
         </div>
         {(projectName || branchName) && (
-          <div className="ai-chat-header-context-row">
-            {projectName && <span className="truncate">{projectName}</span>}
+          <div className="mt-0.5 flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+            {projectName && <span className="max-w-40 truncate">{projectName}</span>}
             {branchName && (
-              <span className="ai-chat-header-branch-pill" title={`当前分支：${branchName}`}>
-                <GitBranch size={11} strokeWidth={2} aria-hidden="true" />
+              <span
+                className="inline-flex max-w-48 items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground-secondary"
+                title={`当前分支：${branchName}`}
+              >
+                <GitBranch className="size-3 shrink-0" aria-hidden="true" />
                 <span className="truncate">{branchName}</span>
               </span>
             )}
           </div>
         )}
       </div>
-      <div className="ai-chat-header-actions">
+      <div className="flex shrink-0 items-center gap-1">
         <McpStatusButton
           mcpStatus={mcpStatus}
           mcpChecking={mcpChecking}
           onOpen={onOpenMcpStatus}
           title="查看 MCP 状态"
         />
-        <HeaderMoreMenu
-          hasMessages={hasMessages}
-          onClearMessages={onClearMessages}
-          onOpenSettings={onOpenSettings}
-        />
+        <SettingsAction />
         {onClosePanel && (
           <Button variant="ghost" size="icon-sm" aria-label="关闭会话面板" onClick={onClosePanel}>
-            <X size={14} strokeWidth={2} />
+            <X aria-hidden="true" />
           </Button>
         )}
       </div>
-    </div>
+    </header>
   );
 }

@@ -15,6 +15,7 @@ dist-ssr
 .DS_Store
 *.swp
 .claude/
+.kimi-code/
 .zcode/
 .jkcodingagent/
 .env*

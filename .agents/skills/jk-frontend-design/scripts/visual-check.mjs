@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { readFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { createServer, preview } from "vite";
@@ -6,6 +6,36 @@ import { withChrome } from "./chrome.mjs";
 import { installHost, scenes, showScene } from "./scenes.mjs";
 import { inspectLayout } from "./audit.mjs";
 
+// 直接取宿主工具名和说明，让模拟的长文案与实际目录一致。
+async function readToolFixtures() {
+  const tools = [];
+  for (const [file, group] of Object.entries({
+    ssh: "ssh",
+    ssh_term: "ssh_term",
+    log: "log_snapshot",
+    media: "media",
+    browser: "browser",
+  })) {
+    const source = await readFile(`src-tauri/src/agent/tools_core/groups/${file}.rs`, "utf8");
+    const specs = [
+      ...source.matchAll(
+        /name: "(\w+)",\s*group: ToolGroup::\w+,\s*description: "((?:\\.|[^"\\])*)"/g,
+      ),
+    ];
+    if (!specs.length || specs.length !== (source.match(/group: ToolGroup::/g) ?? []).length)
+      throw new Error("未能完整读取业务工具：" + group);
+    for (const [, name, description] of specs) {
+      const tool = { name, group, description: JSON.parse('"' + description + '"') };
+      if (group === "media")
+        tool.timeout =
+          name === "fetch_image"
+            ? { min: 10, max: 300, defaultSecs: 30 }
+            : { min: 30, max: 300, defaultSecs: 120 };
+      tools.push(tool);
+    }
+  }
+  return tools;
+}
 const { values: options } = parseArgs({
   options: {
     help: { type: "boolean" },
@@ -17,14 +47,14 @@ const { values: options } = parseArgs({
       default: "390x844,600x960,768x1024,1000x680,1280x640,1440x900,1920x1080",
     },
     scene: { type: "string", default: Object.keys(scenes).join(",") },
-    themes: { type: "string", default: "light,dark" },
+    preferences: { type: "string", default: "light,dark" },
   },
 });
 if (options.help) {
   console.log(
     "pnpm design:visual [--url http://localhost:1420 | --preview] [--out 目录] [--sizes " +
       options.sizes +
-      "] [--themes light,dark] [--scene " +
+      "] [--preferences light,dark] [--scene " +
       Object.keys(scenes).join(",") +
       "]\n默认启动独立 Vite，drawer 仅适用小于 840 的窗口。",
   );
@@ -38,10 +68,10 @@ const sizes = options.sizes.split(",").map((value) => {
   const [width, height] = value.split("x").map(Number);
   return { width, height };
 });
-const themes = options.themes.split(",");
+const preferences = options.preferences.split(",");
 const selection = new Set(options.scene.split(","));
-for (const theme of themes)
-  if (!["light", "dark"].includes(theme)) throw new Error("未知主题 " + theme);
+for (const preference of preferences)
+  if (!["light", "dark"].includes(preference)) throw new Error("未知系统外观偏好 " + preference);
 for (const key of selection) if (!Object.hasOwn(scenes, key)) throw new Error("未知场景 " + key);
 const dir = resolve(options.out);
 await mkdir(dir, { recursive: true });
@@ -57,8 +87,8 @@ function gallery() {
     const images = report.filter((item) => item.scene === id).sort((a, b) => a.width - b.width);
     if (!images.length) continue;
     links.push(`<a href="#${id}">${label}</a>`);
-    const figures = images.map(({ width, height, theme, file, issues }) => {
-      const caption = `${width} × ${height} · ${theme === "dark" ? "深色" : "浅色"}`;
+    const figures = images.map(({ width, height, preference, file, issues }) => {
+      const caption = `${width} × ${height} · ${preference === "dark" ? "系统偏好深色" : "系统偏好浅色"}`;
       const status = issues.length ? `<strong>${issues.length} 项异常</strong>` : "";
       return `<figure><figcaption>${caption} ${status}</figcaption>
         <a href="${file}"><img src="${file}" loading="lazy" width="${width}" height="${height}" alt="${label} ${caption}"></a></figure>`;
@@ -78,7 +108,7 @@ function gallery() {
     <p>点按截图查看原图。请逐张核对对齐、留白、层级和窄屏重排。</p><nav>${links.join("")}</nav>${sections.join("")}</html>`;
 }
 
-async function checkWindow({ send, evaluate, errors }, url, { width, height }, theme) {
+async function checkWindow({ send, evaluate, errors }, url, { width, height }, preference) {
   const touch = width < 600;
   await send("Emulation.setDeviceMetricsOverride", {
     width,
@@ -89,24 +119,20 @@ async function checkWindow({ send, evaluate, errors }, url, { width, height }, t
   await send("Emulation.setTouchEmulationEnabled", { enabled: touch });
   await send("Emulation.setEmulatedMedia", {
     features: [
-      { name: "prefers-color-scheme", value: theme },
+      { name: "prefers-color-scheme", value: preference },
       { name: "prefers-reduced-motion", value: "reduce" },
     ],
   });
   const nav = await send("Page.navigate", { url });
   if (nav.errorText) throw new Error(nav.errorText);
   const steps = new Set(selection);
-  if (steps.has("log")) steps.add("files");
-  if (steps.has("files")) steps.add("workbench");
-  if (steps.has("expanded")) steps.add("providers");
-  if (steps.has("workbench")) steps.add("projects");
-  if (steps.has("providers") || steps.has("purposes")) steps.add("settings");
+  for (const key of steps) if (scenes[key].after) steps.add(scenes[key].after);
   for (const [scene, step] of Object.entries(scenes)) {
     if (!steps.has(scene) || (step.narrow && width >= 840)) continue;
-    const file = scene + "-" + width + "x" + height + "-" + theme + ".png";
-    const entry = { file, scene, width, height, theme, issues: [] };
+    const file = scene + "-" + width + "x" + height + "-" + preference + ".png";
+    const entry = { file, scene, width, height, preference, issues: [] };
     try {
-      await evaluate(showScene, { ...step, theme });
+      await evaluate(showScene, { ...step, preference });
       if (!selection.has(scene)) continue;
       Object.assign(entry, await evaluate(inspectLayout, { scene, width, height }));
     } catch (error) {
@@ -117,8 +143,17 @@ async function checkWindow({ send, evaluate, errors }, url, { width, height }, t
     entry.issues.push(...new Set(errors.splice(0)));
     report.push(entry);
     if (entry.issues.length) console.error(file, entry.issues);
-    if (step.close)
-      await evaluate((selector) => document.querySelector(selector)?.click(), step.close);
+    if (step.escape) {
+      for (const type of ["keyDown", "keyUp"])
+        await send("Input.dispatchKeyEvent", {
+          type,
+          key: "Escape",
+          code: "Escape",
+          windowsVirtualKeyCode: 27,
+        });
+    }
+    if (step.close && !entry.issues.some((issue) => issue.startsWith("未渲染")))
+      await evaluate(showScene, { click: step.close, closeOnly: true });
   }
 }
 
@@ -135,11 +170,11 @@ try {
   const url = options.url ?? server.resolvedUrls.local[0];
   await withChrome(async (chrome) => {
     await chrome.send("Page.addScriptToEvaluateOnNewDocument", {
-      source: "(" + installHost + ")()",
+      source: "(" + installHost + ")(" + JSON.stringify(await readToolFixtures()) + ")",
     });
     for (const size of sizes)
-      for (const theme of themes) {
-        await checkWindow(chrome, url, size, theme);
+      for (const preference of preferences) {
+        await checkWindow(chrome, url, size, preference);
       }
   });
   if (!report.length) throw new Error("所选场景与尺寸不匹配，没有生成截图");

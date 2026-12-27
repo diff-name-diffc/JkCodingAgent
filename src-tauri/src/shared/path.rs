@@ -77,12 +77,9 @@ pub(crate) fn bounded_dimension_arg(args: &Value, key: &str) -> Result<Option<u3
     Ok(Some(value as u32))
 }
 
-/// 路径沙箱解析：相对路径以 `workspace` 为基准；`restrict_to_workspace`
-/// 开启时拒绝越出 workspace 与 `extra_allowed_dirs` 白名单的路径；
-/// 应用托管敏感路径一律拒绝。
+/// 相对路径基于工作区，解析符号链接后始终限制在工作区和显式授权目录内。
 pub(crate) fn resolve_path(
     workspace: &Path,
-    restrict_to_workspace: bool,
     extra_allowed_dirs: &[PathBuf],
     raw_path: &str,
 ) -> Result<PathBuf, String> {
@@ -97,42 +94,34 @@ pub(crate) fn resolve_path(
         return Err(protected_path_error(raw_path));
     }
 
-    if restrict_to_workspace {
-        let candidate = canonicalize_existing_prefix(&normalized)?;
-        if is_protected_agent_path(&candidate) {
-            return Err(protected_path_error(raw_path));
-        }
+    let candidate = canonicalize_existing_prefix(&normalized)?;
+    if is_protected_agent_path(&candidate) {
+        return Err(protected_path_error(raw_path));
+    }
 
-        let workspace = workspace
-            .canonicalize()
-            .map_err(|error| format!("错误：解析工作区路径失败：{error}"))?;
+    let workspace = workspace
+        .canonicalize()
+        .map_err(|error| format!("错误：解析工作区路径失败：{error}"))?;
 
-        let in_workspace = candidate.starts_with(&workspace);
-        let in_extra = extra_allowed_dirs.iter().any(|dir| {
-            dir.canonicalize()
-                .is_ok_and(|canonical| candidate.starts_with(canonical))
-        });
+    let in_workspace = candidate.starts_with(&workspace);
+    let in_extra = extra_allowed_dirs.iter().any(|dir| {
+        dir.canonicalize()
+            .is_ok_and(|canonical| candidate.starts_with(canonical))
+    });
 
-        if !in_workspace && !in_extra {
-            let extra = extra_allowed_dirs
-                .iter()
-                .map(|path| path.display().to_string())
-                .collect::<Vec<_>>()
-                .join("、");
-            return Err(format!(
+    if !in_workspace && !in_extra {
+        let extra = extra_allowed_dirs
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join("、");
+        return Err(format!(
                 "错误：禁止访问工作区之外的路径：{raw_path}。当前工作区：{}；额外授权路径：{}。相对路径以当前工作区为基准。",
                 workspace.display(),
                 if extra.is_empty() { "无" } else { &extra }
             ));
-        }
-        return Ok(candidate);
     }
-
-    eprintln!(
-        "[tools] 警告：restrict_to_workspace=false，未限制路径访问：{raw_path} -> {}",
-        normalized.display()
-    );
-    Ok(normalized)
+    Ok(candidate)
 }
 
 fn is_protected_agent_path(candidate: &Path) -> bool {
@@ -172,6 +161,22 @@ fn has_path_prefix(rest: &[&std::ffi::OsStr], prefix: &[&str]) -> bool {
 
 fn protected_path_error(raw_path: &str) -> String {
     format!("错误：禁止访问应用托管的敏感路径（SSH 凭据 / MCP 配置）：{raw_path}")
+}
+
+/// 宿主管理的目录或配置文件可以尚未创建，但不能经上级路径或链接重定向。
+pub(crate) fn managed_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let relative = path.strip_prefix(root).map_err(|_| "路径不在受管目录内")?;
+    if relative
+        .components()
+        .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(format!("无效的受管路径：{}", path.display()));
+    }
+    let expected = canonicalize_existing_prefix(root)?.join(relative);
+    if canonicalize_existing_prefix(path)? != expected {
+        return Err(format!("受管路径不能重定向到其他位置：{}", path.display()));
+    }
+    Ok(expected)
 }
 
 pub(crate) fn canonicalize_existing_prefix(path: &Path) -> Result<PathBuf, String> {

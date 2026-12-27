@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ToolBlock, ToolStatus } from "../../kernel/chat-types";
-import { KernelToolGroup } from "./KernelToolGroup";
+import { KernelToolGroup, ToolSummary } from "./KernelToolGroup";
 
 function render(...statuses: ToolStatus[]) {
   const items = statuses.map<ToolBlock>((status, index) => ({
@@ -16,7 +16,12 @@ function render(...statuses: ToolStatus[]) {
     durationMs: status === "running" ? null : 180,
     attachments: [],
   }));
-  return renderToStaticMarkup(<KernelToolGroup threadId="thread" items={items} />);
+  return renderToStaticMarkup(
+    <>
+      <ToolSummary items={items} />
+      <KernelToolGroup threadId="thread" items={items} />
+    </>,
+  );
 }
 
 describe("工具活动摘要", () => {

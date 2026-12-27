@@ -11,10 +11,10 @@ export interface ClipboardNodeRef {
   is_dir: boolean;
 }
 
-export type ClipboardShortcut = "copy" | "paste";
+type ClipboardShortcut = "copy" | "paste";
 
 /** KeyboardEvent 的最小投影（Vitest 里无需构造真实事件）。 */
-export interface ShortcutEventLike {
+interface ShortcutEventLike {
   key: string;
   metaKey: boolean;
   ctrlKey: boolean;

@@ -1,3 +1,4 @@
+import { projectKernelRenderEntries } from "./step-projection";
 import { describe, expect, it } from "vitest";
 import type { KernelThreadEvent } from "../types/kernel";
 import {
@@ -13,11 +14,7 @@ import {
   beginKernelWatchStream,
   markKernelStreamEnded,
 } from "./chat-reducer";
-import {
-  groupKernelRenderEntries,
-  loadKernelTurnItems,
-  reconcilePendingUserInput,
-} from "./chat-load";
+import { loadKernelTurnItems, reconcilePendingUserInput } from "./chat-load";
 
 function ev(kind: string, data: Record<string, unknown>, seq = 1): KernelThreadEvent {
   return {
@@ -131,7 +128,7 @@ describe("kernel chat-reducer draft block protocol", () => {
 
     // 工具批次已结束、又出现最终结论草稿：最终结论外置，过程段默认折叠全部。
     s = applyKernelThreadEvent(s, ev("agentMessage", { itemId: "m2", message: "最终结论" }, 9));
-    const entries = groupKernelRenderEntries(s.blocks, true);
+    const entries = projectKernelRenderEntries(s.blocks, true);
     expect(entries.map((e) => e.kind)).toEqual([
       "block", // user
       "process",
@@ -318,7 +315,7 @@ describe("step-wise render protocol", () => {
     s = toolStep(s, 10, "m1", "第一步草稿正文", "c1", "mcp__jk-tools__ssh_list_servers");
     s = toolStep(s, 20, "m2", "第二步草稿正文", "c2", "mcp__jk-tools__ssh_exec");
 
-    const running = groupKernelRenderEntries(s.blocks, true);
+    const running = projectKernelRenderEntries(s.blocks, true);
     expect(running.map((e) => e.kind)).toEqual(["block", "process"]);
     const proc1 = running[1];
     if (proc1.kind !== "process") throw new Error("expected process entry");
@@ -335,7 +332,7 @@ describe("step-wise render protocol", () => {
       s,
       ev("agentMessageDelta", { itemId: "m3", delta: "最终结论前半" }, 30),
     );
-    const streamingConclusion = groupKernelRenderEntries(s.blocks, true);
+    const streamingConclusion = projectKernelRenderEntries(s.blocks, true);
     expect(streamingConclusion.map((e) => e.kind)).toEqual(["block", "process", "conclusion"]);
     const proc2 = streamingConclusion[1];
     if (proc2.kind !== "process") throw new Error("expected process entry");
@@ -348,7 +345,7 @@ describe("step-wise render protocol", () => {
       s,
       ev("toolCallBegin", { callId: "c3", name: "ssh_exec", arguments: "{}" }, 31),
     );
-    const regrouped = groupKernelRenderEntries(s.blocks, true);
+    const regrouped = projectKernelRenderEntries(s.blocks, true);
     expect(regrouped.map((e) => e.kind)).toEqual(["block", "process"]);
     const proc3 = regrouped[1];
     if (proc3.kind !== "process") throw new Error("expected process entry");
@@ -363,7 +360,7 @@ describe("step-wise render protocol", () => {
     );
     s = applyKernelThreadEvent(s, ev("agentMessage", { itemId: "m4", message: "真正终稿" }, 33));
     s = applyKernelThreadEvent(s, ev("turnComplete", { turnId: s.turnId }, 34));
-    const finished = groupKernelRenderEntries(s.blocks, false);
+    const finished = projectKernelRenderEntries(s.blocks, false);
     const concLast = finished[finished.length - 1];
     expect(concLast?.kind === "conclusion" && concLast.block.text).toBe("真正终稿");
     const procFinished = finished.find((e) => e.kind === "process");
@@ -473,7 +470,7 @@ describe("step-wise render protocol", () => {
       },
     ]);
 
-    const entries = groupKernelRenderEntries(state.blocks, false);
+    const entries = projectKernelRenderEntries(state.blocks, false);
     expect(entries.map((e) => e.kind)).toEqual([
       "block",
       "process",

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { MoreHorizontal, X } from "lucide-react";
+import { FileDiff, Globe, MoreHorizontal, PanelRightClose, X } from "lucide-react";
 import { FileGlyph, resolveFilePresentation } from "../file-icons";
 import { FileTabPane } from "./file-viewer/FileTabPane";
-import type { EditorTab } from "../hooks/useProjectPanels";
+import type { EditorTab } from "./project/main-tabs";
 import { cn } from "../lib/cn";
 import { isRovingKey, nextRovingIndex } from "../lib/roving-index";
+import { ConfirmDialog } from "./settings/ConfirmDialog";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import {
@@ -15,7 +16,11 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 
-type OpenFileTab = Extract<EditorTab, { kind: "file" }>;
+function tabLabel(tab: EditorTab) {
+  if (tab.kind === "file") return tab.name;
+  if (tab.kind === "browser") return tab.title;
+  return tab.diff.kind === "commit" ? tab.diff.message : tab.diff.label;
+}
 
 export function FileViewer({
   tabs,
@@ -28,8 +33,11 @@ export function FileViewer({
   onCloseAllTabs,
   onHide,
   hideLabel = "隐藏文件编辑器",
+  onDirtyChange,
+  children,
+  active = true,
 }: {
-  tabs: OpenFileTab[];
+  tabs: EditorTab[];
   activeTabId: string | null;
   projectPath: string;
   onSelectTab: (tabId: string) => void;
@@ -39,8 +47,21 @@ export function FileViewer({
   onCloseAllTabs: () => void;
   onHide: () => void;
   hideLabel?: string;
+  onDirtyChange?: (hasUnsaved: boolean) => void;
+  children?: React.ReactNode;
+  active?: boolean;
 }) {
   const [dirtyTabIds, setDirtyTabIds] = useState<ReadonlySet<string>>(new Set());
+  const [pendingClose, setPendingClose] = useState<(() => void) | null>(null);
+  useEffect(() => {
+    onDirtyChange?.(dirtyTabIds.size > 0);
+  }, [dirtyTabIds.size, onDirtyChange]);
+
+  function requestClose(targets: EditorTab[], close: () => void) {
+    if (targets.some((tab) => dirtyTabIds.has(tab.id))) setPendingClose(() => close);
+    else close();
+  }
+
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const idPrefix = useId();
 
@@ -72,14 +93,7 @@ export function FileViewer({
     () => tabs.find((tab) => tab.id === activeTabId) ?? tabs[tabs.length - 1] ?? null,
     [activeTabId, tabs],
   );
-  const activeTabKey = activeTab?.id ?? null;
   const activeTabIndex = activeTab ? tabs.findIndex((tab) => tab.id === activeTab.id) : -1;
-
-  useEffect(() => {
-    if (activeTabIndex >= 0) {
-      tabRefs.current[activeTabIndex]?.scrollIntoView({ inline: "nearest", block: "nearest" });
-    }
-  }, [activeTabKey, activeTabIndex]);
 
   if (!activeTab) return null;
 
@@ -97,23 +111,24 @@ export function FileViewer({
       orientation: "horizontal",
     });
     onSelectTab(tabs[next].id);
-    tabRefs.current[next]?.focus();
+    requestAnimationFrame(() => tabRefs.current[next]?.focus());
   };
 
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-background">
-      <div className="flex h-control-xl shrink-0 items-center gap-1 border-b border-border-subtle bg-sidebar pr-1.5 pointer-coarse:h-14">
+      <div className="@container flex h-control-xl shrink-0 items-center gap-1 border-b border-border-subtle bg-sidebar pr-1.5 pointer-coarse:h-14">
         <div
           role="tablist"
-          aria-label="打开的文件"
+          aria-label="工作区标签"
           aria-orientation="horizontal"
           onKeyDown={handleTabListKeyDown}
-          className="chat-scroll flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2 py-0.5"
+          className="flex h-full min-w-0 flex-1 items-center gap-1 px-2 py-0.5"
         >
           {tabs.map((tab, index) => {
             const isActive = tab.id === activeTab.id;
             const isDirty = dirtyTabIds.has(tab.id);
-            const presentation = resolveFilePresentation({ name: tab.name, path: tab.path });
+            const label = tabLabel(tab);
+            const title = tab.kind === "file" ? tab.path : label;
             const tabDomId = `${idPrefix}-tab-${index}`;
             const panelDomId = `${tabDomId}-panel`;
 
@@ -122,7 +137,12 @@ export function FileViewer({
                 key={tab.id}
                 role="presentation"
                 className={cn(
-                  "group flex h-control-md shrink-0 items-center rounded-lg border transition-colors pointer-coarse:h-12",
+                  "group h-control-md min-w-0 max-w-56 items-center rounded-lg border motion-safe:transition-colors pointer-coarse:h-12",
+                  isActive
+                    ? "flex flex-auto"
+                    : Math.abs(index - activeTabIndex) <= 1
+                      ? "hidden flex-auto @lg:flex"
+                      : "hidden",
                   isActive
                     ? "border-border-subtle bg-card text-foreground shadow-xs"
                     : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -139,11 +159,17 @@ export function FileViewer({
                   aria-controls={panelDomId}
                   tabIndex={isActive ? 0 : -1}
                   onClick={() => onSelectTab(tab.id)}
-                  title={isDirty ? `${tab.path}（未保存）` : tab.path}
-                  className="flex h-full min-w-0 max-w-44 items-center gap-1.5 rounded-l-lg pl-2.5 pr-1 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                  title={isDirty ? title + "（未保存）" : title}
+                  className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-l-lg pl-2.5 pr-1 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                 >
-                  <FileGlyph presentation={presentation} />
-                  <span className="min-w-0 truncate font-medium">{tab.name}</span>
+                  {tab.kind === "file" ? (
+                    <FileGlyph presentation={resolveFilePresentation(tab)} />
+                  ) : tab.kind === "browser" ? (
+                    <Globe className="size-icon-sm" />
+                  ) : (
+                    <FileDiff className="size-icon-sm" />
+                  )}
+                  <span className="min-w-0 truncate font-medium">{label}</span>
                   {isDirty && (
                     <>
                       <span
@@ -157,16 +183,14 @@ export function FileViewer({
                 <button
                   type="button"
                   tabIndex={isActive ? 0 : -1}
-                  onClick={() => onCloseTab(tab.id)}
+                  onClick={() => requestClose([tab], () => onCloseTab(tab.id))}
                   className={cn(
-                    "mr-1 flex size-control-xs shrink-0 items-center justify-center rounded-md text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:size-control-touch",
-                    "opacity-100 hover-capable:opacity-0 hover-capable:group-hover:opacity-100 hover-capable:group-focus-within:opacity-100",
-                    (isActive || isDirty) && "!opacity-100",
+                    "mr-1 flex size-control-xs shrink-0 items-center justify-center rounded-md text-muted-foreground motion-safe:transition-opacity hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:size-control-touch",
                   )}
-                  aria-label={`关闭 ${tab.name}`}
-                  title={`关闭 ${tab.name}`}
+                  aria-label={`关闭 ${label}`}
+                  title={`关闭 ${label}`}
                 >
-                  <X className="size-3" aria-hidden="true" />
+                  <X className="size-icon-xs" aria-hidden="true" />
                 </button>
               </div>
             );
@@ -179,31 +203,60 @@ export function FileViewer({
               <MoreHorizontal aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-44">
-            <DropdownMenuItem onSelect={() => onCloseTab(activeTab.id)}>
+          <DropdownMenuContent
+            align="end"
+            className="chat-scroll max-h-dialog-max min-w-44 max-w-64 overflow-y-auto"
+          >
+            {tabs.map((tab) => (
+              <DropdownMenuItem
+                key={tab.id}
+                onSelect={() => onSelectTab(tab.id)}
+                className={cn(tab.id === activeTab.id && "bg-primary-soft text-primary")}
+              >
+                <span className="truncate" title={tab.kind === "file" ? tab.path : tabLabel(tab)}>
+                  {tabLabel(tab)}
+                </span>
+                {dirtyTabIds.has(tab.id) && (
+                  <span className="ms-auto text-2xs text-primary">未保存</span>
+                )}
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() => requestClose([activeTab], () => onCloseTab(activeTab.id))}
+            >
               关闭当前标签
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
               disabled={!canCloseOtherTabs}
-              onSelect={() => onCloseOtherTabs(activeTab.id)}
+              onSelect={() =>
+                requestClose(
+                  tabs.filter((tab) => tab.id !== activeTab.id),
+                  () => onCloseOtherTabs(activeTab.id),
+                )
+              }
             >
               关闭其他标签
             </DropdownMenuItem>
             <DropdownMenuItem
               disabled={!canCloseTabsToRight}
-              onSelect={() => onCloseTabsToRight(activeTab.id)}
+              onSelect={() =>
+                requestClose(tabs.slice(activeTabIndex + 1), () => onCloseTabsToRight(activeTab.id))
+              }
             >
               关闭右侧标签
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={onCloseAllTabs}>关闭全部标签</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => requestClose(tabs, onCloseAllTabs)}>
+              关闭全部标签
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
 
         <Tooltip>
           <TooltipTrigger asChild>
             <Button variant="ghost" size="icon-sm" aria-label={hideLabel} onClick={onHide}>
-              <X aria-hidden="true" />
+              <PanelRightClose aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom">{hideLabel}</TooltipContent>
@@ -222,16 +275,32 @@ export function FileViewer({
               aria-labelledby={tabDomId}
               className={cn("min-h-0 min-w-0 flex-1 flex-col", isActive ? "flex" : "hidden")}
             >
-              <FileTabPane
-                active={isActive}
-                tab={tab}
-                projectPath={projectPath}
-                onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
-              />
+              {tab.kind === "file" ? (
+                <FileTabPane
+                  active={active && isActive}
+                  tab={tab}
+                  projectPath={projectPath}
+                  onDirtyChange={(dirty) => handleDirtyChange(tab.id, dirty)}
+                />
+              ) : isActive ? (
+                children
+              ) : null}
             </div>
           );
         })}
       </div>
+      <ConfirmDialog
+        open={Boolean(pendingClose)}
+        title="还有文件未保存"
+        description="部分修改尚未写入磁盘。关闭这些标签可能丢失修改。"
+        confirmLabel="仍然关闭"
+        cancelLabel="返回编辑"
+        onConfirm={() => {
+          pendingClose?.();
+          setPendingClose(null);
+        }}
+        onCancel={() => setPendingClose(null)}
+      />
     </div>
   );
 }

@@ -13,7 +13,8 @@
 //! 命令只接受画板 id（白名单字符集）与展示名，不接受任何路径参数，
 //! 目录穿越在 id 校验处封堵。
 
-use std::collections::HashSet;
+use crate::shared::{atomic_write, path::managed_path};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -54,9 +55,8 @@ struct CanvasIndex {
 }
 
 fn canvases_dir() -> Result<PathBuf, String> {
-    dirs::home_dir()
-        .map(|home| home.join(".jkcodingagent").join(CANVAS_DIR_NAME))
-        .ok_or_else(|| "无法解析用户主目录".to_string())
+    let root = crate::agent::config::resolve_home_dir().map_err(|e| e.to_string())?;
+    managed_path(&root, &root.join(CANVAS_DIR_NAME))
 }
 
 /// 画板 id 白名单（防目录穿越的唯一闸门）：[0-9A-Za-z_-]{1,64}。
@@ -97,26 +97,28 @@ fn file_mtime_ms(path: &Path) -> i64 {
         .unwrap_or_else(now_ms)
 }
 
-/// tmp + rename 原子写：避免崩溃留下半截场景/索引文件。
-fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, content).map_err(|e| format!("写入临时文件失败（{}）：{e}", tmp.display()))?;
-    fs::rename(&tmp, path).map_err(|e| format!("落盘失败（{}）：{e}", path.display()))
-}
-
-fn empty_index() -> CanvasIndex {
-    CanvasIndex {
-        version: INDEX_VERSION,
-        canvases: Vec::new(),
-    }
-}
-
-/// 索引缺失/损坏均按空索引处理（文件是事实源，调和会补回）。
-fn read_index(dir: &Path) -> CanvasIndex {
-    let Ok(raw) = fs::read_to_string(dir.join(INDEX_FILE_NAME)) else {
-        return empty_index();
+fn read_index(dir: &Path) -> Result<CanvasIndex, String> {
+    let file = managed_path(dir, &dir.join(INDEX_FILE_NAME))?;
+    let raw = match fs::read(&file) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(CanvasIndex {
+                version: INDEX_VERSION,
+                canvases: Vec::new(),
+            });
+        }
+        Err(e) => return Err(format!("读取画板索引失败：{e}")),
     };
-    serde_json::from_str(&raw).unwrap_or_else(|_| empty_index())
+    let index: CanvasIndex = serde_json::from_slice(&raw).map_err(|e| {
+        format!(
+            "画板索引格式无效（{}）：{e}。移走该索引后可从画板文件重建。",
+            file.display()
+        )
+    })?;
+    if index.version != INDEX_VERSION {
+        return Err(format!("不支持的画板索引版本：{}", index.version));
+    }
+    Ok(index)
 }
 
 fn write_index(dir: &Path, index: &CanvasIndex) -> Result<(), String> {
@@ -157,83 +159,86 @@ fn inject_scene_name(data_json: &str, name: &str) -> Result<String, String> {
     serde_json::to_string_pretty(&data).map_err(|e| format!("画板数据序列化失败：{e}"))
 }
 
-/// 调和索引与文件系统：剔除文件缺失的条目，为孤儿场景文件补条目。
-/// 返回是否发生变化（变化需回写索引）。
-fn reconcile_index(dir: &Path, index: &mut CanvasIndex) -> bool {
-    let mut changed = false;
-    index.canvases.retain(|meta| {
-        let keep = canvas_file_path(dir, &meta.id).is_file();
-        if !keep {
-            changed = true;
-        }
-        keep
-    });
-    let mut known: HashSet<String> = index.canvases.iter().map(|m| m.id.clone()).collect();
-    let Ok(entries) = fs::read_dir(dir) else {
-        return changed;
-    };
-    for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let Some(file_name) = file_name.to_str() else {
-            continue;
-        };
-        let Some(id) = file_name.strip_suffix(&format!(".{CANVAS_FILE_EXT}")) else {
-            continue;
-        };
-        if !is_valid_canvas_id(id) || known.contains(id) {
-            continue;
-        }
-        let ts = file_mtime_ms(&entry.path());
-        let name = fs::read_to_string(entry.path())
-            .map(|raw| name_from_scene_json(&raw))
-            .unwrap_or_else(|_| DEFAULT_CANVAS_NAME.to_string());
-        index.canvases.push(ArchitectureCanvasMeta {
-            id: id.to_string(),
-            name,
-            created_at: ts,
-            updated_at: ts,
-        });
-        known.insert(id.to_string());
-        changed = true;
+fn imported_meta(id: &str, path: &Path, raw: &str) -> ArchitectureCanvasMeta {
+    let modified = file_mtime_ms(path);
+    ArchitectureCanvasMeta {
+        id: id.to_string(),
+        name: name_from_scene_json(raw),
+        created_at: modified,
+        updated_at: modified,
     }
-    changed
 }
 
+/// 单次枚举真实文件，只读取尚未入索引的场景。读取失败时保留原索引。
 fn list_in_dir(dir: &Path) -> Result<Vec<ArchitectureCanvasMeta>, String> {
-    let mut index = read_index(dir);
-    if reconcile_index(dir, &mut index) {
-        write_index(dir, &index)?;
+    let mut index = read_index(dir)?;
+    let count = index.canvases.len();
+    let mut known: HashMap<_, _> = index
+        .canvases
+        .drain(..)
+        .map(|m| (m.id.clone(), m))
+        .collect();
+    let mut changed = known.len() != count;
+    for entry in fs::read_dir(dir).map_err(|e| format!("打开画板目录失败：{e}"))? {
+        let entry = entry.map_err(|e| format!("读取画板条目失败：{e}"))?;
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some(CANVAS_FILE_EXT) {
+            continue;
+        }
+        let Some(id) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| is_valid_canvas_id(s))
+        else {
+            continue;
+        };
+        if !entry
+            .file_type()
+            .map_err(|e| format!("获取画板类型失败：{e}"))?
+            .is_file()
+        {
+            return Err(format!("画板不是普通文件：{}", path.display()));
+        }
+        let meta = match known.remove(id) {
+            Some(meta) => meta,
+            None => {
+                changed = true;
+                let raw =
+                    fs::read_to_string(&path).map_err(|e| format!("读取画板失败（{id}）：{e}"))?;
+                imported_meta(id, &path, &raw)
+            }
+        };
+        index.canvases.push(meta);
     }
     index
         .canvases
         .sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+    if changed || !known.is_empty() {
+        write_index(dir, &index)?;
+    }
     Ok(index.canvases)
 }
 
-fn load_in_dir(dir: &Path, canvas_id: &str) -> Result<ArchitectureCanvasFile, String> {
+fn existing_canvas_path(dir: &Path, canvas_id: &str) -> Result<PathBuf, String> {
     if !is_valid_canvas_id(canvas_id) {
         return Err(format!("非法的画板标识：{canvas_id}"));
     }
-    let path = canvas_file_path(dir, canvas_id);
+    let path = managed_path(dir, &canvas_file_path(dir, canvas_id))?;
+    if !path.is_file() {
+        return Err(format!("画板文件不存在：{canvas_id}"));
+    }
+    Ok(path)
+}
+
+fn load_in_dir(dir: &Path, canvas_id: &str) -> Result<ArchitectureCanvasFile, String> {
+    let path = existing_canvas_path(dir, canvas_id)?;
     let data_json =
         fs::read_to_string(&path).map_err(|e| format!("读取画板文件失败（{canvas_id}）：{e}"))?;
-    let mut index = read_index(dir);
-    let meta = match index.canvases.iter().find(|m| m.id == canvas_id) {
-        Some(meta) => meta.clone(),
-        None => {
-            // 索引缺失（如手工拷入）：补录后返回，索引回写 best-effort。
-            let ts = file_mtime_ms(&path);
-            let meta = ArchitectureCanvasMeta {
-                id: canvas_id.to_string(),
-                name: name_from_scene_json(&data_json),
-                created_at: ts,
-                updated_at: ts,
-            };
-            index.canvases.push(meta.clone());
-            let _ = write_index(dir, &index);
-            meta
-        }
-    };
+    let meta = read_index(dir)?
+        .canvases
+        .into_iter()
+        .find(|m| m.id == canvas_id)
+        .unwrap_or_else(|| imported_meta(canvas_id, &path, &data_json));
     Ok(ArchitectureCanvasFile { meta, data_json })
 }
 
@@ -255,9 +260,9 @@ fn save_in_dir(
     };
     let content = inject_scene_name(data_json, &name)?;
     fs::create_dir_all(dir).map_err(|e| format!("创建画板目录失败：{e}"))?;
-    atomic_write(&canvas_file_path(dir, &id), &content)?;
+    let mut index = read_index(dir)?;
+    atomic_write(&canvas_file_path(dir, &id), content)?;
     let now = now_ms();
-    let mut index = read_index(dir);
     let meta = match index.canvases.iter_mut().find(|m| m.id == id) {
         Some(existing) => {
             existing.name = name;
@@ -283,53 +288,21 @@ fn delete_in_dir(dir: &Path, canvas_id: &str) -> Result<bool, String> {
     if !is_valid_canvas_id(canvas_id) {
         return Err(format!("非法的画板标识：{canvas_id}"));
     }
+    let mut index = read_index(dir)?;
     match fs::remove_file(canvas_file_path(dir, canvas_id)) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("删除画板文件失败：{e}")),
     }
-    let mut index = read_index(dir);
     index.canvases.retain(|m| m.id != canvas_id);
     write_index(dir, &index)?;
     Ok(true)
 }
 
-fn rename_in_dir(
-    dir: &Path,
-    canvas_id: &str,
-    name: &str,
-) -> Result<ArchitectureCanvasMeta, String> {
-    if !is_valid_canvas_id(canvas_id) {
-        return Err(format!("非法的画板标识：{canvas_id}"));
-    }
-    let name = sanitize_canvas_name(name);
-    let path = canvas_file_path(dir, canvas_id);
-    let raw = fs::read_to_string(&path).map_err(|_| "画板文件不存在".to_string())?;
-    // 同步文件内 appState.name；场景 JSON 损坏不阻断改名（索引仍是事实源之一）。
-    if let Ok(content) = inject_scene_name(&raw, &name) {
-        atomic_write(&path, &content)?;
-    }
-    let now = now_ms();
-    let mut index = read_index(dir);
-    let Some(existing) = index.canvases.iter_mut().find(|m| m.id == canvas_id) else {
-        return Err("画板不存在".to_string());
-    };
-    existing.name = name;
-    existing.updated_at = now;
-    let meta = existing.clone();
-    write_index(dir, &index)?;
-    Ok(meta)
-}
-
 fn reveal_path_in_dir(dir: &Path, canvas_id: &str) -> Result<String, String> {
-    if !is_valid_canvas_id(canvas_id) {
-        return Err(format!("非法的画板标识：{canvas_id}"));
-    }
-    let path = canvas_file_path(dir, canvas_id);
-    if !path.is_file() {
-        return Err("画板文件不存在".to_string());
-    }
-    Ok(path.to_string_lossy().to_string())
+    Ok(existing_canvas_path(dir, canvas_id)?
+        .to_string_lossy()
+        .into_owned())
 }
 
 /// 画板列表（按更新时间倒序）；附带索引调和。
@@ -372,17 +345,6 @@ pub async fn architecture_canvas_delete(canvas_id: String) -> Result<bool, Strin
         .map_err(|e| e.to_string())?
 }
 
-/// 重命名画板：同步索引与文件内 appState.name。
-#[tauri::command]
-pub async fn architecture_canvas_rename(
-    canvas_id: String,
-    name: String,
-) -> Result<ArchitectureCanvasMeta, String> {
-    tokio::task::spawn_blocking(move || rename_in_dir(&canvases_dir()?, &canvas_id, &name))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
 /// 返回画板文件绝对路径（前端「在文件夹中显示」用，不读内容）。
 #[tauri::command]
 pub async fn architecture_canvas_reveal_path(canvas_id: String) -> Result<String, String> {
@@ -392,136 +354,4 @@ pub async fn architecture_canvas_reveal_path(canvas_id: String) -> Result<String
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_util::TempDirGuard;
-
-    fn scene_json(name: &str) -> String {
-        json!({
-            "type": "excalidraw",
-            "version": 2,
-            "source": "test",
-            "elements": [],
-            "appState": { "name": name },
-            "files": {},
-        })
-        .to_string()
-    }
-
-    #[test]
-    fn canvas_id_whitelist() {
-        assert!(is_valid_canvas_id("abc-DEF_123"));
-        assert!(is_valid_canvas_id(&uuid::Uuid::new_v4().to_string()));
-        assert!(!is_valid_canvas_id(""));
-        assert!(!is_valid_canvas_id("../escape"));
-        assert!(!is_valid_canvas_id("a/b"));
-        assert!(!is_valid_canvas_id("a b"));
-        assert!(!is_valid_canvas_id(&"x".repeat(65)));
-    }
-
-    #[test]
-    fn canvas_name_sanitized() {
-        assert_eq!(sanitize_canvas_name("  我的画板  "), "我的画板");
-        assert_eq!(sanitize_canvas_name("   "), DEFAULT_CANVAS_NAME);
-        assert_eq!(sanitize_canvas_name(""), DEFAULT_CANVAS_NAME);
-        let long = "长".repeat(120);
-        assert_eq!(
-            sanitize_canvas_name(&long).chars().count(),
-            MAX_CANVAS_NAME_CHARS
-        );
-    }
-
-    #[test]
-    fn save_then_load_round_trip() {
-        let dir = TempDirGuard::new("arch-canvas");
-        let meta = save_in_dir(dir.path(), None, "  系统架构 ", &scene_json("ignored")).unwrap();
-        assert_eq!(meta.name, "系统架构");
-        assert_eq!(meta.created_at, meta.updated_at);
-
-        let loaded = load_in_dir(dir.path(), &meta.id).unwrap();
-        assert_eq!(loaded.meta, meta);
-        // 展示名以保存时的 name 为准注入 appState.name。
-        assert_eq!(name_from_scene_json(&loaded.data_json), "系统架构");
-
-        let list = list_in_dir(dir.path()).unwrap();
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].id, meta.id);
-    }
-
-    #[test]
-    fn save_existing_updates_name_and_updated_at() {
-        let dir = TempDirGuard::new("arch-canvas");
-        let meta = save_in_dir(dir.path(), None, "v1", &scene_json("v1")).unwrap();
-        let updated = save_in_dir(
-            dir.path(),
-            Some(meta.id.clone()),
-            "v2",
-            &scene_json("stale"),
-        )
-        .unwrap();
-        assert_eq!(updated.id, meta.id);
-        assert_eq!(updated.name, "v2");
-        assert_eq!(updated.created_at, meta.created_at);
-        assert!(updated.updated_at >= meta.updated_at);
-        assert_eq!(list_in_dir(dir.path()).unwrap().len(), 1);
-    }
-
-    #[test]
-    fn reconcile_drops_missing_and_adopts_orphans() {
-        let dir = TempDirGuard::new("arch-canvas");
-        let keep = save_in_dir(dir.path(), None, "保留", &scene_json("保留")).unwrap();
-        let gone = save_in_dir(dir.path(), None, "被删", &scene_json("被删")).unwrap();
-        fs::remove_file(canvas_file_path(dir.path(), &gone.id)).unwrap();
-        // 手工拷入的孤儿文件（索引无条目）。
-        fs::write(
-            dir.path().join("manual-copy.excalidraw"),
-            scene_json("手工拷入"),
-        )
-        .unwrap();
-
-        let list = list_in_dir(dir.path()).unwrap();
-        let ids: HashSet<&str> = list.iter().map(|m| m.id.as_str()).collect();
-        assert!(ids.contains(keep.id.as_str()));
-        assert!(!ids.contains(gone.id.as_str()));
-        assert!(ids.contains("manual-copy"));
-        let orphan = list.iter().find(|m| m.id == "manual-copy").unwrap();
-        assert_eq!(orphan.name, "手工拷入");
-    }
-
-    #[test]
-    fn delete_is_idempotent_and_cleans_index() {
-        let dir = TempDirGuard::new("arch-canvas");
-        let meta = save_in_dir(dir.path(), None, "待删", &scene_json("待删")).unwrap();
-        assert!(delete_in_dir(dir.path(), &meta.id).unwrap());
-        assert!(list_in_dir(dir.path()).unwrap().is_empty());
-        // 文件已缺失再删仍为成功（幂等）。
-        assert!(delete_in_dir(dir.path(), &meta.id).unwrap());
-    }
-
-    #[test]
-    fn rename_patches_index_and_scene_name() {
-        let dir = TempDirGuard::new("arch-canvas");
-        let meta = save_in_dir(dir.path(), None, "旧名", &scene_json("旧名")).unwrap();
-        let renamed = rename_in_dir(dir.path(), &meta.id, "新名").unwrap();
-        assert_eq!(renamed.name, "新名");
-        let loaded = load_in_dir(dir.path(), &meta.id).unwrap();
-        assert_eq!(name_from_scene_json(&loaded.data_json), "新名");
-    }
-
-    #[test]
-    fn invalid_ids_rejected() {
-        let dir = TempDirGuard::new("arch-canvas");
-        assert!(save_in_dir(dir.path(), Some("../x".into()), "n", &scene_json("n")).is_err());
-        assert!(load_in_dir(dir.path(), "a/b").is_err());
-        assert!(delete_in_dir(dir.path(), "a b").is_err());
-        assert!(rename_in_dir(dir.path(), "..", "n").is_err());
-        assert!(reveal_path_in_dir(dir.path(), "../etc").is_err());
-    }
-
-    #[test]
-    fn invalid_scene_json_rejected() {
-        let dir = TempDirGuard::new("arch-canvas");
-        assert!(save_in_dir(dir.path(), None, "n", "not json").is_err());
-        assert!(save_in_dir(dir.path(), None, "n", "[1,2]").is_err());
-    }
-}
+mod tests;

@@ -45,7 +45,10 @@ export function SaveStatusIndicator() {
   if (status === "saving") {
     return (
       <Badge variant="primary" role="status">
-        <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        <Loader2
+          className="motion-safe:animate-spin motion-reduce:animate-none"
+          aria-hidden="true"
+        />
         保存中…
       </Badge>
     );

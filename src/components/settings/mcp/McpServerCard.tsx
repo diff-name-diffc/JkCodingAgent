@@ -1,14 +1,9 @@
-import type { ReactNode } from "react";
-import { ChevronDown, Trash2 } from "lucide-react";
+import { ConnectionCard } from "../ConnectionCard";
 import type { McpServerConfig } from "../../../types";
-import { cn } from "../../../lib/cn";
-import { FieldLabel } from "../FieldLabel";
+import { Field } from "../FieldLabel";
 import { TRANSPORT_LABELS, transportKind, type McpEntry, type TransportKind } from "./mcp-config";
 import { Textarea } from "../../ui/textarea";
 import { Input } from "../../ui/input";
-import { Button } from "../../ui/button";
-import { Badge } from "../../ui/badge";
-import { Switch } from "../../ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 
 export function McpServerCard({
@@ -36,59 +31,16 @@ export function McpServerCard({
     onUpdate((prev) => ({ ...prev, server: updater(prev.server) }));
 
   return (
-    <div
-      className={cn(
-        "overflow-hidden rounded-xl border border-border-subtle bg-card transition-colors",
-        !enabled && "bg-muted/25",
-      )}
+    <ConnectionCard
+      name={label}
+      label={"MCP 服务器 " + label}
+      summary={transport ? TRANSPORT_LABELS[transport] : "未知传输方式"}
+      enabled={enabled}
+      expanded={expanded}
+      onToggleExpand={onToggleExpand}
+      onEnable={(enabled) => updateServer((draft) => ({ ...draft, enabled }))}
+      onRemove={onRemove}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-        <button
-          type="button"
-          className="flex min-w-32 grow basis-40 items-center gap-2.5 rounded-md py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          onClick={onToggleExpand}
-          aria-expanded={expanded}
-        >
-          <ChevronDown
-            className={cn(
-              "size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
-              !expanded && "-rotate-90",
-            )}
-            aria-hidden="true"
-          />
-          <span
-            className="min-w-0 truncate font-mono text-xs font-semibold text-foreground"
-            title={label}
-          >
-            {label}
-          </span>
-        </button>
-
-        <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
-          <Badge variant="outline">
-            {transport ? TRANSPORT_LABELS[transport] : "未知传输方式"}
-          </Badge>
-          {!enabled && <span className="text-2xs text-muted-foreground">已停用</span>}
-          <Switch
-            checked={enabled}
-            aria-label={enabled ? `停用 MCP 服务器 ${label}` : `启用 MCP 服务器 ${label}`}
-            title={enabled ? "已启用" : "已停用"}
-            onCheckedChange={(next) => updateServer((draft) => ({ ...draft, enabled: next }))}
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-            aria-label={`删除 MCP 服务器 ${label}`}
-            title="删除服务器"
-            onClick={onRemove}
-          >
-            <Trash2 aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
-
       {duplicateName && (
         <p
           role="alert"
@@ -278,15 +230,6 @@ export function McpServerCard({
           </Field>
         </div>
       )}
-    </div>
-  );
-}
-
-function Field({ label, tip, children }: { label: string; tip?: string; children: ReactNode }) {
-  return (
-    <div className="space-y-2">
-      <FieldLabel label={label} tip={tip} />
-      {children}
-    </div>
+    </ConnectionCard>
   );
 }

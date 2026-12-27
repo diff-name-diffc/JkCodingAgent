@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  isSupportedHighlightLanguage,
-  SUPPORTED_HIGHLIGHT_LANGUAGES,
-  tokenizeCodeDualTheme,
-} from "./shiki";
+import { isSupportedHighlightLanguage, SUPPORTED_HIGHLIGHT_LANGUAGES, tokenizeCode } from "./shiki";
 
 describe("isSupportedHighlightLanguage（streamdown 高亮插件能力面）", () => {
   it("支持按需加载集合内的语言", () => {
@@ -56,19 +52,26 @@ describe("isSupportedHighlightLanguage（streamdown 高亮插件能力面）", (
   });
 });
 
-describe("tokenizeCodeDualTheme（streamdown 高亮插件运行时冒烟）", () => {
-  it("按需加载语言并产出双主题 TokensResult", async () => {
-    const result = await tokenizeCodeDualTheme("const a: number = 1;", "ts");
+describe("tokenizeCode（streamdown 高亮插件运行时冒烟）", () => {
+  it("按需加载语言并产出单份颜色", async () => {
+    const result = await tokenizeCode("const a: number = 1;", "ts");
     expect(result.tokens.length).toBeGreaterThan(0);
     const flat = result.tokens.flat();
     expect(flat.some((t) => t.content === "const")).toBe(true);
-    // 双主题：token 携带 light 颜色，且经 htmlStyle/变体携带 dark 配色
-    const colored = flat.find((t) => t.color || t.htmlStyle);
-    expect(colored).toBeTruthy();
+    expect(flat.find((token) => token.content === "const")?.color).toBeTruthy();
+    expect(flat.every((token) => !token.htmlStyle?.["--shiki-dark"])).toBe(true);
+  });
+
+  it("首次并行请求同一语言共享加载结果", async () => {
+    const results = await Promise.all(
+      ["py", "python"].map((lang) => tokenizeCode("def f(): pass", lang)),
+    );
+    expect(results[0].tokens).toEqual(results[1].tokens);
+    expect(results[0].tokens.flat().some((t) => t.content === "def")).toBe(true);
   });
 
   it("未支持语言回退 plaintext，不抛错", async () => {
-    const result = await tokenizeCodeDualTheme("some plain text", "brainfuck");
+    const result = await tokenizeCode("some plain text", "brainfuck");
     expect(result.tokens.length).toBeGreaterThan(0);
     expect(
       result.tokens

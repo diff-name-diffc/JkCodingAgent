@@ -3,10 +3,10 @@
 use serde_json::{json, Value};
 
 use crate::agent::log_snapshot::model::{ssh_session_id, LogSource};
-use crate::agent::log_snapshot::update::validate_text_file;
+use crate::agent::log_snapshot::update::{resolve_log_file, validate_text_file};
 use crate::agent::tool_error::ToolError;
 use crate::agent::tools_core::{BusinessToolDeps, ToolOutput};
-use crate::shared::path::{boolish_arg, resolve_path, string_arg, string_array_arg, u64_arg};
+use crate::shared::path::{boolish_arg, string_arg, string_array_arg, u64_arg};
 use crate::ssh_tool::SshExecResult;
 
 pub(crate) async fn run(deps: &BusinessToolDeps, args: &Value) -> Result<ToolOutput, ToolError> {
@@ -125,17 +125,9 @@ async fn discover_local(
     tokio::task::spawn_blocking(move || {
         let mut results = Vec::with_capacity(paths.len());
         for raw in paths {
-            let resolved = resolve_path(&root, true, &extra, &raw).and_then(|path| {
-                let canonical = path
-                    .canonicalize()
-                    .map_err(|e| format!("无法访问文件：{e}"))?;
-                let path = resolve_path(&root, true, &extra, &canonical.to_string_lossy())?;
-                let metadata = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-                if !metadata.is_file() {
-                    return Err("不是普通文件".to_string());
-                }
+            let resolved = resolve_log_file(&root, &extra, &raw).and_then(|(path, size)| {
                 validate_text_file(&path).map_err(|failure| failure.message)?;
-                Ok((path, metadata.len()))
+                Ok((path, size))
             });
             match resolved {
                 Ok((path, size)) => results.push(json!({

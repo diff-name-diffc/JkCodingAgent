@@ -10,19 +10,21 @@ export interface ProjectDeleteResult {
   deletedSessionIds: string[];
 }
 
-/** `git_list_branches` 命令返回的分支条目（GitHistory / BranchBar / use-current-git-branch 同源）。 */
+/** `git_list_branches` 命令返回的分支条目（分支切换与历史筛选共用）。 */
 export interface GitBranchInfo {
   name: string;
   current: boolean;
   remote: string | null;
+  ahead: number;
+  behind: number;
 }
 
 /** MCP 配置作用域：全局（所有聊天共享）或项目（全局 ∪ 项目 mcp.json）。 */
-export type McpScopeKind = "global" | "project";
+type McpScopeKind = "global" | "project";
 
 export type McpAggregateStatus = "not_configured" | "healthy" | "degraded" | "invalid_config";
 
-export type McpServerState =
+type McpServerState =
   "disabled" | "healthy" | "invalid_config" | "spawn_failed" | "connection_failed";
 
 export interface McpToolStatus {

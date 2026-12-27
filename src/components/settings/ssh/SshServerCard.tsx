@@ -1,412 +1,254 @@
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ChevronDown, FolderOpen, NotebookPen, ShieldCheck, Trash2 } from "lucide-react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { FolderOpen, NotebookPen } from "lucide-react";
 import type { SshServerConfig } from "../../../types";
-import { cn } from "../../../lib/cn";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
-import { TestButton } from "../TestButton";
+import { toast } from "../../Toast";
 import { Button } from "../../ui/button";
-import { Switch } from "../../ui/switch";
-import type { ProviderTestRecord } from "../providers/provider-prefs";
+import { ChoiceGroup } from "../../ui/choice-group";
+import { Input } from "../../ui/input";
+import { ApiKeyInput } from "../ApiKeyInput";
+import { ConnectionCard } from "../ConnectionCard";
+import { Field } from "../FieldLabel";
+import { NumberField } from "../NumberField";
+import { TestButton } from "../TestButton";
 import { SshMemoDialog } from "./SshMemoDialog";
 import { SSH_DEFAULT_COMMAND_TIMEOUT_SECS, SSH_MAX_COMMAND_TIMEOUT_SECS } from "./ssh-limits";
-import {
-  CommitInput,
-  CommitNumberInput,
-  CommitSecret,
-  Field,
-  serverSummary,
-  TestStatusBadge,
-} from "./SshServerCardParts";
+import { testConnection } from "./test-connection";
 
-/**
- * 单台 SSH 服务器的折叠卡片。文本字段失焦（值有变化时）通过 onUpdate 提交，
- * 由父组件统一 debounce 自动保存；开关类字段变更即提交。
- */
+type TextKey =
+  | "name"
+  | "description"
+  | "host"
+  | "username"
+  | "privateKeyPath"
+  | "password"
+  | "privateKeyPassphrase"
+  | "tags";
+
+// 后端会清理首尾空格，保留正在输入的原文，失焦后才规范化。
+function ServerInput({
+  label,
+  value,
+  placeholder,
+  secret,
+  maxLength,
+  onCommit,
+}: {
+  label: string;
+  value: string;
+  placeholder?: string;
+  secret?: boolean;
+  maxLength?: number;
+  onCommit: (text: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  function commit() {
+    if (draft !== null && draft !== value) onCommit(draft);
+    setDraft(null);
+  }
+  return secret ? (
+    <ApiKeyInput
+      label={label}
+      value={draft ?? value}
+      placeholder={placeholder}
+      onChange={setDraft}
+      onBlur={commit}
+    />
+  ) : (
+    <Input
+      aria-label={label}
+      value={draft ?? value}
+      placeholder={placeholder}
+      maxLength={maxLength}
+      spellCheck={false}
+      onChange={(e) => setDraft(e.currentTarget.value)}
+      onBlur={commit}
+    />
+  );
+}
+
+function serverSummary(server: SshServerConfig) {
+  if (!server.host.trim()) return server.description.trim() || "未配置";
+  const auth = server.username.trim() ? `${server.username}@` : "";
+  const port = server.port !== 22 ? `:${server.port}` : "";
+  return `${auth}${server.host}${port}`;
+}
+
 export function SshServerCard({
   server,
   expanded,
-  testRecord,
   errorFieldId,
   errorMessage,
   onToggleExpand,
   onUpdate,
   onRemove,
-  onTested,
 }: {
   server: SshServerConfig;
   expanded: boolean;
-  testRecord?: ProviderTestRecord;
   errorFieldId?: string;
   errorMessage?: string;
   onToggleExpand: () => void;
-  onUpdate: (updater: (server: SshServerConfig) => SshServerConfig, fieldId?: string) => void;
+  onUpdate: (updater: (server: SshServerConfig) => SshServerConfig, fieldId: string) => void;
   onRemove: () => void;
-  onTested: (status: "ok" | "failed") => void;
 }) {
-  const fid = (field: string) => `ssh.server.${server.id}.${field}`;
-  const fieldError = (field: string) => (errorFieldId === fid(field) ? errorMessage : undefined);
-
-  const [hostKeyMismatch, setHostKeyMismatch] = useState(false);
-  const [resettingHostKey, setResettingHostKey] = useState(false);
   const [memoOpen, setMemoOpen] = useState(false);
-  const title = server.name.trim() || server.id || "未命名服务器";
+  const [revision, setRevision] = useState(0);
+  const title = server.name.trim() || server.id;
+  const fieldId = (key: keyof SshServerConfig) => `ssh.server.${server.id}.${key}`;
+  const error = (key: keyof SshServerConfig) =>
+    errorFieldId === fieldId(key) ? errorMessage : undefined;
 
-  function runTest(resetHostKey: boolean) {
-    return invoke<string>("ssh_tool_test_server_config", {
-      server,
-      resetHostKey,
-    });
-  }
-
-  async function trustNewHostKey() {
-    setResettingHostKey(true);
-    try {
-      await runTest(true);
-      setHostKeyMismatch(false);
-      onTested("ok");
-    } catch {
-      onTested("failed");
-    } finally {
-      setResettingHostKey(false);
-    }
+  function update<K extends keyof SshServerConfig>(key: K, value: SshServerConfig[K]) {
+    setRevision((v) => v + 1);
+    onUpdate((prev) => ({ ...prev, [key]: value }), fieldId(key));
   }
 
   async function pickKeyFile() {
-    const selected = await openDialog({
-      directory: false,
-      multiple: false,
-      title: "选择 SSH 私钥文件（如 ~/.ssh/id_rsa、id_ed25519）",
-    });
-    if (typeof selected === "string" && selected.length > 0) {
-      onUpdate((draft) => ({ ...draft, privateKeyPath: selected }), fid("privateKeyPath"));
+    try {
+      const selected = await open({ title: "选择 SSH 私钥文件" });
+      if (selected) update("privateKeyPath", selected);
+    } catch (reason) {
+      toast.error("无法选择私钥文件：" + String(reason));
     }
   }
 
-  return (
-    <div
-      className={cn(
-        "overflow-hidden rounded-xl border border-border-subtle bg-card transition-colors",
-        !server.enabled && "bg-muted/25",
-      )}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-        <button
-          type="button"
-          className="flex min-w-32 grow basis-56 items-center gap-2.5 rounded-md py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          onClick={onToggleExpand}
-          aria-expanded={expanded}
-        >
-          <ChevronDown
-            className={cn(
-              "size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
-              !expanded && "-rotate-90",
-            )}
-            aria-hidden="true"
-          />
-          <span
-            className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground"
-            title={title}
-          >
-            {title}
-          </span>
-          <span
-            className="hidden max-w-1/2 truncate font-mono text-2xs text-muted-foreground lg:inline"
-            title={serverSummary(server)}
-          >
-            {serverSummary(server)}
-          </span>
-        </button>
+  function textField(key: TextKey, label: string, placeholder?: string, tip?: string) {
+    const input = (
+      <ServerInput
+        label={label}
+        placeholder={placeholder}
+        value={key === "tags" ? server.tags.join(", ") : server[key]}
+        maxLength={key === "name" ? 64 : undefined}
+        secret={key === "password" || key === "privateKeyPassphrase"}
+        onCommit={(value) => {
+          if (key === "tags")
+            update(
+              key,
+              value
+                .split(",")
+                .map((tag) => tag.trim())
+                .filter(Boolean),
+            );
+          else update(key, value);
+        }}
+      />
+    );
+    return (
+      <Field label={label} tip={tip} error={error(key)}>
+        {key === "privateKeyPath" ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0 grow basis-48">{input}</div>
+            <Button variant="outline" size="sm" onClick={() => void pickKeyFile()}>
+              <FolderOpen aria-hidden />
+              选择
+            </Button>
+          </div>
+        ) : (
+          input
+        )}
+      </Field>
+    );
+  }
 
-        <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-          <TestStatusBadge record={testRecord} />
-          {!server.enabled && <span className="text-2xs text-muted-foreground">已停用</span>}
-          <Switch
-            checked={server.enabled}
-            aria-label={server.enabled ? `停用服务器 ${title}` : `启用服务器 ${title}`}
-            title={server.enabled ? "已启用" : "已停用"}
-            onCheckedChange={(next) =>
-              onUpdate((draft) => ({ ...draft, enabled: next }), fid("enabled"))
-            }
-          />
+  function numberField(
+    key: "port" | "defaultTimeoutSecs" | "maxOutputBytes",
+    label: string,
+    max: number,
+    defaultValue: number,
+    tip?: string,
+  ) {
+    return (
+      <NumberField
+        label={label}
+        tip={tip}
+        range={{ min: 1, max }}
+        value={server[key]}
+        placeholder={String(defaultValue)}
+        onCommit={(value) => update(key, value ?? defaultValue)}
+        error={error(key)}
+      />
+    );
+  }
+
+  return (
+    <ConnectionCard
+      name={title}
+      label={`服务器 ${title}`}
+      summary={serverSummary(server)}
+      enabled={server.enabled}
+      expanded={expanded}
+      onToggleExpand={onToggleExpand}
+      onEnable={(enabled) => update("enabled", enabled)}
+      onRemove={onRemove}
+      actions={
+        <>
           <Button
-            type="button"
             variant="ghost"
             size="sm"
-            disabled={!server.id.trim()}
             onClick={() => setMemoOpen(true)}
-            title="运维备忘录：智能体运维这台服务器时读取与更新"
+            title="智能体运维这台服务器时可读取与更新备忘录"
           >
-            <NotebookPen aria-hidden="true" />
+            <NotebookPen aria-hidden />
             备忘录
           </Button>
-          <TestButton
-            label="测试"
-            disabled={!server.id.trim()}
-            onTest={() =>
-              runTest(false).catch((error: unknown) => {
-                setHostKeyMismatch(String(error).includes("主机密钥"));
-                throw error;
-              })
-            }
-            onResult={(result) => {
-              if (!result) return;
-              if (result.status === "success") setHostKeyMismatch(false);
-              onTested(result.status === "success" ? "ok" : "failed");
-            }}
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-            aria-label={`删除服务器 ${title}`}
-            title="删除服务器"
-            onClick={onRemove}
-          >
-            <Trash2 aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
-
-      {hostKeyMismatch && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-warning/25 bg-warning/5 px-3.5 py-2">
-          <p className="m-0 text-xs leading-5 text-warning">主机密钥与已固定指纹不一致。</p>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="border-warning/40 text-warning hover:bg-warning/10 hover:text-warning"
-                disabled={resettingHostKey}
-                onClick={() => void trustNewHostKey()}
-              >
-                <ShieldCheck aria-hidden="true" />
-                {resettingHostKey ? "更新中…" : "信任新主机密钥"}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top" className="max-w-72">
-              仅在确认服务器重建 /
-              换机属于合法变更时点击，会删除旧指纹并以本次连接的主机公钥重新固定。
-            </TooltipContent>
-          </Tooltip>
-        </div>
-      )}
-
+          <TestButton key={revision} onTest={() => testConnection(server)} />
+        </>
+      }
+    >
       {expanded && (
         <div className="@container space-y-4 border-t border-border-subtle p-4">
           <div className="grid grid-cols-1 gap-4 @sm:grid-cols-2">
-            <Field
-              label="名称"
-              tip="服务器的显示名称，支持中文，仅用于界面展示；内部标识（id）由系统自动生成。"
-              error={fieldError("name")}
-            >
-              <CommitInput
-                value={server.name}
-                placeholder="生产 Web 节点"
-                maxLength={64}
-                onCommit={(next) => onUpdate((draft) => ({ ...draft, name: next }), fid("name"))}
-              />
-            </Field>
-            <Field label="描述" error={fieldError("description")}>
-              <CommitInput
-                value={server.description}
-                placeholder="用途备注"
-                onCommit={(next) =>
-                  onUpdate((draft) => ({ ...draft, description: next }), fid("description"))
-                }
-              />
-            </Field>
-            <Field label="主机" error={fieldError("host")}>
-              <CommitInput
-                className="font-mono"
-                value={server.host}
-                placeholder="10.0.1.12"
-                spellCheck={false}
-                onCommit={(next) => onUpdate((draft) => ({ ...draft, host: next }), fid("host"))}
-              />
-            </Field>
+            {textField("name", "名称", "生产 Web 节点")}
+            {textField("description", "描述", "用途备注")}
+            {textField("host", "主机", "10.0.1.12")}
             <div className="grid grid-cols-2 gap-3">
-              <Field label="端口" error={fieldError("port")}>
-                <CommitNumberInput
-                  className="font-mono"
-                  value={server.port}
-                  min={1}
-                  max={65535}
-                  fallback={22}
-                  onCommit={(next) => onUpdate((draft) => ({ ...draft, port: next }), fid("port"))}
-                />
-              </Field>
-              <Field label="用户名" error={fieldError("username")}>
-                <CommitInput
-                  className="font-mono"
-                  value={server.username}
-                  spellCheck={false}
-                  onCommit={(next) =>
-                    onUpdate((draft) => ({ ...draft, username: next }), fid("username"))
-                  }
-                />
-              </Field>
+              {numberField("port", "端口", 65535, 22)}
+              {textField("username", "用户名")}
             </div>
-            <Field
-              label="超时时间（秒）"
-              tip="单条命令的硬超时。命令长时间没有输出不会提前中止；只有输出停在密码 / y-n 确认等交互提示符上超过 8 秒才会提前中止。"
-              error={fieldError("defaultTimeoutSecs")}
-            >
-              <CommitNumberInput
-                value={server.defaultTimeoutSecs}
-                min={1}
-                max={SSH_MAX_COMMAND_TIMEOUT_SECS}
-                fallback={SSH_DEFAULT_COMMAND_TIMEOUT_SECS}
-                onCommit={(next) =>
-                  onUpdate(
-                    (draft) => ({ ...draft, defaultTimeoutSecs: next }),
-                    fid("defaultTimeoutSecs"),
-                  )
-                }
-              />
-            </Field>
-            <Field
-              label="最大输出字节"
-              tip="命令输出超过该字节数后会被截断，避免超大输出占满上下文。"
-              error={fieldError("maxOutputBytes")}
-            >
-              <CommitNumberInput
-                value={server.maxOutputBytes}
-                min={1024}
-                max={1048576}
-                fallback={65536}
-                onCommit={(next) =>
-                  onUpdate((draft) => ({ ...draft, maxOutputBytes: next }), fid("maxOutputBytes"))
-                }
-              />
-            </Field>
+            {numberField(
+              "defaultTimeoutSecs",
+              "命令超时（秒）",
+              SSH_MAX_COMMAND_TIMEOUT_SECS,
+              SSH_DEFAULT_COMMAND_TIMEOUT_SECS,
+              "单条命令的最长运行时间。交互提示可能提前中止命令。",
+            )}
+            {numberField(
+              "maxOutputBytes",
+              "最大输出字节",
+              1048576,
+              65536,
+              "超过此长度的命令输出会被截断。",
+            )}
           </div>
-
           <Field label="认证方式">
-            <div
-              role="group"
-              aria-label="认证方式"
-              className="flex w-fit items-center rounded-lg border border-border-subtle bg-muted p-0.5"
-            >
-              {(
-                [
-                  { key: "password", label: "密码" },
-                  { key: "key", label: "私钥文件" },
-                ] as const
-              ).map((option) => (
-                <button
-                  key={option.key}
-                  type="button"
-                  aria-pressed={server.authMethod === option.key}
-                  className={cn(
-                    "h-7 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                    server.authMethod === option.key
-                      ? "bg-card text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                  onClick={() =>
-                    onUpdate((draft) => ({ ...draft, authMethod: option.key }), fid("authMethod"))
-                  }
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </Field>
-
-          {server.authMethod === "password" ? (
-            <Field label="密码" error={fieldError("password")}>
-              <CommitSecret
-                value={server.password}
-                placeholder="SSH 登录密码"
-                onCommit={(next) =>
-                  onUpdate((draft) => ({ ...draft, password: next }), fid("password"))
-                }
-              />
-            </Field>
-          ) : (
-            <>
-              <Field label="私钥文件路径" error={fieldError("privateKeyPath")}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="min-w-0 grow basis-48">
-                    <CommitInput
-                      className="font-mono"
-                      value={server.privateKeyPath}
-                      placeholder="~/.ssh/id_rsa"
-                      spellCheck={false}
-                      onCommit={(next) =>
-                        onUpdate(
-                          (draft) => ({ ...draft, privateKeyPath: next }),
-                          fid("privateKeyPath"),
-                        )
-                      }
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void pickKeyFile()}
-                  >
-                    <FolderOpen aria-hidden="true" />
-                    选择
-                  </Button>
-                </div>
-              </Field>
-              <Field
-                label="私钥口令（可选）"
-                tip="私钥文件本身有密码保护时填写；未加密的私钥留空即可。"
-                error={fieldError("privateKeyPassphrase")}
-              >
-                <CommitSecret
-                  value={server.privateKeyPassphrase}
-                  placeholder="加密私钥的口令"
-                  onCommit={(next) =>
-                    onUpdate(
-                      (draft) => ({ ...draft, privateKeyPassphrase: next }),
-                      fid("privateKeyPassphrase"),
-                    )
-                  }
-                />
-              </Field>
-            </>
-          )}
-
-          <Field
-            label="标签"
-            tip="用英文逗号分隔，便于智能体按用途筛选服务器，例如：prod, web。"
-            error={fieldError("tags")}
-          >
-            <CommitInput
-              value={server.tags.join(", ")}
-              placeholder="prod, web"
-              onCommit={(next) =>
-                onUpdate(
-                  (draft) => ({
-                    ...draft,
-                    tags: next
-                      .split(",")
-                      .map((tag) => tag.trim())
-                      .filter(Boolean),
-                  }),
-                  fid("tags"),
-                )
-              }
+            <ChoiceGroup
+              label="认证方式"
+              value={server.authMethod}
+              choices={[
+                ["password", "密码"],
+                ["key", "私钥文件"],
+              ]}
+              onChange={(value) => update("authMethod", value)}
             />
           </Field>
+          {server.authMethod === "password" ? (
+            textField("password", "密码", "SSH 登录密码")
+          ) : (
+            <>
+              {textField("privateKeyPath", "私钥文件路径", "~/.ssh/id_ed25519")}
+              {textField("privateKeyPassphrase", "私钥口令（可选）", "未加密时留空")}
+            </>
+          )}
+          {textField("tags", "标签", "prod, web", "用英文逗号分隔，便于智能体筛选主机。")}
         </div>
       )}
-
       {memoOpen && (
         <SshMemoDialog
           serverId={server.id}
-          serverLabel={server.name.trim() || server.id}
+          serverLabel={title}
           onClose={() => setMemoOpen(false)}
         />
       )}
-    </div>
+    </ConnectionCard>
   );
 }

@@ -1,6 +1,6 @@
 # SSH 目录同步
 
-业务工具 `sync_directory` 属于 `ToolGroup::Ssh`，通过宿主内置 HTTP MCP（服务器名 `jk-tools`）暴露给 `tnbs-agent` 内核。聊天线程按分类 `allowed_tools`、项目线程按项目 `allowed_tools` 过滤工具白名单；架构会话不挂载业务 MCP。`ssh_profile` 是服务器配置 ID（`ssh_list_servers` 返回的 `id`），不是显示名称。
+在聊天分类或项目工具中启用 `sync_directory`。`ssh_profile` 是服务器配置 ID（`ssh_list_servers` 返回的 `id`），不是显示名称。
 
 ```json
 {
@@ -8,13 +8,13 @@
   "source": "/absolute/authorized/path",
   "destination": "/opt/product/releases/v1.5.0",
   "delete": false,
-  "dry_run": false
+  "dry_run": true
 }
 ```
 
 ## 路径与同步语义
 
-- `source` 先经 `PathSandboxHook` 预检，再在 `sync_tool.rs` 中以线程的 `session_root`（会话临时目录）和 `extra_allowed_dirs` 为授权范围经 `resolve_path` 解析与 canonicalize。建议模型传绝对路径。
+- 调度器在调用前将 `source` 解析为已授权的绝对路径。来源限于会话临时目录和当前线程的工作目录，符号链接解析后仍须在授权范围内。
 - 上传 `source` **目录内容**，不在 `destination` 内再嵌套一层源目录名。禁止把应用配置根目录、SSH 凭据目录或 `.git` 等敏感目录作为源；`.git/` 与 `.jkcodingagent/` 始终排除，远端同名目录也不删除。
 - `destination` 必须是非根目录的绝对 POSIX 路径，不能含 `.`、`..` 段或控制字符；`source` 同样拒绝控制字符。目标父目录须存在，末级目录由 rsync 创建。
 - `delete=false` 保留远端多余文件；`delete=true` 使用 `--delete-delay` 删除目标目录中源端不存在的文件。`dry_run=true` 只预演不改远端文件，仍需完成 SSH 认证与 rsync 通信。
@@ -30,6 +30,6 @@
 ## 执行、取消与结果
 
 - 工具授权、路径校验与 SSH 认证通过后直接同步。`delete=true` 可能删除远端文件，建议先用 `dry_run=true` 检查变更。
-- 阻塞文件与进程操作在 `spawn_blocking` 中执行。传输超时取服务器 `defaultTimeoutSecs`（1–300 秒），认证阶段共用该超时预算。业务 MCP 调用方当前不传进度回调，不发射桌面进度事件；取消或超时终止整个本地 rsync/OpenSSH 进程组并回收。
+- 传输超时取服务器 `defaultTimeoutSecs`（1–300 秒），认证阶段共用该超时预算。取消或超时终止整个本地 rsync/OpenSSH 进程组并回收。
 - 返回 MCP 文本 JSON，字段与 `SyncResult`（`camelCase`）一致：`sshProfile`、`source`、`destination`、`delete`、`dryRun`、`exitCode`、`cancelled`、`timedOut`、`durationMs`、`stdout`、`stderr`、`truncated`、`auditError`。
 - 审计写入失败不掩盖已发生的同步结果（非致命时写入 `auditError`）；致命执行错误直接返回错误文本并附审计错误（如有）。审计记录摘要 stdout/stderr 各截断至 8000 字符。

@@ -1,22 +1,18 @@
-import { memo, useState } from "react";
+import { memo } from "react";
+import { useCopy } from "../../hooks/use-copy";
 import { Check, Copy } from "lucide-react";
-import type { PythonCodeRunRecord } from "../../types";
+import type { PythonCodeRunRecord, PythonCodeRunTarget } from "../../types";
 import type { AgentBlock } from "../../kernel/chat-types";
 import { cn } from "../../lib/cn";
 import { ChatAvatar } from "../chat/chat-avatar";
 import { MarkdownRenderer } from "../markdown/MarkdownRenderer";
 import { Button } from "../ui/button";
 
-export interface KernelDraftMessageProps {
+interface KernelDraftMessageProps {
   block: AgentBlock;
   showAvatar?: boolean;
   pythonRunRecords?: Record<string, PythonCodeRunRecord>;
-  onRunPython?: (target: {
-    messageId: string;
-    codeBlockIndex: number;
-    code: string;
-    codeHash: string;
-  }) => void;
+  onRunPython?: (target: PythonCodeRunTarget) => void;
   className?: string;
 }
 
@@ -32,15 +28,7 @@ export const KernelDraftMessage = memo(function KernelDraftMessage({
   onRunPython,
   className,
 }: KernelDraftMessageProps) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    void navigator.clipboard.writeText(block.text).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    });
-  };
-
+  const { copied, copy } = useCopy(block.text);
   return (
     <div className={cn("relative min-w-0 text-foreground", className)}>
       {showAvatar && (
@@ -69,7 +57,7 @@ export const KernelDraftMessage = memo(function KernelDraftMessage({
             size="sm"
             className="h-6 px-1.5 text-2xs font-normal text-muted-foreground hover:text-foreground"
             aria-label={copied ? "已复制回复" : "复制回复"}
-            onClick={handleCopy}
+            onClick={copy}
           >
             {copied ? (
               <Check className="size-3 text-success" aria-hidden="true" />

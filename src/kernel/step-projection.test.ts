@@ -125,7 +125,7 @@ describe("projectKernelRenderEntries", () => {
     expect(proc && proc.kind === "process" ? proc.defaultOpen : undefined).toBe(false);
     expect(proc && proc.kind === "process" ? proc.running : undefined).toBe(false);
     expect(proc && proc.kind === "process" ? proc.reasoningCount : -1).toBe(1);
-    expect(proc && proc.kind === "process" ? proc.toolCount : -1).toBe(1);
+    expect(proc && proc.kind === "process" ? proc.tools.length : -1).toBe(1);
     expect(proc && proc.kind === "process" ? proc.draftCount : -1).toBe(1);
     const conclusion = entries[2];
     expect(conclusion.kind === "conclusion" ? conclusion.block.id : "").toBe("a2");
@@ -140,7 +140,11 @@ describe("projectKernelRenderEntries", () => {
     expect(midTurn.some((e) => e.kind === "conclusion")).toBe(false);
     expect(midProc && midProc.kind === "process" ? midProc.defaultOpen : undefined).toBe(true);
     expect(midProc && midProc.kind === "process" ? midProc.running : undefined).toBe(true);
-    expect(midProc && midProc.kind === "process" ? midProc.runningTools : -1).toBe(1);
+    expect(
+      midProc && midProc.kind === "process"
+        ? midProc.tools.filter((tool) => tool.status === "running").length
+        : -1,
+    ).toBe(1);
 
     const lateTurn = projectKernelRenderEntries(
       [
@@ -171,9 +175,13 @@ describe("projectKernelRenderEntries", () => {
     const proc = processEntry(entries);
     expect(proc && proc.kind === "process" ? proc.steps.length : -1).toBe(2);
     expect(proc && proc.kind === "process" ? proc.reasoningCount : -1).toBe(2);
-    expect(proc && proc.kind === "process" ? proc.toolCount : -1).toBe(2);
+    expect(proc && proc.kind === "process" ? proc.tools.length : -1).toBe(2);
     expect(proc && proc.kind === "process" ? proc.draftCount : -1).toBe(1);
-    expect(proc && proc.kind === "process" ? proc.errorTools : -1).toBe(1);
+    expect(
+      proc && proc.kind === "process"
+        ? proc.tools.filter((tool) => tool.status === "error").length
+        : -1,
+    ).toBe(1);
     const firstStep: KernelStep | undefined =
       proc && proc.kind === "process" ? proc.steps[0] : undefined;
     expect(firstStep?.summaries).toEqual(["s1"]);

@@ -5,14 +5,6 @@ use tokio::process::Command;
 
 use crate::platform::get_login_shell_path;
 
-pub(super) fn plain_chat_browser_workspace() -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or_else(|| "找不到用户主目录".to_string())?;
-    let workspace = home.join(".jkcodingagent").join("plain-chat-browser");
-    std::fs::create_dir_all(workspace.join(".jkcodingagent"))
-        .map_err(|error| format!("创建普通聊天浏览器工作区失败：{error}"))?;
-    Ok(workspace)
-}
-
 pub(super) fn resolve_driver_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dev_path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/browser-sidecar/driver.py");

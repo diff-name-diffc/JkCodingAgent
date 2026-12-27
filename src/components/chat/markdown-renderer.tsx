@@ -15,7 +15,7 @@ import "katex/dist/katex.min.css";
 import type { PythonCodeRunRecord } from "../../types";
 import { cn } from "../../lib/cn";
 import { stableHash } from "../../lib/stable-hash";
-import { NEUTRAL_DARK_THEME, NEUTRAL_LIGHT_THEME } from "../../utils/shiki";
+
 import { normalizeMarkdownMath } from "../../lib/normalize-math";
 import { toast } from "../Toast";
 import { MarkdownImage } from "../markdown/MarkdownImage";
@@ -118,7 +118,7 @@ function InlineRunOutput({ record }: { record: PythonCodeRunRecord }) {
           role="status"
         >
           <span
-            className="size-3 animate-spin rounded-full border-2 border-border border-t-primary motion-reduce:animate-none"
+            className="size-3 motion-safe:animate-spin rounded-full border-2 border-border border-t-primary motion-reduce:animate-none"
             aria-hidden="true"
           />
           <span>运行中…</span>
@@ -208,8 +208,6 @@ function PythonCodeRenderer({ code, isIncomplete, language }: CustomRendererProp
 }
 
 // 模块级常量：避免 memo 化的 <Streamdown> 在重渲染时收到新引用。
-// 高亮走自研插件（shiki-code-plugin.ts）：shiki core 单实例 + 13 语言按需
-// 加载，双主题一次输出，streamdown 经 `dark:` 变体随 <html>.dark 纯 CSS 切换。
 const codePlugin = createChatCodePlugin();
 // mermaid 首个图出现时按需加载（lazy-mermaid-plugin.ts），核心包不进聊天 chunk。
 const lazyMermaid = createLazyMermaidPlugin();
@@ -248,11 +246,6 @@ const streamdownControls = {
 const streamdownLinkSafety = { enabled: false } as const;
 const DOCUMENT_PROSE_CLASS =
   "text-md leading-content [&_h1]:text-2xl [&_h2]:text-xl [&_h3]:text-lg";
-const shikiTheme = [NEUTRAL_LIGHT_THEME, NEUTRAL_DARK_THEME] as [
-  typeof NEUTRAL_LIGHT_THEME,
-  typeof NEUTRAL_DARK_THEME,
-];
-
 export const MarkdownRenderer = memo(function MarkdownRenderer({
   content,
   streaming = false,
@@ -315,7 +308,6 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           plugins={streamdownPlugins}
           rehypePlugins={streamdownRehypePlugins}
           components={streamdownComponents}
-          shikiTheme={shikiTheme}
           controls={streamdownControls}
           linkSafety={streamdownLinkSafety}
           urlTransform={markdownUrlTransform}

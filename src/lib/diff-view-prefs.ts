@@ -2,7 +2,7 @@
  * Git diff 视图模式偏好（split 模式）。
  *
  * unified / split 的选择是全局 UI 偏好（无对应存储字段、不随项目/会话变化），
- * 故只存 localStorage，换设备不同步——模式参照 settings/providers/provider-prefs。
+ * 故只存 localStorage，换设备不同步。
  * 校验逻辑抽为纯函数 `sanitizeDiffViewMode`，storage 以最小接口注入，便于在
  * node 测试环境（vitest environment=node，无 window.localStorage）验证回退。
  */

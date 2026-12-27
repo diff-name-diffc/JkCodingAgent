@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -13,33 +13,43 @@ pub(super) async fn resolve_local_sources(
     context: &UpdateContext,
     sources: Vec<LogSource>,
 ) -> Result<Vec<LogSource>, UpdateFailure> {
-    let mut resolved = Vec::with_capacity(sources.len());
-    for source in sources {
-        match source {
-            LogSource::LocalFile { path } => {
-                let root = context.session_root.clone();
-                let extra = context.extra_allowed_dirs.clone();
-                let canonical = blocking(move || {
-                    resolve_path(&root, true, &extra, &path).and_then(|path| {
-                        let path = path
-                            .canonicalize()
-                            .map_err(|error| format!("解析本地日志路径失败：{error}"))?;
-                        let path = resolve_path(&root, true, &extra, &path.to_string_lossy())?;
-                        if !path.is_file() {
-                            return Err(format!("本地日志不是普通文件：{}", path.display()));
-                        }
-                        Ok(path)
+    let root = context.session_root.clone();
+    let extra = context.extra_allowed_dirs.clone();
+    blocking(move || {
+        sources
+            .into_iter()
+            .map(|source| match source {
+                LogSource::LocalFile { path } => {
+                    let (file, _) = resolve_log_file(&root, &extra, &path)?;
+                    Ok(LogSource::LocalFile {
+                        path: file.to_string_lossy().into_owned(),
                     })
-                })
-                .await??;
-                resolved.push(LogSource::LocalFile {
-                    path: canonical.to_string_lossy().into_owned(),
-                });
-            }
-            other => resolved.push(other),
-        }
+                }
+                other => Ok(other),
+            })
+            .collect::<Result<_, String>>()
+    })
+    .await?
+    .map_err(Into::into)
+}
+
+pub(crate) fn resolve_log_file(
+    root: &Path,
+    extra: &[PathBuf],
+    raw: &str,
+) -> Result<(PathBuf, u64), String> {
+    // resolve_path 也支持尚未创建的目标。只读日志必须已存在，重新核对最终路径。
+    let path = resolve_path(root, extra, raw)?
+        .canonicalize()
+        .map_err(|e| format!("解析本地日志路径失败：{e}"))?;
+    let path = resolve_path(root, extra, path.to_str().ok_or("日志路径不是 UTF-8")?)?;
+    let metadata = path
+        .metadata()
+        .map_err(|e| format!("读取本地日志信息失败：{e}"))?;
+    if !metadata.is_file() {
+        return Err(format!("本地日志不是普通文件：{}", path.display()));
     }
-    Ok(resolved)
+    Ok((path, metadata.len()))
 }
 
 pub(super) struct LocalCopyOutcome {

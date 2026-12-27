@@ -1,7 +1,7 @@
 //! 系统剪贴板的「文件」读写。
 //!
 //! 用途：文件树里选中条目后 ⌘C，再在 Finder / 其他应用里 ⌘V 粘贴出真实文件；
-//! 反向也能读回 Finder 复制的文件列表，交给 `workspace::fs::copy_fs_entry`
+//! 反向也能读回 Finder 复制的文件列表，交给 `workspace::copy::copy_fs_entry`
 //! 拷进项目树。
 //!
 //! macOS 侧走 `NSPasteboard`：
@@ -66,29 +66,19 @@ fn resolve_payload(
     Ok((normalized, text))
 }
 
-/// 把文件路径列表写入系统剪贴板（可选附一条路径文本）。
-// 同步命令：Tauri 中非 async 命令在主线程执行，与 NSPasteboard 的主线程惯例
-// 一致；pasteboard 读写开销微小，不构成主线程负担。
-#[tauri::command]
-pub fn clipboard_write_files(paths: Vec<String>, text: Option<String>) -> CommandResult<()> {
-    clipboard_write_files_impl(paths, text)
-        .with_context(|| "复制文件路径到系统剪贴板失败")
+pub(crate) fn write_file(path: String) -> CommandResult<()> {
+    write_payload(std::slice::from_ref(&path), Some(&path))
+        .context("复制文件到系统剪贴板失败")
         .into_command_result()
 }
 
-fn clipboard_write_files_impl(
-    paths: Vec<String>,
-    text: Option<String>,
-) -> Result<(), ClipboardFilesError> {
-    let (paths, text) = resolve_payload(&paths, text.as_deref())?;
-    write_payload(&paths, text.as_deref())
-}
-
-/// 读取系统剪贴板中的文件路径；没有文件（含只有文本）返回空数组。
-#[tauri::command]
-pub fn clipboard_read_files() -> CommandResult<Vec<String>> {
-    read_payload()
-        .with_context(|| "读取系统剪贴板文件失败")
+pub(crate) fn read_files() -> CommandResult<Vec<String>> {
+    let paths = read_payload()
+        .context("读取系统剪贴板文件失败")
+        .into_command_result()?;
+    resolve_payload(&paths, None)
+        .map(|(files, _)| files)
+        .context("剪贴板里没有文件，请先在文件树或访达中复制")
         .into_command_result()
 }
 

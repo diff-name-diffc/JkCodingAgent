@@ -47,8 +47,22 @@ impl McpRegistry {
         self.cache.write().clear();
     }
 
-    pub(crate) fn db(&self) -> &crate::agent::db::DispatcherDb {
-        &self.db
+    pub(crate) fn set_project_enabled(
+        &self,
+        root: &std::path::Path,
+        name: &str,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let scope = McpScope::Project(root.to_path_buf());
+        let config = self.load_merged_mcp_config(&scope)?;
+        if !config.servers.contains_key(name) {
+            return Err(format!("MCP 服务不存在：{name}"));
+        }
+        self.db
+            .set_project_mcp_flag(root, name, enabled)
+            .map_err(|e| format!("{e:#}"))?;
+        self.cache.write().remove(&scope);
+        Ok(())
     }
 
     pub(crate) fn load_merged_mcp_config(&self, scope: &McpScope) -> Result<McpConfig, String> {

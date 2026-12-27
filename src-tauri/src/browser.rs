@@ -16,10 +16,7 @@ mod session;
 mod tests;
 mod url;
 
-use paths::plain_chat_browser_workspace;
-use profile::{
-    import_chrome_profile_blocking, load_launch_options, scan_chrome_profile_candidates_blocking,
-};
+use profile::{import_chrome_profile_blocking, load_launch_options};
 pub(crate) use url::normalize_browser_url;
 
 /// 全局浏览器选项（app_config 表 `browser` 键），机器级用户偏好，不随项目走。
@@ -113,14 +110,6 @@ struct BrowserLaunchOptions {
 pub struct BrowserProfileImportResult {
     profile_name: String,
     target_path: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrowserProfileCandidate {
-    profile_name: String,
-    path: String,
-    user_data_root: String,
 }
 
 pub(crate) mod commands;

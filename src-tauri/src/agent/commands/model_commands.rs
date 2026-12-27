@@ -1,9 +1,8 @@
 use super::*;
-use crate::agent::llm_client::{chat_completion, fetch_models, ChatMessage, PurposeModelSpec};
-use crate::agent::tool_policy::{effective_timeout_secs, ToolTimeoutDefaults};
+use crate::agent::llm_client::{chat_completion, fetch_models, ChatMessage};
+use crate::agent::tool_policy::IMAGE_TIMEOUT;
 use crate::agent::tools_core::image_api;
 use anyhow::{anyhow, Context};
-use reqwest::Client;
 
 #[tauri::command]
 pub async fn dispatcher_fetch_models(
@@ -21,42 +20,26 @@ pub async fn dispatcher_test_model(
     kind: String,
     config: DispatcherModelConfig,
 ) -> Result<String, String> {
-    // 图片类测试的 HTTP 预算与运行时同源（tool_policy::effective_timeout_secs）：
-    // 用户为慢模型调大默认超时后，测试不再按表默认提前掐死。设置读取失败
-    // 直接报错（设置库不可读时掩饰成表默认会让误报无从排查）。
-    let tool_timeouts = state
-        .db()
-        .get_settings_v2()
-        .map(|settings| ToolTimeoutDefaults::from(&settings.tool_timeouts))
-        .map_err(|error| error.to_string())?;
-    test_dispatcher_model(&kind, config, &tool_timeouts)
-        .await
-        .map_err(|error| format_anyhow_error(&error))
-}
-
-async fn test_dispatcher_model(
-    kind: &str,
-    config: DispatcherModelConfig,
-    tool_timeouts: &ToolTimeoutDefaults,
-) -> Result<String> {
-    match kind {
-        "chat" => test_chat_compatible_model("聊天主模型", config, false).await,
-        "summary" => test_chat_compatible_model("摘要模型", config, false).await,
+    let result = match kind.as_str() {
+        "chat" => test_chat_compatible_model("对话模型", config, false).await,
         "vision" => test_chat_compatible_model("视觉模型", config, true).await,
-        "embedding" => test_embedding_model(config).await,
-        "asr" => test_required_model_config("ASR 模型", &config)
-            .map(|_| "ASR 配置字段完整，未启动真实录音会话。".to_string()),
-        "image" => {
-            test_dashscope_image_model("图片模型", config, false, tool_timeouts.generate_image_secs)
-                .await
+        "image" | "imageEdit" => {
+            let db = state.db().clone();
+            let timeouts = run_dispatcher_db("读取图片超时", move || {
+                Ok(db.get_settings_v2()?.tool_timeouts)
+            })
+            .await?;
+            let edit = kind == "imageEdit";
+            let configured = if edit {
+                timeouts.edit_image_secs
+            } else {
+                timeouts.generate_image_secs
+            };
+            test_image_model(config, edit, IMAGE_TIMEOUT.resolve(None, configured)).await
         }
-        "imageEdit" => {
-            test_dashscope_image_model("图片编辑模型", config, true, tool_timeouts.edit_image_secs)
-                .await
-        }
-        "tts" => test_endpoint_reachable_model("TTS 模型", config).await,
         other => Err(anyhow!("未知模型类型：{other}")),
-    }
+    };
+    result.map_err(|error| format_anyhow_error(&error))
 }
 
 async fn test_chat_compatible_model(
@@ -66,22 +49,15 @@ async fn test_chat_compatible_model(
 ) -> Result<String> {
     test_required_model_config(label, &config)?;
     let model_name = config.model.trim().to_string();
-    let spec = PurposeModelSpec {
-        api_key: config.api_key,
-        api_base: config.url,
-        model: config.model,
-        // 连通性测试只要一个词的答案：给足小预算但保留上限保护。
+    let spec = DispatcherModelConfig {
         max_tokens: Some(64),
-        context_window: None,
-        temperature: 0.0,
-        // 测试只验证链路可用：关闭思考链，避免「只想说 pong」的任务被思考耗尽预算。
-        enable_thinking: false,
+        ..config
     };
     let (preamble, messages) = build_test_messages(enable_multimodal);
-    let response = chat_completion(&spec, preamble.as_deref(), messages, spec.max_tokens)
+    let response = chat_completion(&spec, preamble.as_deref(), messages, 0.0)
         .await
         .with_context(|| format!("{label} 测试请求失败（模型 {model_name}）"))?;
-    let content = response.text.trim().to_string();
+    let content = response.trim().to_string();
     if content.is_empty() {
         anyhow::bail!("{label}（{model_name}）返回空内容");
     }
@@ -127,187 +103,31 @@ const TEST_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAA
 /// 输入分辨率 ≥256px（高于视觉问答的 10px 下限），64px 会被拒参数。
 const EDIT_TEST_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAIAAAB7GkOtAAAFl0lEQVR42u3VMQ0AAAjAsPk3DR54aVIFe9YUAA9JAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAGAAEgAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAAASABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABACABgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAgAFIAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAAEgAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAYAAAGAAABgCAAQBgAAAYAAAGAIABAGAAABgAAAYAgAEAYAAAGAAABgCAAQBgAAAYAABHCwofO8XPBui2AAAAAElFTkSuQmCC";
 
-/// 按字节上限截断响应预览，回退到最近字符边界：服务端错误响应常含多字节
-/// UTF-8（中文报错说明），固定字节切片落在字符中间会直接 panic，把最需要
-/// 可读诊断的失败路径变成崩溃。
-fn preview_utf8(s: &str, max_bytes: usize) -> &str {
-    if s.len() <= max_bytes {
-        return s;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
-}
-
-/// DashScope 多模态生成端点真实调用测试：与 generate_image / edit_image
-/// 工具完全同构（POST `{base}/api/v1/services/aigc/multimodal-generation/
-/// generation` + Bearer），`with_image` 为 true 时走编辑形态（内嵌测试图）。
-/// 原实现对配置 URL 原样发 GET，而该端点只接受 POST，网关必返 404，测试
-/// 结果与真实链路无关。成功判据为响应携带生成图片 URL（真实跑通一次
-/// 生成，会产生一次模型计费），不下载产物。
-async fn test_dashscope_image_model(
-    label: &str,
+/// 真实生成一次，测试完成后不下载产物。
+async fn test_image_model(
     config: DispatcherModelConfig,
-    with_image: bool,
-    user_default: Option<u64>,
+    edit: bool,
+    timeout: u64,
 ) -> Result<String> {
+    let label = if edit { "图片编辑" } else { "图片生成" };
     test_required_model_config(label, &config)?;
-    let model_name = config.model.trim().to_string();
-    let endpoint = image_api::multimodal_generation_endpoint(&config.url);
-    let content = if with_image {
-        vec![
-            serde_json::json!({ "image": EDIT_TEST_PNG_DATA_URL }),
-            serde_json::json!({ "text": "连通性测试：输出一张纯色图片即可。" }),
-        ]
-    } else {
-        vec![serde_json::json!({ "text": "连通性测试：输出一张纯色背景的极简小图。" })]
-    };
-    // 生成形态与用户侧 curl 请求体一致（仅 prompt_extend）；编辑形态与
-    // 运行时 edit_image 的参数面一致（n=1 + size；运行时未指定尺寸时恒发
-    // "1024*1024"，并非交给服务端缺省）。
-    let parameters = if with_image {
-        serde_json::json!({ "n": 1, "size": "1024*1024" })
-    } else {
-        serde_json::json!({ "prompt_extend": true })
-    };
-    let request_body = serde_json::json!({
-        "model": model_name,
-        "input": { "messages": [ { "role": "user", "content": content } ] },
-        "parameters": parameters
-    });
-    // HTTP 预算与运行时同源（tool_policy::effective_timeout_secs）：未声明 → 用户
-    // 配置默认 → 表默认。用户为慢模型调大默认时，测试不再按表默认提前掐死。
-    let tool = if with_image {
-        "edit_image"
-    } else {
-        "generate_image"
-    };
-    let timeout_secs = effective_timeout_secs(tool, None, user_default);
-    let client = Client::builder()
-        .timeout(std::time::Duration::from_secs(timeout_secs))
-        .build()
-        .context("构建 HTTP 客户端失败")?;
-    let response = client
-        .post(&endpoint)
-        .bearer_auth(config.api_key.trim())
-        .json(&request_body)
-        .send()
-        .await
-        .with_context(|| format!("{label} 测试请求失败（模型 {model_name}，端点 {endpoint}）"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .await
-        .with_context(|| format!("{label}（{model_name}）读取响应体失败（HTTP {status}）"))?;
-    if !status.is_success() {
-        anyhow::bail!(
-            "{label}（{model_name}）测试失败，HTTP {status}，请求地址：{endpoint}，响应：{body}"
-        );
-    }
-    let value: Value = serde_json::from_str(&body).with_context(|| {
-        format!(
-            "{label}（{model_name}）响应解析失败，响应内容：{}",
-            preview_utf8(&body, 500)
+    let (content, parameters) = if edit {
+        (
+            serde_json::json!([{"image":EDIT_TEST_PNG_DATA_URL},{"text":"输出一张纯色图片。"}]),
+            serde_json::json!({"n":1,"size":"1024*1024"}),
         )
-    })?;
-    if !value["output"]["choices"][0]["message"]["content"][0]["image"].is_string() {
-        anyhow::bail!(
-            "{label}（{model_name}）响应中未找到生成图片 URL，响应结构：{}",
-            preview_utf8(&body, 300)
-        );
-    }
-    let (width, height) = (
-        value["usage"]["width"].as_u64(),
-        value["usage"]["height"].as_u64(),
-    );
-    match (width, height) {
-        (Some(width), Some(height)) => Ok(format!(
-            "{label} ok（{model_name}），已生成测试图（{width}x{height}）"
-        )),
-        _ => Ok(format!("{label} ok（{model_name}），已生成测试图")),
-    }
-}
-
-async fn test_embedding_model(config: DispatcherModelConfig) -> Result<String> {
-    test_required_model_config("文本向量模型", &config)?;
-    let model_name = config.model.trim().to_string();
-    let endpoint = embedding_endpoint(&config.url);
-    let response = Client::new()
-        .post(&endpoint)
-        .bearer_auth(config.api_key.trim())
-        .json(&serde_json::json!({
-            "model": config.model.trim(),
-            "input": "ping"
-        }))
-        .send()
-        .await
-        .with_context(|| format!("文本向量模型请求失败（模型 {model_name}，端点 {endpoint}）"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .await
-        .with_context(|| format!("文本向量模型（{model_name}）读取响应体失败（HTTP {status}）"))?;
-    if !status.is_success() {
-        anyhow::bail!("文本向量模型（{model_name}）测试失败，HTTP {status}：{body}");
-    }
-    let value: Value = serde_json::from_str(&body).with_context(|| {
-        format!(
-            "文本向量模型（{model_name}）响应解析失败，响应内容：{}",
-            preview_utf8(&body, 500)
+    } else {
+        (
+            serde_json::json!([{"text":"输出一张纯色图片。"}]),
+            serde_json::json!({"prompt_extend":true}),
         )
-    })?;
-    let dimension = value
-        .get("data")
-        .and_then(Value::as_array)
-        .and_then(|items| items.first())
-        .and_then(|item| item.get("embedding"))
-        .and_then(Value::as_array)
-        .map(Vec::len)
-        .ok_or_else(|| {
-            let preview = preview_utf8(&body, 300);
-            anyhow!(
-                "文本向量模型（{model_name}）响应中未找到 data[0].embedding，响应结构：{preview}"
-            )
-        })?;
-
-    Ok(format!("文本向量模型 ok（{model_name}），维度 {dimension}"))
-}
-
-async fn test_endpoint_reachable_model(
-    label: &str,
-    config: DispatcherModelConfig,
-) -> Result<String> {
-    test_required_model_config(label, &config)?;
-    let model_name = config.model.trim().to_string();
-    let url = config.url.trim().to_string();
-    let response = Client::new()
-        .get(&url)
-        .bearer_auth(config.api_key.trim())
-        .send()
-        .await
-        .with_context(|| format!("{label} 端点连通性测试失败（模型 {model_name}，端点 {url}）"))?;
-    let status = response.status();
-    if status.is_server_error() {
-        let body = response.text().await.with_context(|| {
-            format!("{label}（{model_name}）读取错误响应体失败（HTTP {status}）")
-        })?;
-        anyhow::bail!(
-            "{label}（{model_name}）端点返回 HTTP {status}，请求地址：{url}，响应：{body}"
-        );
-    }
-    if status.is_client_error() {
-        let body = response.text().await.with_context(|| {
-            format!("{label}（{model_name}）读取错误响应体失败（HTTP {status}）")
-        })?;
-        anyhow::bail!(
-            "{label}（{model_name}）端点返回 HTTP {status}（请检查 API Key 和 URL），请求地址：{url}，响应：{body}"
-        );
-    }
-    Ok(format!(
-        "{label} ok（{model_name}），端点 HTTP {status} 可达"
-    ))
+    };
+    let response = image_api::request_image(&config, content, parameters, timeout).await?;
+    let size = response
+        .dimensions
+        .map(|(w, h)| format!("（{w}×{h}）"))
+        .unwrap_or_default();
+    Ok(format!("{label}测试成功，已生成测试图{size}"))
 }
 
 fn test_required_model_config(label: &str, config: &DispatcherModelConfig) -> Result<()> {
@@ -321,36 +141,4 @@ fn test_required_model_config(label: &str, config: &DispatcherModelConfig) -> Re
         anyhow::bail!("{label} 模型名称未配置（请在 Model 中填入具体模型 ID，如 gpt-4o）");
     }
     Ok(())
-}
-
-fn embedding_endpoint(url: &str) -> String {
-    let trimmed = url.trim().trim_end_matches('/');
-    if trimmed.ends_with("/embeddings") {
-        trimmed.to_string()
-    } else if trimmed.ends_with("/v1") {
-        format!("{trimmed}/embeddings")
-    } else {
-        format!("{trimmed}/v1/embeddings")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::embedding_endpoint;
-
-    #[test]
-    fn embedding_endpoint_appends_suffix() {
-        assert_eq!(
-            embedding_endpoint("https://api.example.com"),
-            "https://api.example.com/v1/embeddings"
-        );
-        assert_eq!(
-            embedding_endpoint("https://api.example.com/v1/"),
-            "https://api.example.com/v1/embeddings"
-        );
-        assert_eq!(
-            embedding_endpoint("https://api.example.com/embeddings"),
-            "https://api.example.com/embeddings"
-        );
-    }
 }

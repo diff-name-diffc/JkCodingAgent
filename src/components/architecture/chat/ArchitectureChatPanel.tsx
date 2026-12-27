@@ -1,261 +1,121 @@
-import { useId, useState } from "react";
-import { Bot, Eye, LayoutList, PanelRightClose, Plus, Send, Square } from "lucide-react";
-import { cn } from "../../../lib/cn";
-import { isModelNotConfiguredError } from "../../../lib/run-error-classify";
-import { useUIStore } from "../../../stores/ui-store";
-import { isImeComposing } from "../../../lib/keyboard-bindings";
-import { useAhaSettingsStore } from "../../settings/use-aha-settings";
-import {
-  entriesForCategory,
-  entryLabel,
-  findEnabledEntryForConfig,
-} from "../../settings/providers/model-library";
-import { getPurposeBinding } from "../../settings/providers/provider-registry";
-import { ModelSelector } from "../../chat/model-selector";
+import { useRef } from "react";
+import { Eye, LayoutList, Loader2, PanelRightClose, Plus } from "lucide-react";
+import { MessageComposer } from "../../chat/MessageComposer";
+import { useConversationModel } from "../../chat/model-selector";
 import { KernelMessageList } from "../../kernel-chat/KernelMessageList";
 import { Button } from "../../ui/button";
-import { Textarea } from "../../ui/textarea";
 import { formatAttachmentHint } from "./attachment-context";
-import type { UseArchitectureChatResult } from "./useArchitectureChat";
+import type { useArchitectureChat } from "./useArchitectureChat";
 
-const ARCH_EMPTY_STATE = {
-  title: "描述要绘制的架构",
-  copy: "助手能理解当前画布 —— 可要求绘制、解释或改造架构图，改动会直接落到画布上。",
-  prompts: [
-    "绘制一个分层架构图：网关、核心服务、数据与消息队列",
-    "解释当前画布里的架构，指出单点风险",
-    "把画布中的同步调用改造成事件驱动",
-    "评审当前架构的扩展性，给出改进建议",
-  ],
+const EMPTY = {
+  title: "一起读懂这张图",
+  copy: "附上画板截图或结构快照，让助手分析调用关系、风险和改进方案。",
+  prompts: ["梳理各组件之间的数据流", "找出单点故障和潜在瓶颈", "给出分层和拆分建议"],
 };
 
-function PerceptionToggle({
-  icon,
-  label,
-  active,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={cn(
-        "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-        active
-          ? "border-primary-border bg-primary-soft font-medium text-primary"
-          : "border-border-subtle bg-card text-muted-foreground hover:bg-muted hover:text-foreground",
-      )}
-      onClick={onClick}
-      title={`${label}（${active ? "已开启" : "已关闭"}）`}
-      aria-pressed={active}
-    >
-      <span aria-hidden="true">{icon}</span>
-      <span>{label}</span>
-    </button>
-  );
-}
+const ATTACHMENTS = [
+  { key: "attachScreenshot", label: "截图", Icon: Eye },
+  { key: "attachSnapshot", label: "结构快照", Icon: LayoutList },
+] as const;
 
 export function ArchitectureChatPanel({
   chat,
   canvasShapeCount,
+  onCollapse,
 }: {
-  chat: UseArchitectureChatResult;
+  chat: ReturnType<typeof useArchitectureChat>;
   canvasShapeCount: number;
+  onCollapse: () => void;
 }) {
-  const [input, setInput] = useState("");
-  const inputId = useId();
-  const settingsStore = useAhaSettingsStore();
-  const settings = settingsStore.settings;
-
-  const visionEntries = settings
-    ? entriesForCategory(settings.modelLibrary, "vision", { enabledOnly: true })
-    : [];
-  const visionBinding = settings ? getPurposeBinding(settings, "vision") : null;
-  const defaultEntry = settings
-    ? findEnabledEntryForConfig(settings.modelLibrary, visionBinding)
-    : undefined;
-  const activeEntry =
-    visionEntries.find((entry) => entry.id === chat.prefs.modelLibraryId) ??
-    defaultEntry ??
-    visionEntries[0];
-  const activeEntryId = activeEntry?.id;
-
-  const attachHint = formatAttachmentHint({
-    attachScreenshot: chat.prefs.attachScreenshot,
-    attachSnapshot: chat.prefs.attachSnapshot,
-    shapeCount: canvasShapeCount,
-  });
-
-  const handleSend = () => {
-    const text = input.trim();
-    if (!text || chat.isRunning) return;
-    setInput("");
-    void chat.send(text, activeEntry?.id).then((sent) => {
-      if (!sent) setInput(text);
-    });
-  };
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      if (isImeComposing(event)) return;
-      event.currentTarget.form?.requestSubmit();
-    }
-  };
-
+  const { prefs, running, busy, input, setInput } = chat;
+  const model = useConversationModel("vision");
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const hint = formatAttachmentHint({ ...prefs, shapeCount: canvasShapeCount });
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-sidebar px-3 py-2">
-        <h2 className="m-0 inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-          <Bot className="size-4 text-primary" strokeWidth={1.8} aria-hidden="true" />
-          架构助手
-        </h2>
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
-          <ModelSelector
-            models={visionEntries}
-            activeEntryId={activeEntryId}
-            activeLabel={activeEntry ? entryLabel(activeEntry) : undefined}
-            menuLabel="视觉模型"
-            onSelect={(entryId) => chat.updatePrefs({ modelLibraryId: entryId })}
-            onConfigureModel={() =>
-              useUIStore
-                .getState()
-                .openAppSettings({ tab: "providers", providersCategory: "vision" })
-            }
-            className="max-w-40"
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={chat.newConversation}
-            disabled={chat.isRunning}
-            title="新对话"
-            aria-label="新建架构助手对话"
-          >
-            <Plus aria-hidden="true" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => chat.updatePrefs({ collapsed: true })}
-            title="折叠面板"
-            aria-label="折叠架构助手面板"
-          >
-            <PanelRightClose aria-hidden="true" />
-          </Button>
-        </div>
+    <>
+      <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle px-3 py-1.5">
+        <h2 className="grow text-sm font-semibold">架构助手</h2>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={chat.newConversation}
+          disabled={running || busy || !prefs.sessionId}
+          title="新建对话"
+          aria-label="新建架构助手对话"
+        >
+          <Plus />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onCollapse}
+          title="收起架构助手"
+          aria-label="收起架构助手"
+        >
+          <PanelRightClose />
+        </Button>
       </header>
-
-      <div
-        className="flex shrink-0 flex-wrap items-center gap-1.5 px-3 py-2"
-        role="group"
-        aria-label="画布上下文附件"
-      >
-        <PerceptionToggle
-          icon={<Eye className="size-icon-xs" strokeWidth={2} />}
-          label="附截图"
-          active={chat.prefs.attachScreenshot}
-          onClick={() => chat.updatePrefs({ attachScreenshot: !chat.prefs.attachScreenshot })}
-        />
-        <PerceptionToggle
-          icon={<LayoutList className="size-icon-xs" strokeWidth={2} />}
-          label="附快照"
-          active={chat.prefs.attachSnapshot}
-          onClick={() => chat.updatePrefs({ attachSnapshot: !chat.prefs.attachSnapshot })}
-        />
-      </div>
-
-      {attachHint && (
-        <p
-          className="mx-3 mb-2 rounded-md bg-muted/60 px-2.5 py-1.5 text-2xs leading-4 text-muted-foreground"
-          role="status"
-        >
-          {attachHint}
-        </p>
-      )}
-
       <KernelMessageList
-        threadId={chat.sessionId}
-        onPickPrompt={(prompt) => setInput(prompt)}
-        emptyState={ARCH_EMPTY_STATE}
-        modelLibraryId={activeEntry?.id}
-        className="min-w-0 px-2"
+        threadId={prefs.sessionId}
+        onPickPrompt={(prompt) => {
+          if (busy) return;
+          setInput(input ? input + "\n" + prompt : prompt);
+          inputRef.current?.focus();
+        }}
+        emptyState={EMPTY}
+        modelLibraryId={model.activeEntryId}
       />
-
-      {chat.sendError && (
-        <div
-          className="mx-3 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-xs leading-5 text-destructive"
-          role="alert"
-        >
-          <span className="min-w-0 flex-1 break-words">{chat.sendError}</span>
-          {isModelNotConfiguredError(chat.sendError) && (
+      <MessageComposer
+        threadId={prefs.sessionId}
+        model={model}
+        running={running}
+        input={{
+          ref: inputRef,
+          value: input,
+          onChange: (event) => setInput(event.target.value),
+          readOnly: busy,
+          placeholder: "向助手提问，Shift + Enter 换行",
+        }}
+        onSubmit={() => chat.send(input.trim(), model.activeEntryId)}
+        canSubmit={!!input.trim() && !busy}
+      >
+        {chat.error && (
+          <p
+            role="alert"
+            className="chat-scroll max-h-24 overflow-auto break-words p-2 text-xs text-destructive"
+          >
+            {chat.error}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="随消息附加">
+          {ATTACHMENTS.map(({ key, label, Icon }) => (
             <Button
-              type="button"
-              variant="outline"
+              key={key}
+              variant={prefs[key] ? "secondary" : "ghost"}
               size="sm"
-              className="h-6 text-2xs"
-              onClick={() =>
-                useUIStore
-                  .getState()
-                  .openAppSettings({ tab: "providers", providersCategory: "vision" })
-              }
+              aria-pressed={prefs[key]}
+              disabled={busy}
+              onClick={() => chat.updatePrefs({ [key]: !prefs[key] })}
+              className="gap-1.5 aria-pressed:bg-primary-subtle aria-pressed:text-primary"
             >
-              配置模型
+              <Icon />
+              {label}
             </Button>
+          ))}
+          {busy && (
+            <Loader2
+              role="status"
+              aria-label="正在处理"
+              className="size-icon-sm motion-safe:animate-spin"
+            />
           )}
         </div>
-      )}
-
-      <form
-        className="flex shrink-0 items-end gap-2 border-t border-border-subtle bg-card p-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          handleSend();
-        }}
-      >
-        <label htmlFor={inputId} className="sr-only">
-          架构绘制指令
-        </label>
-        <Textarea
-          id={inputId}
-          rows={2}
-          value={input}
-          placeholder="描述要绘制的架构图…（Enter 发送）"
-          onChange={(event) => setInput(event.target.value)}
-          onKeyDown={handleKeyDown}
-          className="min-h-14 max-h-32 resize-none text-xs leading-5"
-        />
-        {chat.isRunning ? (
-          <Button
-            type="button"
-            variant="destructive"
-            size="icon"
-            className="size-9 shrink-0 rounded-lg"
-            onClick={() => void chat.stop()}
-            title="停止本轮"
-            aria-label="停止本轮架构生成"
-          >
-            <Square className="size-3.5" fill="currentColor" aria-hidden="true" />
-          </Button>
-        ) : (
-          <Button
-            type="submit"
-            size="icon"
-            className="size-9 shrink-0 rounded-lg"
-            disabled={!input.trim()}
-            title="发送（Enter）"
-            aria-label="发送架构指令"
-          >
-            <Send className="size-3.5" aria-hidden="true" />
-          </Button>
+        {hint && (
+          <p role="status" className="px-2 pt-1 text-2xs leading-4 text-muted-foreground">
+            {hint}
+          </p>
         )}
-      </form>
-    </div>
+      </MessageComposer>
+    </>
   );
 }

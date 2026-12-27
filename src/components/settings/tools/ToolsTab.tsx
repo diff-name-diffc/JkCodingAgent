@@ -1,20 +1,11 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
-import {
-  FileSearch,
-  Globe,
-  Image,
-  Plug,
-  RefreshCw,
-  Search,
-  Server,
-  SquareTerminal,
-  X,
-} from "lucide-react";
-import type { AgentContext, AgentToolInfo, McpStatus } from "../../../types";
-import { isMcpToolName } from "../../../lib/mcp-category-tools";
-import { Input } from "../../ui/input";
+import { useCallback, useId, useMemo, useState } from "react";
+import { useToolCatalog } from "../../../hooks/use-tool-catalog";
+import { useMcpStatus } from "../../../hooks/use-mcp-status";
+import { useDebouncedValue } from "../../../hooks/use-debounced-value";
+import { FileSearch, Globe, Image, Plug, RefreshCw, Server, SquareTerminal, X } from "lucide-react";
+import type { AgentContext, AgentToolInfo } from "../../../types";
+import { extractMcpToolNames, missingMcpTools } from "../../../lib/mcp-category-tools";
+import { SearchField } from "../../ui/search-field";
 import { Switch } from "../../ui/switch";
 import { Button } from "../../ui/button";
 import { EmptyState } from "../../ui/empty-state";
@@ -30,7 +21,6 @@ const ICONS = {
   media: Image,
   browser: Globe,
 };
-const MCP_KEY = ["tools", "global-mcp"] as const;
 const EMPTY_TOOLS: AgentToolInfo[] = [];
 
 export function ToolsTab({
@@ -43,42 +33,16 @@ export function ToolsTab({
   onChange: (next: string[]) => void;
 }) {
   const isChat = context === "chat";
-  const client = useQueryClient();
   const [input, setInput] = useState("");
-  const [query, setQuery] = useState("");
+  const query = useDebouncedValue(input.trim().toLowerCase());
   const [enabledOnly, setEnabledOnly] = useState(false);
   const enabledId = useId();
-  useEffect(() => {
-    const timer = setTimeout(() => setQuery(input.trim().toLowerCase()), 200);
-    return () => clearTimeout(timer);
-  }, [input]);
-
-  const tools = useQuery({
-    queryKey: ["agent-tools", context],
-    queryFn: () => invoke<AgentToolInfo[]>("aha_list_agent_tools", { context }),
-  });
-  const mcp = useQuery({
-    queryKey: MCP_KEY,
-    queryFn: () => invoke<McpStatus>("mcp_status"),
-    enabled: isChat,
-    staleTime: 0,
-    retry: false,
-  });
-  const busy = tools.isFetching || (isChat && mcp.isFetching);
+  const tools = useToolCatalog();
+  const mcp = useMcpStatus(isChat);
+  const busy = tools.isFetching || (isChat && mcp.checking);
   function refresh() {
     void tools.refetch();
-    // 自动加载复用宿主缓存，手动刷新必须重新探活。错误通过同一 query 展示。
-    if (isChat)
-      void client
-        .fetchQuery({
-          queryKey: MCP_KEY,
-          staleTime: 0,
-          retry: false,
-          queryFn: () => invoke<McpStatus>("mcp_status", { forceRefresh: true }),
-        })
-        .catch(() => {
-          /* useQuery.error 负责展示 */
-        });
+    if (isChat) void mcp.refresh();
   }
 
   const catalog = tools.data ?? EMPTY_TOOLS;
@@ -97,7 +61,7 @@ export function ToolsTab({
     [active, allowedTools, onChange],
   );
   const hasFilters = Boolean(query) || enabledOnly;
-  const selected = useMemo(() => new Set(allowedTools.filter(isMcpToolName)), [allowedTools]);
+  const selected = useMemo(() => extractMcpToolNames(allowedTools), [allowedTools]);
   const toggleMcp = useCallback(
     (name: string) => {
       onChange(
@@ -106,11 +70,11 @@ export function ToolsTab({
     },
     [allowedTools, onChange, selected],
   );
-  const servers = mcp.data?.servers ?? [];
-  const known = new Set(servers.flatMap((server) => server.tools.map((tool) => tool.exposedName)));
-  const unavailable = [...selected].filter((name) => !known.has(name));
-  const mcpError = mcp.error || mcp.data?.configError;
+  const servers = mcp.status?.servers ?? [];
+  const unavailable = missingMcpTools(servers, selected);
+  const mcpError = mcp.error || mcp.status?.configError;
   const matchingServers = servers
+    .filter((s) => s.enabled && s.state === "healthy")
     .map((server) => ({
       server,
       visible: server.tools.filter(
@@ -126,19 +90,12 @@ export function ToolsTab({
   return (
     <div className="@container space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-0 grow basis-56">
-          <Search
-            className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden
-          />
-          <Input
-            type="search"
+        <div className="min-w-0 grow basis-56">
+          <SearchField
             value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="搜索分组、工具或描述"
+            onChange={setInput}
             aria-label="搜索工具"
-            className="ps-9 text-xs"
-            spellCheck={false}
+            placeholder="搜索分组、工具或描述"
           />
         </div>
         <div className="flex items-center gap-2">
@@ -147,14 +104,9 @@ export function ToolsTab({
             仅看已启用
           </label>
         </div>
-        <Button
-          variant="outline"
-          className="ms-auto h-control-lg text-xs"
-          onClick={refresh}
-          disabled={busy}
-        >
+        <Button variant="outline" className="ms-auto text-xs" onClick={refresh} disabled={busy}>
           <RefreshCw
-            className={busy ? "animate-spin motion-reduce:animate-none" : ""}
+            className={busy ? "motion-safe:animate-spin motion-reduce:animate-none" : ""}
             aria-hidden
           />
           刷新工具
@@ -253,7 +205,7 @@ export function ToolsTab({
         >
           {mcpError ? (
             <LoadError message={`MCP 清单加载失败：${String(mcpError)}`} retry={refresh} />
-          ) : mcp.isLoading ? (
+          ) : mcp.loading ? (
             <p role="status" className="text-xs text-muted-foreground">
               正在检查服务器…
             </p>

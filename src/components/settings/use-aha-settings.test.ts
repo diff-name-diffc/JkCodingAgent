@@ -10,9 +10,6 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("../Toast", () => ({ toast: { error: mocks.toastError } }));
-vi.mock("../../lib/query-client", () => ({
-  queryClient: { invalidateQueries: vi.fn().mockResolvedValue(undefined) },
-}));
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useSyncExternalStore: (
@@ -25,7 +22,7 @@ vi.mock("react", async (importOriginal) => ({
   },
 }));
 
-const initialSettings = { theme: "system" } as AhaSettingsV2;
+const initialSettings = { toolTimeouts: {} } as AhaSettingsV2;
 const initialCategory: ChatCategoryAgentConfig = {
   categoryId: "category-a",
   categoryName: "工程",
@@ -79,7 +76,7 @@ async function loadStore(
     }
   });
   // useSyncExternalStore 已替换为测试订阅器，直接连接模块级保存管线。
-  const { useAhaSettingsStore: connectStore } = await import("./use-aha-settings");
+  const { useAhaSettings: connectStore } = await import("./use-aha-settings");
   connectStore();
   unsubscribe = mocks.subscribe!(() => {});
   await vi.advanceTimersByTimeAsync(0);
@@ -89,7 +86,7 @@ async function loadStore(
 describe("分类工程目录自动保存", () => {
   it("读取失败不允许写入空设置，原地重试恢复完整配置", async () => {
     mocks.invoke.mockRejectedValueOnce(new Error("无法读库")).mockResolvedValueOnce([]);
-    const { useAhaSettingsStore: connectStore } = await import("./use-aha-settings");
+    const { useAhaSettings: connectStore } = await import("./use-aha-settings");
     connectStore();
     unsubscribe = mocks.subscribe!(() => {});
     await vi.advanceTimersByTimeAsync(0);
@@ -237,7 +234,7 @@ describe("分类工程目录自动保存", () => {
     const read = await loadStore(async (configs) => configs);
     const first = deferred<AhaSettingsV2>();
     mocks.invoke.mockReturnValueOnce(first.promise);
-    read().updateSettings((prev) => ({ ...prev, theme: "dark" }));
+    read().updateSettings((prev) => ({ ...prev, toolTimeouts: { generateImageSecs: 90 } }));
     const saving = read().flush();
     await vi.advanceTimersByTimeAsync(0);
     const { saveAhaSettingsUpdate } = await import("./use-aha-settings");
@@ -251,13 +248,13 @@ describe("分类工程目录自动保存", () => {
       },
     }));
     await vi.advanceTimersByTimeAsync(0);
-    first.resolve({ ...initialSettings, theme: "dark" });
+    first.resolve({ ...initialSettings, toolTimeouts: { generateImageSecs: 90 } });
     expect(await saving).toBe(true);
     expect(await switched).toMatchObject({
-      theme: "dark",
+      toolTimeouts: { generateImageSecs: 90 },
       chat: { chatModelConfigs: [{ libraryId: "new" }] },
     });
-    read().updateSettings((prev) => ({ ...prev, theme: "light" }));
+    read().updateSettings((prev) => ({ ...prev, toolTimeouts: { generateImageSecs: 120 } }));
     await read().flush();
     expect(read().settings?.chat.chatModelConfigs[0].libraryId).toBe("new");
     expect(

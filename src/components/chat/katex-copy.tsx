@@ -1,3 +1,5 @@
+import { copyTextToClipboard } from "../../lib/clipboard-fallback";
+import { toast } from "../Toast";
 import { useCallback, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { Copy } from "lucide-react";
@@ -36,15 +38,12 @@ function flashCopied(element: HTMLElement) {
 }
 
 function copyKatexTex({ tex, element }: KatexTarget) {
-  navigator.clipboard
-    .writeText(tex)
+  void copyTextToClipboard(tex)
     .then(() => flashCopied(element))
-    .catch(() => {
-      // Clipboard denial leaves native text selection available.
-    });
+    .catch((error) => toast.error("复制公式失败：" + String(error)));
 }
 
-export interface KatexCopyContainerProps {
+interface KatexCopyContainerProps {
   onClick: (event: ReactMouseEvent<HTMLElement>) => void;
   onContextMenu: (event: ReactMouseEvent<HTMLElement>) => void;
   onMouseOver: (event: ReactMouseEvent<HTMLElement>) => void;

@@ -4,31 +4,17 @@ use serde_json::Value;
 
 use crate::agent::tool_error::ToolError;
 use crate::agent::tools_core::{BusinessToolDeps, ToolOutput};
-use crate::shared::path::resolve_path;
 use crate::ssh_tool::sync::{SyncDirectory, SyncResult};
 use crate::ssh_tool::SshAuditRecord;
 
-pub(crate) async fn run(deps: &BusinessToolDeps, args: &Value) -> Result<ToolOutput, ToolError> {
-    let mut request: SyncDirectory = serde_json::from_value(args.clone())
+pub(crate) async fn run(deps: &BusinessToolDeps, args: Value) -> Result<ToolOutput, ToolError> {
+    let request: SyncDirectory = serde_json::from_value(args)
         .map_err(|e| ToolError::new(format!("错误：sync_directory 参数无效：{e}")))?;
     request
         .validate()
         .map_err(|e| ToolError::new(format!("错误：{e}")))?;
 
-    let workspace = deps.session_root.clone();
-    let extra = deps.extra_allowed_dirs.clone();
-    let raw_source = request.source.clone();
-    let source =
-        tokio::task::spawn_blocking(move || resolve_path(&workspace, true, &extra, &raw_source))
-            .await
-            .map_err(|e| ToolError::new(format!("错误：解析源目录任务失败：{e}")))?
-            .map_err(ToolError::new)?;
-    let source_str = source
-        .to_str()
-        .ok_or_else(|| ToolError::new("错误：源目录路径包含非 UTF-8 字符"))?
-        .to_string();
-    request.source = source_str;
-
+    let source = std::path::PathBuf::from(&request.source);
     let server = deps
         .ssh_manager
         .server_config_async(request.ssh_profile.clone())

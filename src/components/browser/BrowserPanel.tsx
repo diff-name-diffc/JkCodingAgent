@@ -3,21 +3,18 @@ import { BrowserAddressBar } from "./BrowserAddressBar";
 import { BrowserLogPane } from "./BrowserLogPane";
 import { BrowserPanelHeader } from "./BrowserPanelHeader";
 import { BrowserStage } from "./BrowserStage";
-import { useBrowserPanelCommands } from "./useBrowserPanelCommands";
-import { useBrowserPanelSession } from "./useBrowserPanelSession";
+import { useBrowserPanel } from "./use-browser-panel";
 
 const BROWSER_STATE_LABELS: Record<string, string> = {
   closed: "未启动",
+  page_closed: "页面已关闭",
   starting: "启动中",
   ready: "就绪",
   stopping: "正在停止",
 };
 
-export interface BrowserPanelProps {
+interface BrowserPanelProps {
   sessionId: string | null;
-  projectPath?: string;
-  /** 右面板宿主传入的像素宽；主区标签宿主缺省（面板铺满容器）。 */
-  width?: number;
   active: boolean;
   expanded?: boolean;
   onToggleExpanded?: () => void;
@@ -27,19 +24,14 @@ export interface BrowserPanelProps {
 /** 会话绑定的内嵌浏览器面板：会话态、命令动作与展示组件的组装壳。 */
 export function BrowserPanel({
   sessionId,
-  projectPath,
-  width,
   active,
   expanded = false,
   onToggleExpanded,
   onClose,
 }: BrowserPanelProps) {
   const containerRef = useRef<HTMLElement>(null);
-  const session = useBrowserPanelSession(sessionId, active, containerRef);
-  const commands = useBrowserPanelCommands({ sessionId, projectPath, session });
-
-  const { status, logs, error, canvasRef } = session;
-  const { busy, stopping } = commands;
+  const commands = useBrowserPanel(sessionId, active, containerRef);
+  const { status, logs, error, canvasRef, busy, stopping } = commands;
 
   const state = status?.state ?? "closed";
   const connected = state !== "closed" && state !== "page_closed";
@@ -57,7 +49,6 @@ export function BrowserPanel({
       ref={containerRef}
       aria-label="内置浏览器"
       className="flex h-full w-full min-h-0 flex-col overflow-hidden bg-background"
-      style={width != null ? { width } : undefined}
     >
       <BrowserPanelHeader
         statusText={statusText}
@@ -66,11 +57,11 @@ export function BrowserPanel({
         stopping={stopping}
         hasSession={Boolean(sessionId)}
         canOpenCurrentUrl={canOpenCurrentUrl}
-        onGoBack={() => void commands.goBack()}
-        onStart={() => void commands.startBrowser()}
-        onStop={() => void commands.stopBrowser()}
-        onImportProfile={() => void commands.importChromeProfile()}
-        onOpenExternal={() => void commands.openCurrentUrl()}
+        onGoBack={commands.goBack}
+        onStart={commands.startBrowser}
+        onStop={commands.stopBrowser}
+        onImportProfile={commands.importChromeProfile}
+        onOpenExternal={commands.openCurrentUrl}
         expanded={expanded}
         onToggleExpanded={onToggleExpanded}
         onClose={onClose}
@@ -80,8 +71,8 @@ export function BrowserPanel({
         connected={connected}
         busy={busy || stopping}
         hasSession={Boolean(sessionId)}
-        onReload={() => void commands.reloadPage()}
-        onNavigate={(url) => void commands.navigateTo(url)}
+        onReload={commands.reloadPage}
+        onNavigate={commands.navigateTo}
       />
       <BrowserStage
         canvasRef={canvasRef}
@@ -89,8 +80,8 @@ export function BrowserPanel({
         hasSession={Boolean(sessionId)}
         connected={connected}
         pageClosed={pageClosed}
-        onCanvasClick={(event) => void commands.handleCanvasClick(event)}
-        onStart={() => void commands.startBrowser()}
+        onCanvasClick={commands.handleCanvasClick}
+        onStart={commands.startBrowser}
       />
       <BrowserLogPane error={error} logs={logs} />
     </aside>

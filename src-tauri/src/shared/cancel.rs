@@ -1,11 +1,6 @@
 //! watch 通道取消信号的共享原语：等待与判定的唯一实现。
 //!
-//! 历史上集成域有五份语义互斥的本地副本（ssh 命令、ssh 同步、MCP 调用、
-//! Python 运行器、聊天图片），其中「sender 掉线是否视为取消」各说各话。
-//! 本模块把等待收敛为单一实现，并把「掉线」显式暴露为独立终态
-//! （[`CancelWaitOutcome::SourceDropped`]），由调用点声明各自的策略：
-//! - 掉线=取消：直接使用 [`wait_for_cancel`] 的终态或
-//!   [`cancel_requested_or_dropped`] 的即时判定；
+//! - 掉线即取消时使用 [`wait_for_cancel`]。
 //! - 掉线=不取消（发送方任务结束不等于要求取消）：使用
 //!   [`wait_for_explicit_cancel`]，掉线后转入挂起，等价于无取消源。
 
@@ -45,11 +40,6 @@ pub(crate) async fn wait_for_explicit_cancel(cancel: Option<watch::Receiver<bool
     if let CancelWaitOutcome::SourceDropped = wait_for_cancel(cancel).await {
         std::future::pending::<()>().await;
     }
-}
-
-/// 同步判定（掉线=取消策略的即时探测）：信号已置位，或取消源已掉线。
-pub(crate) fn cancel_requested_or_dropped(cancel: Option<&watch::Receiver<bool>>) -> bool {
-    cancel.is_some_and(|rx| *rx.borrow() || rx.has_changed().is_err())
 }
 
 #[cfg(test)]
@@ -121,16 +111,5 @@ mod tests {
         )
         .await
         .expect("explicit cancel resolves on true");
-    }
-
-    #[test]
-    fn sync_predicate_covers_set_and_dropped() {
-        assert!(!cancel_requested_or_dropped(None));
-        let (tx, rx) = channel(false);
-        assert!(!cancel_requested_or_dropped(Some(&rx)));
-        tx.send(true).unwrap();
-        assert!(cancel_requested_or_dropped(Some(&rx)));
-        drop(tx);
-        assert!(cancel_requested_or_dropped(Some(&rx)));
     }
 }

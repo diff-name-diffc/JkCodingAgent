@@ -1,3 +1,4 @@
+import { Switch } from "../../ui/switch";
 import { memo, useState } from "react";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 import { cn } from "../../../lib/cn";
@@ -19,13 +20,7 @@ export const ToolOptionRow = memo(function ToolOptionRow({
 }: ToolRowProps) {
   return (
     <label className="flex cursor-pointer items-start gap-3 px-3 py-2.5 hover:bg-muted/50 focus-within:bg-muted/50">
-      <input
-        type="checkbox"
-        className="mt-0.5 size-4 shrink-0"
-        aria-label={name}
-        checked={checked}
-        onChange={() => onToggle(name)}
-      />
+      <Switch checked={checked} aria-label={name} onCheckedChange={() => onToggle(name)} />
       <span className="flex min-w-0 flex-col gap-1">
         <code
           className={cn(
@@ -101,7 +96,7 @@ export function ToolList({
           </Badge>
           <ChevronRight
             className={cn(
-              "size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+              "size-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform motion-reduce:transition-none",
               open && "rotate-90",
             )}
             aria-hidden

@@ -1,6 +1,6 @@
 /**
  * 主区编辑 pane 标签纯 reducer：文件、Git diff 与浏览器预览统一为同一标签体系，
- * 关闭/回退语义集中在此便于单测。组件侧（useProjectPanels）只做状态持有与副作用编排。
+ * 关闭/回退语义集中在此便于单测。组件侧（useEditorTabs）只做状态持有与副作用编排。
  */
 
 /** Git diff 标签判别（文件/提交/提交内文件三种）。 */
@@ -15,9 +15,6 @@ export type EditorTab =
       kind: "file";
       path: string;
       name: string;
-      /** 该文件的授权根（多根场景如普通聊天「分类文件」面板）；缺省用
-       * 外层传入的 projectPath，项目页行为不变。 */
-      root?: string;
     }
   | { id: string; kind: "diff"; diff: OpenDiff }
   /** 浏览器预览：工作区单例，内容跟随活动会话（与旧右面板语义一致）。 */
@@ -26,7 +23,7 @@ export type EditorTab =
 /** 浏览器标签固定 id（工作区单例）。 */
 export const BROWSER_TAB_ID = "browser";
 
-export interface EditorTabsState {
+interface EditorTabsState {
   tabs: EditorTab[];
   activeTabId: string | null;
 }
@@ -44,20 +41,13 @@ export function diffTabId(diff: OpenDiff): string {
   return `diff:commit:${diff.hash}`;
 }
 
-/** 打开/激活文件标签（已存在则仅激活）。root 为该文件的授权根（可选）。 */
-export function openFileTab(
-  state: EditorTabsState,
-  path: string,
-  name: string,
-  root?: string,
-): EditorTabsState {
+/** 打开/激活文件标签（已存在则仅激活）。 */
+export function openFileTab(state: EditorTabsState, path: string, name: string): EditorTabsState {
   const id = fileTabId(path);
   const existing = state.tabs.find((tab) => tab.id === id);
   const tabs = existing
-    ? state.tabs.map((tab) =>
-        tab.id === id && tab.kind === "file" ? { ...tab, name, root: root ?? tab.root } : tab,
-      )
-    : [...state.tabs, { id, kind: "file" as const, path, name, root }];
+    ? state.tabs.map((tab) => (tab.id === id && tab.kind === "file" ? { ...tab, name } : tab))
+    : [...state.tabs, { id, kind: "file" as const, path, name }];
   return { tabs, activeTabId: id };
 }
 
@@ -94,7 +84,7 @@ export function selectTab(state: EditorTabsState, tabId: string): EditorTabsStat
 
 /**
  * 关闭标签：活动标签关闭后回退到相邻标签（优先右侧邻居，越界取末位），
- * 与既有 useProjectPanels 回退策略一致。
+ * 与既有 useEditorTabs 回退策略一致。
  */
 export function closeTab(state: EditorTabsState, tabId: string): EditorTabsState {
   const index = state.tabs.findIndex((tab) => tab.id === tabId);

@@ -1,3 +1,4 @@
+import { projectKernelRenderEntries } from "./step-projection";
 import { describe, expect, it } from "vitest";
 import type { KernelTurnItem } from "../types/kernel";
 import { createKernelChatState, type KernelChatState } from "./chat-types";
@@ -7,7 +8,7 @@ import {
   beginKernelStream,
   markKernelStreamEnded,
 } from "./chat-reducer";
-import { groupKernelRenderEntries, loadKernelTurnItems } from "./chat-load";
+import { loadKernelTurnItems } from "./chat-load";
 
 function emit(state: KernelChatState, kind: string, data: Record<string, unknown>) {
   return applyKernelThreadEvent(state, {
@@ -104,7 +105,7 @@ describe("直播与历史回放的一致性", () => {
         turnSummary: { turnId: "turn", status, failedToolCalls: 0, message: "回合终止原因" },
       },
     ]);
-    expect(groupKernelRenderEntries(replay.blocks)).toMatchObject([
+    expect(projectKernelRenderEntries(replay.blocks)).toMatchObject([
       { kind: "block", block: { type: "notice", level, message: "回合终止原因" } },
     ]);
   });
@@ -209,6 +210,42 @@ describe("直播与历史回放的一致性", () => {
     ]);
     expect(replay.blocks).toMatchObject([{ type: "user", text, images }]);
   });
+
+  it("冷启动回放与实时消息都能从当前会话的完整尾注恢复附图", () => {
+    const raw =
+      "检查截图\n\n[附加图片路径]\n- 附图文件：/Users/a b/.jkcodingagent/chat-images/th/12345678.png\n- 附图文件：/Users/a b/.jkcodingagent/chat-images/th/87654321.jpg";
+    const expected = [
+      {
+        type: "user",
+        text: "检查截图",
+        images: ["chat-image://12345678", "chat-image://87654321"],
+      },
+    ];
+    const initial = createKernelChatState("th");
+    const replay = loadKernelTurnItems(initial, [
+      {
+        id: "msg",
+        turnId: "t",
+        timestamp: null,
+        userMessage: { origin: null, content: [{ inputText: raw }] },
+      },
+    ]);
+    expect(replay.blocks).toMatchObject(expected);
+    const live = emit(beginKernelStream(initial), "userMessage", { message: raw });
+    expect(emit(live, "userMessage", { message: raw }).blocks).toMatchObject(expected);
+    expect(
+      emit(live, "userMessage", { message: raw.replace("12345678", "12345679") }).blocks,
+    ).toHaveLength(2);
+  });
+
+  it.each(["other/12345678.png", "th/invalid.png", "th/12345678.png\n后续正文"])(
+    "混入其他会话或非图片行时保留完整用户原文 %s",
+    (suffix) => {
+      const message = `检查截图\n\n[附加图片路径]\n- 附图文件：/Users/a/.jkcodingagent/chat-images/th/87654321.jpg\n- 附图文件：/Users/a/.jkcodingagent/chat-images/${suffix}`;
+      const live = emit(beginKernelStream(createKernelChatState("th")), "userMessage", { message });
+      expect(live.blocks).toMatchObject([{ type: "user", text: message, images: [] }]);
+    },
+  );
 
   it("回合取消时不会留有执行中工具、子智能体或可交互审批", () => {
     let state = beginKernelStream(createKernelChatState("th"));

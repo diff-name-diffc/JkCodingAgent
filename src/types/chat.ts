@@ -1,19 +1,3 @@
-import type { ThemePreference } from "../lib/theme";
-
-export interface ImageSegment {
-  id: string;
-  type: "image";
-  /** 唯一寻址：chat-image://{imageId}。文件路径是后端 chat_images 索引的
-   * 内部细节，不再进入消息载荷。 */
-  imageId: string;
-  alt?: string;
-  width?: number;
-  height?: number;
-  mimeType?: string;
-  source: "user_paste" | "tool_generate" | "file_attach";
-  generationPrompt?: string;
-}
-
 export interface DispatcherModelConfig {
   url: string;
   apiKey: string;
@@ -34,11 +18,11 @@ export interface AgentToolInfo {
   group: AgentToolGroup;
   name: string;
   description: string;
+  timeout?: { min: number; max: number; defaultSecs: number };
 }
 
-export interface AhaContextConfig {
+interface AhaContextConfig {
   chatModelConfigs: DispatcherModelConfig[];
-  summaryModelConfigs: DispatcherModelConfig[];
   allowedTools: string[];
 }
 
@@ -53,42 +37,16 @@ export interface ChatCategoryAgentConfig {
   updatedAt: string;
 }
 
-/** 「分类文件」面板的工程目录条目（chat_workspace_overview）：逐条校验回报。 */
-export interface ChatWorkspaceProjectDir {
-  /** 设置中心写入的原始路径串。 */
-  raw: string;
-  /** 校验通过后的 canonical 绝对路径；失效为 null。 */
-  canonical: string | null;
-  /** 失效原因（canonical 为 null 时非空）。 */
-  error: string | null;
-}
-
-/** 「分类文件」面板的目录总览（chat_workspace_overview）。 */
-export interface ChatWorkspaceOverview {
-  /** 会话临时目录绝对路径（目录可能尚未创建）；未传会话时为 null。 */
-  sessionDir: string | null;
-  sessionDirExists: boolean;
-  projectDirs: ChatWorkspaceProjectDir[];
-}
-
-export interface AhaSharedModels {
+interface AhaSharedModels {
   visionModelConfigs: DispatcherModelConfig[];
   imageModelConfigs: DispatcherModelConfig[];
   imageEditModelConfigs: DispatcherModelConfig[];
-  asrModelConfigs: DispatcherModelConfig[];
-  ttsModelConfigs: DispatcherModelConfig[];
-  embeddingModelConfigs: DispatcherModelConfig[];
 }
 
 /** 模型库分类：按模型调用方式划分，「模型服务」页按此分标签管理。 */
-export type ModelCategory = "text" | "vision" | "image" | "imageEdit" | "asr" | "tts" | "embedding";
+export type ModelCategory = "text" | "vision" | "image" | "imageEdit";
 
-/**
- * 打开设置弹窗的深链参数：「配置模型」等入口可携带目标分类，落到「模型服务」页
- * 对应标签。无参调用打开默认页。
- */
-/** 分类模型库条目：每个条目独立持有 url/apiKey/model 与容量（maxTokens/contextWindow），
- * 供「模型用途」页按分类引用——容量与凭据一样以库条目为唯一权威源。 */
+/** 用途引用模型库条目。凭据与容量仅在条目中保存。 */
 export interface ModelLibraryEntry {
   id: string;
   category: ModelCategory;
@@ -107,13 +65,11 @@ export interface ModelLibraryEntry {
 
 export interface AhaSettingsV2 {
   shared: AhaSharedModels;
-  project: AhaContextConfig;
+  project: AhaContextConfig & { summaryModelConfigs: DispatcherModelConfig[] };
   chat: AhaContextConfig;
   modelLibrary: ModelLibraryEntry[];
   /** 图片业务工具的用户默认超时；权威源为后端（db/settings.rs 手工同步，越界键归一化时剥离）。 */
   toolTimeouts?: ToolTimeoutSettings;
-  /** 外观主题偏好；权威源为后端 aha_get/save_settings_v2。 */
-  theme?: ThemePreference;
 }
 
 /** 图片业务工具的用户默认超时（秒）：未配置回退业务工具默认（与 db/settings.rs 同步）。 */
@@ -123,7 +79,7 @@ export interface ToolTimeoutSettings {
   fetchImageSecs?: number;
 }
 
-export type PythonCodeRunStatus = "running" | "done" | "failed" | "stopped";
+type PythonCodeRunStatus = "running" | "done" | "failed" | "stopped";
 
 export interface PythonCodeRunRecord {
   runId: string;
@@ -184,22 +140,6 @@ export interface ChatSession {
   isRunning?: boolean;
 }
 
-export interface ProjectSession {
-  id: string;
-  projectId: string;
-  title: string;
-  createdAt: string;
-  updatedAt: string;
-  isRunning?: boolean;
-}
-
-export interface SessionPage<T> {
-  items: T[];
-  total: number;
-  hasMore: boolean;
-  nextCursor?: string | null;
-}
-
 export interface ChatCategory {
   id: string;
   name: string;
@@ -208,13 +148,5 @@ export interface ChatCategory {
   sortOrder: number;
   sessionCount: number;
   createdAt: string;
-  updatedAt: string;
-}
-
-export interface SessionSearchResult {
-  sessionId: string;
-  sessionTitle: string;
-  sessionKind: "chat" | "project";
-  category: string;
   updatedAt: string;
 }

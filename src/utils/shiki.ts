@@ -1,13 +1,4 @@
-import type { ThemeRegistration, TokensResult } from "shiki";
-
-interface ShikiHighlighter {
-  codeToTokens: (
-    code: string,
-    options: { lang: string; themes: { light: string; dark: string } },
-  ) => TokensResult;
-  loadLanguage: (language: unknown) => Promise<void>;
-  getLoadedLanguages: () => string[];
-}
+import type { HighlighterCore, LanguageInput, ThemeRegistration, TokensResult } from "shiki";
 
 const LANGUAGE_ALIASES: Record<string, string> = {
   shell: "bash",
@@ -15,11 +6,6 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   zsh: "bash",
   console: "bash",
   env: "bash",
-  ts: "ts",
-  tsx: "tsx",
-  js: "js",
-  jsx: "jsx",
-  md: "md",
   markdown: "md",
   yml: "yaml",
   py: "python",
@@ -29,7 +15,7 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   txt: "plaintext",
 };
 
-const LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
+const LANGUAGE_LOADERS: Record<string, () => Promise<{ default: LanguageInput }>> = {
   bash: () => import("shiki/dist/langs/bash.mjs"),
   css: () => import("shiki/dist/langs/css.mjs"),
   html: () => import("shiki/dist/langs/html.mjs"),
@@ -45,23 +31,17 @@ const LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
   yaml: () => import("shiki/dist/langs/yaml.mjs"),
 };
 
-let highlighterPromise: Promise<ShikiHighlighter> | null = null;
-const attemptedLanguages = new Set<string>(["plaintext"]);
+const pendingLanguages = new Map<string, Promise<void>>();
+let highlighterPromise: Promise<HighlighterCore> | undefined;
 
-/**
- * 中性代码阅读主题：灰阶底色与正文，语法高亮仅用克制的蓝、紫、橙区分。
- * 注意：`bg` 与 App.css `:root` 的 `--markdown-code-bg` (#f5f6f0) 是分别
- * 维护的两份取值，调整亮色面板色板时需同步两处。
- * 显式 ThemeRegistration 标注：tokenColors 字段名/结构错误可在编译期发现。
- */
-export const NEUTRAL_LIGHT_THEME: ThemeRegistration = {
-  name: "neutral-light",
-  type: "light" as const,
+export const CODE_THEME = {
+  name: "workspace",
+  type: "light",
   fg: "#262626",
-  bg: "#f5f6f0",
+  bg: "#f2f5f3",
   colors: {
     "editor.foreground": "#262626",
-    "editor.background": "#f5f6f0",
+    "editor.background": "#f2f5f3",
   },
   tokenColors: [
     { scope: ["comment", "punctuation.definition.comment"], settings: { foreground: "#6b6b6b" } },
@@ -91,66 +71,15 @@ export const NEUTRAL_LIGHT_THEME: ThemeRegistration = {
     { scope: ["markup.deleted"], settings: { foreground: "#DC2626" } },
     { scope: ["markup.changed"], settings: { foreground: "#B45309" } },
   ],
-};
+} satisfies ThemeRegistration;
 
-/**
- * 亮色主题的暗色对偶，语法色提高亮度以适配深灰底色。
- * `bg` (#1c2520) 需与 App.css `.dark` 的 `--markdown-code-bg` 同步。
- */
-export const NEUTRAL_DARK_THEME: ThemeRegistration = {
-  name: "neutral-dark",
-  type: "dark" as const,
-  fg: "#e5e5e5",
-  bg: "#1c2520",
-  colors: {
-    "editor.foreground": "#e5e5e5",
-    "editor.background": "#1c2520",
-  },
-  tokenColors: [
-    { scope: ["comment", "punctuation.definition.comment"], settings: { foreground: "#a3a3a3" } },
-    { scope: ["string", "punctuation.definition.string"], settings: { foreground: "#a1bfdd" } },
-    { scope: ["constant", "entity.name.constant"], settings: { foreground: "#d8a373" } },
-    { scope: ["keyword", "storage.type", "storage.modifier"], settings: { foreground: "#b6a0d8" } },
-    { scope: ["keyword.control"], settings: { foreground: "#b6a0d8" } },
-    {
-      scope: ["entity", "entity.name.function", "support.function"],
-      settings: { foreground: "#91b4df" },
-    },
-    {
-      scope: ["entity.name.type", "entity.name.class", "support.type", "support.class"],
-      settings: { foreground: "#d4b58d" },
-    },
-    { scope: ["entity.name.tag"], settings: { foreground: "#91b4df" } },
-    { scope: ["entity.other.attribute-name"], settings: { foreground: "#b6a0d8" } },
-    { scope: ["variable", "variable.parameter"], settings: { foreground: "#e5e5e5" } },
-    { scope: ["variable.language"], settings: { foreground: "#b6a0d8" } },
-    { scope: ["support"], settings: { foreground: "#91b4df" } },
-    { scope: ["meta.property-name", "meta.property-value"], settings: { foreground: "#a1bfdd" } },
-    { scope: ["punctuation"], settings: { foreground: "#a3a3a3" } },
-    { scope: ["markup.heading"], settings: { foreground: "#e5e5e5", fontStyle: "bold" } },
-    { scope: ["markup.bold"], settings: { fontStyle: "bold" } },
-    { scope: ["markup.italic"], settings: { fontStyle: "italic" } },
-    { scope: ["markup.inserted"], settings: { foreground: "#7ee0a8" } },
-    { scope: ["markup.deleted"], settings: { foreground: "#f87171" } },
-    { scope: ["markup.changed"], settings: { foreground: "#f5a97f" } },
-  ],
-};
-
-async function getHighlighter() {
-  if (!highlighterPromise) {
-    highlighterPromise = Promise.all([
-      import("shiki/core"),
-      import("shiki/dist/engine-javascript.mjs"),
-    ]).then(async ([{ createHighlighterCore }, { createJavaScriptRegexEngine }]) => {
-      const highlighter = (await createHighlighterCore({
-        engine: createJavaScriptRegexEngine(),
-        themes: [NEUTRAL_LIGHT_THEME, NEUTRAL_DARK_THEME],
-      })) as unknown as ShikiHighlighter;
-      return highlighter;
-    });
-  }
-
-  return highlighterPromise;
+function getHighlighter() {
+  return (highlighterPromise ??= Promise.all([
+    import("shiki/core"),
+    import("shiki/dist/engine-javascript.mjs"),
+  ]).then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }]) =>
+    createHighlighterCore({ engine: createJavaScriptRegexEngine(), themes: [CODE_THEME] }),
+  ));
 }
 
 /** 按需加载支持的语言集合（不含别名），供 streamdown 高亮插件声明能力面。 */
@@ -174,37 +103,18 @@ export function isSupportedHighlightLanguage(language?: string | null): boolean 
   return Object.prototype.hasOwnProperty.call(LANGUAGE_LOADERS, normalizeLanguage(language));
 }
 
-async function ensureLanguage(language?: string | null) {
+export async function tokenizeCode(code: string, language?: string | null): Promise<TokensResult> {
   const highlighter = await getHighlighter();
-  const normalized = normalizeLanguage(language);
-  const loadLanguage = LANGUAGE_LOADERS[normalized];
-
-  if (
-    loadLanguage &&
-    !attemptedLanguages.has(normalized) &&
-    !highlighter.getLoadedLanguages().includes(normalized)
-  ) {
-    attemptedLanguages.add(normalized);
-
-    try {
-      const module = await loadLanguage();
-      await highlighter.loadLanguage((module as { default?: unknown }).default ?? module);
-    } catch {
-      return "plaintext";
+  const lang = isSupportedHighlightLanguage(language) ? normalizeLanguage(language) : "plaintext";
+  if (lang !== "plaintext" && !highlighter.getLoadedLanguages().includes(lang)) {
+    let pending = pendingLanguages.get(lang);
+    if (!pending) {
+      pending = LANGUAGE_LOADERS[lang]()
+        .then((mod) => highlighter.loadLanguage(mod.default))
+        .finally(() => pendingLanguages.delete(lang));
+      pendingLanguages.set(lang, pending);
     }
+    await pending;
   }
-
-  return highlighter.getLoadedLanguages().includes(normalized) ? normalized : "plaintext";
-}
-
-export async function tokenizeCodeDualTheme(
-  code: string,
-  language?: string | null,
-): Promise<TokensResult> {
-  const highlighter = await getHighlighter();
-  const resolvedLanguage = await ensureLanguage(language);
-  return highlighter.codeToTokens(code, {
-    lang: resolvedLanguage,
-    themes: { light: "neutral-light", dark: "neutral-dark" },
-  });
+  return highlighter.codeToTokens(code, { lang, theme: CODE_THEME.name });
 }

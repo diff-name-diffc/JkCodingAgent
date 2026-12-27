@@ -20,7 +20,6 @@ pub use categories::{ChatCategory, ChatCategoryAgentConfig};
 pub use kernel_threads::KernelThreadBinding;
 pub use python_runs::PythonCodeRunRecord;
 pub use settings::{AhaSettingsV2, DispatcherModelConfig, ToolTimeoutSettings};
-pub use util::AgentContext;
 
 #[derive(Debug, Clone)]
 pub struct DispatcherDb {

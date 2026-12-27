@@ -1,4 +1,7 @@
+import { ChoiceGroup } from "../../ui/choice-group";
 import { useCallback, useEffect, useState, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { MCP_STATUS_KEY } from "../../../hooks/use-mcp-status";
 import type { KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Plug, Plus, RefreshCw } from "lucide-react";
@@ -28,6 +31,7 @@ import { Button } from "../../ui/button";
  * 支持表单与 JSON 两种编辑模式，共享同一份条目状态与自动保存管线。
  */
 export function McpServersPage() {
+  const client = useQueryClient();
   const [entries, setSnapshot] = useState<McpEntry[]>([]);
   const latest = useRef(entries);
   const setEntries = useCallback((next: McpEntry[]) => {
@@ -56,6 +60,7 @@ export function McpServersPage() {
     read: () => latest.current,
     save: async (next) => {
       await invoke<McpConfig>("mcp_global_config_save", { config: toConfig(next) });
+      void client.invalidateQueries({ queryKey: MCP_STATUS_KEY });
       // 表单顺序和未提交的行尾输入属于编辑器，不能用后端字典排序重置焦点。
       return next;
     },
@@ -195,34 +200,16 @@ export function McpServersPage() {
       >
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div
-              role="group"
-              aria-label="编辑模式"
-              className="inline-flex items-center rounded-lg border border-border-subtle bg-muted p-0.5"
-            >
-              {(
-                [
-                  { key: "form", label: "表单" },
-                  { key: "json", label: "JSON" },
-                ] as const
-              ).map((option) => (
-                <button
-                  key={option.key}
-                  type="button"
-                  disabled={loading || !!loadError}
-                  aria-pressed={mode === option.key}
-                  className={cn(
-                    "h-7 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                    mode === option.key
-                      ? "bg-card text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                  onClick={option.key === "form" ? switchToForm : switchToJson}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
+            <ChoiceGroup
+              label="编辑模式"
+              choices={[
+                ["form", "表单"],
+                ["json", "JSON"],
+              ]}
+              value={mode}
+              disabled={loading || !!loadError}
+              onChange={(next) => (next === "form" ? switchToForm() : switchToJson())}
+            />
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -232,7 +219,7 @@ export function McpServersPage() {
                 disabled={loading}
               >
                 <RefreshCw
-                  className={cn(loading && "animate-spin motion-reduce:animate-none")}
+                  className={cn(loading && "motion-safe:animate-spin motion-reduce:animate-none")}
                   aria-hidden="true"
                 />
                 {jsonError || saveError ? "放弃草稿并刷新" : "刷新"}

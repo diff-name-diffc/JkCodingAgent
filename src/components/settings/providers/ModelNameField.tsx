@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { RefreshCw, Search } from "lucide-react";
 import * as Popover from "@radix-ui/react-popover";
@@ -12,22 +12,19 @@ import { moveListFocus } from "../../../lib/list-focus";
 
 /**
  * 模型名称输入 + 「获取模型」可搜索候选下拉（Popover 非模态锚定输入框）。
- * 草稿本地编辑、失焦提交；选中候选立即提交。
+ * 输入与选择共用设置的保存队列。
  */
 export function ModelNameField({
   committedValue,
-  fetchable,
   apiBase,
   apiKey,
   onCommit,
 }: {
   committedValue: string;
-  fetchable: boolean;
   apiBase: string;
   apiKey: string;
   onCommit: (value: string) => void;
 }) {
-  const [draft, setDraft] = useState(committedValue);
   const [fetchedModels, setFetchedModels] = useState<string[] | null>(null);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
@@ -35,8 +32,6 @@ export function ModelNameField({
   const modelSearchRef = useRef<HTMLInputElement>(null);
   const modelListRef = useRef<HTMLDivElement>(null);
   const modelListId = useId();
-
-  useEffect(() => setDraft(committedValue), [committedValue]);
 
   const filteredModels = useMemo(() => {
     if (!fetchedModels) return [];
@@ -70,35 +65,30 @@ export function ModelNameField({
 
   function pickModel(value: string) {
     setFetchedModels(null);
-    setDraft(value);
     onCommit(value);
   }
-
-  const trimmedDraft = draft.trim();
 
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <FieldLabel label="模型名称" tip="服务商接口中的模型标识，如 gpt-4o、deepseek-chat。" />
-        {fetchable && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => void toggleFetchModels()}
-            disabled={fetchingModels || !apiBase || !apiKey}
-            title={!apiBase || !apiKey ? "先填写 URL 和 API Key" : undefined}
-          >
-            <RefreshCw
-              className={cn(
-                "size-3.5",
-                fetchingModels && "animate-spin motion-reduce:animate-none",
-              )}
-              aria-hidden="true"
-            />
-            {fetchedModels ? "收起列表" : "获取模型"}
-          </Button>
-        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => void toggleFetchModels()}
+          disabled={fetchingModels || !apiBase || !apiKey}
+          title={!apiBase || !apiKey ? "先填写 URL 和 API Key" : undefined}
+        >
+          <RefreshCw
+            className={cn(
+              "size-3.5",
+              fetchingModels && "motion-safe:animate-spin motion-reduce:animate-none",
+            )}
+            aria-hidden="true"
+          />
+          {fetchedModels ? "收起列表" : "获取模型"}
+        </Button>
       </div>
 
       <Popover.Root
@@ -113,10 +103,10 @@ export function ModelNameField({
             ref={modelInputRef}
             aria-label="模型名称"
             className="font-mono text-xs"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            value={committedValue}
+            onChange={(e) => onCommit(e.target.value)}
             onBlur={() => {
-              if (trimmedDraft !== committedValue) onCommit(trimmedDraft);
+              if (committedValue.trim() !== committedValue) onCommit(committedValue.trim());
             }}
             onKeyDown={(e) => {
               if (e.key === "Escape" && fetchedModels) {
@@ -133,7 +123,7 @@ export function ModelNameField({
           <Popover.Portal>
             <Popover.Content
               aria-label="从已获取列表选择模型"
-              className="z-popover w-popover-trigger-width overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-md animate-fade-in"
+              className="z-popover w-popover-trigger-width overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-md motion-safe:animate-fade-in"
               align="start"
               sideOffset={6}
               onOpenAutoFocus={(event) => {
@@ -207,7 +197,7 @@ export function ModelNameField({
                         type="button"
                         aria-pressed={selected}
                         className={cn(
-                          "flex min-h-8 w-full items-center rounded-md px-2.5 py-1.5 text-left font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring",
+                          "flex min-h-8 w-full items-center rounded-md px-2.5 py-1.5 text-left font-mono text-xs focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring",
                           selected
                             ? "bg-primary-soft text-primary"
                             : "text-foreground hover:bg-muted",

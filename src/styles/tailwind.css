@@ -1,7 +1,6 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
-@custom-variant dark (&:where(.dark, .dark *));
 @custom-variant hover-capable (@media (hover: hover));
 @custom-variant medium-window (@media (37.5rem <= width < 52.5rem));
 @custom-variant expanded-window (@media (52.5rem <= width < 75rem));
@@ -39,6 +38,7 @@
   --color-control-border: var(--border-control);
   --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
+  --color-navigation: var(--navigation);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-hover: var(--surface-hover);
   --color-success: var(--success);
@@ -112,16 +112,15 @@
   --spacing-toast: var(--size-toast);
   --spacing-chat-column: var(--size-chat-column);
   --spacing-menu-viewport: var(--size-menu-viewport-max);
-  --spacing-overlay-safe: var(--size-overlay-safe);
   --spacing-command-list: var(--size-command-list-max-h);
   --spacing-memo-body: var(--size-memo-body-max-h);
   --spacing-select-trigger-width: var(--radix-select-trigger-width);
   --spacing-menu-trigger-width: var(--radix-dropdown-menu-trigger-width);
   --spacing-popover-trigger-width: var(--radix-popover-trigger-width);
-  --z-index-modal: 100;
-  --z-index-modal-content: 101;
-  --z-index-sheet: 110;
-  --z-index-sheet-content: 111;
+  --z-index-modal: 110;
+  --z-index-modal-content: 111;
+  --z-index-sheet: 100;
+  --z-index-sheet-content: 101;
   --z-index-menu: 300;
   --z-index-popover: 400;
   --z-index-tooltip: 500;
@@ -328,7 +327,6 @@
   .ai-streamdown .katex {
     cursor: copy;
     border-radius: var(--radius-xs);
-    transition: background-color 0.18s ease;
   }
   .ai-streamdown .katex:hover {
     background-color: var(--primary-subtle);
@@ -378,8 +376,11 @@
   .ai-md-table tbody tr:last-child td {
     border-bottom: 0;
   }
-  .ai-md-table tbody tr {
-    transition: background var(--motion-fast) var(--motion-ease);
+  @media (prefers-reduced-motion: no-preference) {
+    .ai-md-table tbody tr,
+    .ai-streamdown .katex {
+      transition: background-color var(--motion-fast) var(--motion-ease);
+    }
   }
   .ai-md-table tbody tr:hover {
     background: var(--primary-subtle);
@@ -464,9 +465,6 @@
   .ai-streamdown [data-streamdown="code-block-actions"] button {
     border-radius: var(--radius-sm);
     color: inherit;
-    transition:
-      color var(--motion-fast) var(--motion-ease),
-      background var(--motion-fast) var(--motion-ease);
   }
   .ai-streamdown [data-streamdown="code-block-actions"] button:hover {
     background: var(--streamdown-code-hover-bg);

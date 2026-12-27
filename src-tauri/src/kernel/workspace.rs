@@ -7,21 +7,11 @@ use crate::agent::DispatcherState;
 
 use super::KernelManager;
 
-/// 路径通过通用工作区校验后，还必须属于本次绑定的项目。
-pub(super) fn check_project(
-    db: &DispatcherDb,
-    project_id: &str,
-    canonical: &Path,
-) -> Result<(), String> {
-    let project = db
-        .find_project(project_id)
-        .map_err(|e| format!("读取已注册项目失败：{e:#}"))?
-        .ok_or_else(|| format!("找不到已注册项目：{project_id}"))?;
-    let registered = Path::new(&project.path)
-        .canonicalize()
-        .map_err(|e| format!("项目目录不可访问：{e}"))?;
-    if registered != canonical || !registered.is_dir() {
-        return Err("会话目录与已注册项目不匹配".to_string());
+fn check_project(db: &DispatcherDb, project_id: &str, cwd: &Path) -> Result<(), String> {
+    let registered =
+        crate::project::registered_root(db, project_id).map_err(|e| format!("{e:#}"))?;
+    if registered != cwd {
+        return Err("会话目录与已登记项目不匹配".to_string());
     }
     Ok(())
 }
@@ -110,7 +100,9 @@ mod tests {
                 last_opened_at: 0,
             }
         });
-        db.save_projects_all(&projects).unwrap();
+        for project in &projects {
+            db.register_project(project).unwrap();
+        }
         let cwd = root.path().join("one").canonicalize().unwrap();
         check_project(&db, "one", &cwd).unwrap();
         assert!(check_project(&db, "two", &cwd).is_err());

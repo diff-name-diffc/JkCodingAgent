@@ -4,14 +4,11 @@ use std::time::Duration;
 
 use anyhow::Context;
 
-use super::exec::run_git;
-use super::{GitError, GitResult};
-use crate::agent::db::AgentContext;
-use crate::agent::llm_client::{
-    chat_completion, resolve_purpose_specs, ChatMessage, PurposeModelSpec,
-};
+use super::Repository;
+use crate::agent::db::settings::active_model;
+use crate::agent::llm_client::{chat_completion, ChatMessage};
 use crate::agent::DispatcherState;
-use crate::project::read_project_config;
+use crate::project::commit_prompt;
 use crate::shared::error::{CommandResult, IntoCommandResult};
 use crate::shared::truncate_for_display;
 
@@ -20,58 +17,46 @@ pub async fn generate_commit_message(
     project_path: String,
     state: tauri::State<'_, DispatcherState>,
 ) -> CommandResult<String> {
-    let agent_config = state.agent_config();
-    let settings = match state.db().get_settings_v2() {
-        Ok(settings) => settings,
-        Err(error) => return Err(format!("读取模型设置失败：{error:#}")),
-    };
-    let specs = resolve_purpose_specs(&settings, AgentContext::Project, &agent_config);
-    generate_commit_message_impl(project_path.clone(), specs.chat)
-        .await
-        .with_context(|| format!("生成提交信息失败（{}）", project_path))
-        .into_command_result()
-}
-
-async fn generate_commit_message_impl(
-    project_path: String,
-    mut spec: PurposeModelSpec,
-) -> GitResult<String> {
-    let diff_output = run_git(&project_path, &["diff", "--staged"]).await?;
-    let diff = String::from_utf8_lossy(&diff_output.stdout).into_owned();
+    let db = state.db().clone();
+    let repo = Repository::open(&state, &project_path).await?;
+    let root = repo.0.clone();
+    let (spec, prompt) = tokio::task::spawn_blocking(move || {
+        let settings = db.get_settings_v2()?;
+        let spec = active_model(&settings.project.chat_model_configs)
+            .cloned()
+            .unwrap_or_default();
+        Ok::<_, anyhow::Error>((spec, commit_prompt(&root)?))
+    })
+    .await
+    .map_err(|error| format!("读取项目设置任务失败：{error}"))?
+    .into_command_result()?;
+    let diff = repo.run(&["diff", "--staged"]).await?;
+    let diff = String::from_utf8_lossy(&diff);
     if diff.trim().is_empty() {
-        return Err(GitError::NoStagedChanges);
+        return Err("没有可用于生成提交信息的已暂存变更".into());
     }
 
     let diff = truncate_for_display(&diff, 50_000, "...（diff 已截断）");
-    let config = read_project_config(project_path.clone()).map_err(GitError::ProjectConfig)?;
     let full_prompt = format!(
         "{}\n\n以下是 Git diff：\n```diff\n{}\n```\n\n只输出提交信息正文，不要附加解释。",
-        config.git.commit_prompt, diff
+        prompt, diff
     );
 
-    if !spec.is_configured() {
-        return Err(GitError::AgentFailed(
-            "项目对话模型未配置 API Key".to_string(),
-        ));
+    if spec.api_key.trim().is_empty() {
+        return Err("项目对话模型未配置 API Key".into());
     }
-
-    spec.enable_thinking = false;
     let response = tokio::time::timeout(
         Duration::from_secs(15),
-        chat_completion(
-            &spec,
-            None,
-            vec![ChatMessage::user(full_prompt)],
-            spec.max_tokens,
-        ),
+        chat_completion(&spec, None, vec![ChatMessage::user(full_prompt)], 0.1),
     )
     .await
-    .map_err(|_| GitError::CommitMessageTimeout)?
-    .map_err(|error| GitError::AgentFailed(format!("{error:#}")))?;
+    .map_err(|_| "生成提交信息超时（15 秒）")?
+    .context("生成提交信息失败")
+    .into_command_result()?;
 
-    let result = response.text.trim().to_string();
+    let result = response.trim().to_string();
     if result.is_empty() {
-        return Err(GitError::EmptyAgentResult);
+        return Err("模型返回的提交信息为空".into());
     }
     Ok(result)
 }

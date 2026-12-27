@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::mcp_tools_server::TurnLease;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio_stream::{Stream, StreamExt};
 use tonic::Streaming;
 
@@ -28,7 +28,6 @@ async fn load_turn_context(
     kernel: &KernelManager,
     thread_id: &str,
     model_library_id: Option<String>,
-    extra_prompt: Option<String>,
 ) -> Result<PreparedTurnConfig, String> {
     let binding = load_binding(state, kernel, thread_id).await?;
     let db = state.db().clone();
@@ -44,7 +43,6 @@ async fn load_turn_context(
             (&mcp_url, &mcp_token),
             &binding,
             model_library_id.as_deref(),
-            extra_prompt.as_deref(),
         )?;
         db.touch_kernel_thread(&binding.thread_id)
             .map_err(|e| format!("更新线程时间失败：{e:#}"))?;
@@ -123,40 +121,27 @@ async fn forward_events(
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 pub async fn kernel_submit_turn(
     kernel: tauri::State<'_, KernelManager>,
-    state: tauri::State<'_, DispatcherState>,
     app: AppHandle,
     thread_id: String,
     text: String,
     image_ids: Option<Vec<String>>,
     model_library_id: Option<String>,
-    extra_instructions: Option<String>,
-    debug: Option<bool>,
     on_event: Channel<KernelStreamPacket>,
 ) -> Result<(), String> {
+    let state = app.state::<DispatcherState>();
     // 若用户粘贴了本地图片（chat_images），将其落盘绝对路径附加到文本末尾，方便内核工具或模型直接读取
     let mut final_text = text;
     if let Some(ids) = image_ids.filter(|v| !v.is_empty()) {
         let db = state.db().clone();
         let tid = thread_id.clone();
         let refs = tokio::task::spawn_blocking(move || {
-            let image_dir = crate::chat_images::workspace_image_dir(&tid)
-                .map_err(|e| format!("解析会话图片目录失败：{e}"))?;
             ids.into_iter()
                 .map(|id| {
-                    let path = crate::chat_images::resolve_chat_image_by_id(Some(&db), &id)
-                        .map_err(|e| format!("解析附图失败：{e}"))?;
-                    if path.parent() != Some(image_dir.as_path())
-                        || path.is_symlink()
-                        || image_dir.is_symlink()
-                        || !path.is_file()
-                        || !crate::chat_images::is_chat_image_path(&path)
-                    {
-                        return Err(format!("附图已丢失或不属于当前会话：{id}"));
-                    }
-                    Ok(format!("- 附图文件：{}", path.display()))
+                    let path = crate::chat_images::resolve_image(&db, Some(&tid), &id)
+                        .map_err(|e| format!("解析附图失败：{e:#}"))?;
+                    Ok::<_, String>(format!("- 附图文件：{}", path.display()))
                 })
                 .collect::<Result<Vec<_>, String>>()
         })
@@ -165,14 +150,7 @@ pub async fn kernel_submit_turn(
         final_text = format!("{final_text}\n\n[附加图片路径]\n{}", refs.join("\n"));
     }
 
-    let mut prepared = load_turn_context(
-        &state,
-        &kernel,
-        &thread_id,
-        model_library_id,
-        extra_instructions,
-    )
-    .await?;
+    let mut prepared = load_turn_context(&state, &kernel, &thread_id, model_library_id).await?;
 
     let turn = kernel
         .mcp_host()
@@ -187,7 +165,7 @@ pub async fn kernel_submit_turn(
         context_window_tokens: prepared.context_window_tokens,
         mcp_servers: prepared.mcp_servers,
         skill_paths: prepared.skill_paths,
-        debug: debug.unwrap_or(false),
+        debug: false,
         base_instructions: None,
         additional_instructions: prepared.additional_instructions,
         mcp_meta: prepared.mcp_meta,
@@ -209,15 +187,13 @@ pub async fn kernel_submit_turn(
 #[tauri::command]
 pub async fn kernel_continue_turn(
     kernel: tauri::State<'_, KernelManager>,
-    state: tauri::State<'_, DispatcherState>,
     app: AppHandle,
     thread_id: String,
     model_library_id: Option<String>,
-    debug: Option<bool>,
     on_event: Channel<KernelStreamPacket>,
 ) -> Result<(), String> {
-    let mut prepared =
-        load_turn_context(&state, &kernel, &thread_id, model_library_id, None).await?;
+    let state = app.state::<DispatcherState>();
+    let mut prepared = load_turn_context(&state, &kernel, &thread_id, model_library_id).await?;
     let turn = kernel
         .mcp_host()
         .turns
@@ -229,7 +205,7 @@ pub async fn kernel_continue_turn(
         context_window_tokens: prepared.context_window_tokens,
         mcp_servers: prepared.mcp_servers,
         skill_paths: prepared.skill_paths,
-        debug: debug.unwrap_or(false),
+        debug: false,
         base_instructions: None,
         additional_instructions: prepared.additional_instructions,
         mcp_meta: prepared.mcp_meta,
@@ -251,13 +227,13 @@ pub async fn kernel_continue_turn(
 #[tauri::command]
 pub async fn kernel_compact_thread(
     kernel: tauri::State<'_, KernelManager>,
-    state: tauri::State<'_, DispatcherState>,
     app: AppHandle,
     thread_id: String,
     model_library_id: Option<String>,
     on_event: Channel<KernelStreamPacket>,
 ) -> Result<(), String> {
-    let prepared = load_turn_context(&state, &kernel, &thread_id, model_library_id, None).await?;
+    let state = app.state::<DispatcherState>();
+    let prepared = load_turn_context(&state, &kernel, &thread_id, model_library_id).await?;
     let body = CompactThreadRequest {
         thread_id,
         model: prepared.model,

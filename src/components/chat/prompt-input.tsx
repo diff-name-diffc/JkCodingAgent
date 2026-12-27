@@ -1,282 +1,170 @@
-import * as React from "react";
-import { ArrowUp, Loader2, Paperclip, SendHorizonal, Square, X } from "lucide-react";
-import type { ImageSegment, ModelLibraryEntry } from "../../types";
-import { cn } from "../../lib/cn";
-import { isImeComposing } from "../../lib/keyboard-bindings";
-import { Button } from "../ui/button";
-import { Textarea } from "../ui/textarea";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { useRef, useState, type Ref } from "react";
+import { Loader2, Paperclip, X } from "lucide-react";
+import {
+  cancelKernelPendingInput,
+  steerKernelTurn,
+  submitKernelTurn,
+  useKernelThreadStore,
+} from "../../kernel/thread-store";
+import { editDraft, useDraft } from "../../stores/composer-store";
 import { MarkdownImage } from "../markdown/MarkdownImage";
-import { ModelSelector } from "./model-selector";
-import { clipboardFiles, dispatchAttachmentFiles } from "./file-attachments";
+import { toast } from "../Toast";
+import { Button } from "../ui/button";
+import { attachFiles } from "./attachments";
+import { clipboardFiles } from "./file-attachments";
+import { MessageComposer } from "./MessageComposer";
+import type { ConversationModel } from "./model-selector";
 
-export type ComposerMode = "send" | "stop";
-
-export interface PromptInputProps {
-  value: string;
-  onValueChange: (value: string) => void;
-  mode: ComposerMode;
-  onSend: () => void;
-  onStop: () => void;
-  onSteer?: () => void;
-  stopping?: boolean;
-  attachments?: ImageSegment[];
-  onAttachImages?: (files: File[]) => void;
-  onAttachFiles?: (files: File[]) => void;
-  onRemoveAttachment?: (id: string) => void;
-  models?: ModelLibraryEntry[];
-  activeEntryId?: string;
-  activeLabel?: string;
-  onSelectModel?: (entryId: string) => void;
-  modelMenuLabel?: string;
-  onConfigureModel: () => void;
-  placeholder?: string;
-  disabled?: boolean;
-  statsBar?: React.ReactNode;
-  className?: string;
+interface PromptInputProps {
+  threadId: string;
+  inputRef: Ref<HTMLTextAreaElement>;
+  imagesOnly: boolean;
+  model: ConversationModel;
 }
 
-const MAX_TEXTAREA_HEIGHT = 204;
+function PendingInputs({ threadId }: { threadId: string }) {
+  const pending = useKernelThreadStore((state) => state.threads[threadId]?.pendingSteers);
+  return pending?.map((item, i) => {
+    const id = item.origin?.requestId;
+    return (
+      <div
+        key={id ?? i}
+        className="mb-1 flex items-center gap-1 rounded-md bg-primary-subtle px-2 text-xs text-primary"
+      >
+        <span className="min-w-0 grow truncate py-1" title={item.text}>
+          等待纠偏 · {item.text}
+        </span>
+        {id && (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="撤回纠偏"
+            onClick={() =>
+              void cancelKernelPendingInput(threadId, id).catch((error) =>
+                toast.error(String(error)),
+              )
+            }
+          >
+            <X />
+          </Button>
+        )}
+      </div>
+    );
+  });
+}
 
-export function PromptInput({
-  value,
-  onValueChange,
-  mode,
-  onSend,
-  onStop,
-  onSteer,
-  stopping = false,
-  attachments = [],
-  onAttachImages,
-  onAttachFiles,
-  onRemoveAttachment,
-  models,
-  activeEntryId,
-  activeLabel,
-  onSelectModel,
-  modelMenuLabel,
-  onConfigureModel,
-  placeholder = "输入消息…",
-  disabled = false,
-  statsBar,
-  className,
-}: PromptInputProps) {
-  const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
-  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
-  const textareaId = React.useId();
+export function PromptInput({ threadId, inputRef, imagesOnly, model }: PromptInputProps) {
+  const { text, images, uploading } = useDraft(threadId);
+  const running = useKernelThreadStore((state) => !!state.threads[threadId]?.running);
+  const [steering, setSteering] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const canSubmit =
+    !uploading && !steering && (running ? !!text.trim() : !!text.trim() || images.length > 0);
+  const attachLabel = imagesOnly ? "添加图片" : "添加文件或图片";
 
-  // Progressive enhancement: field-sizing handles sizing natively where supported.
-  // WKWebView versions without it use a feature-detected fallback.
-  React.useEffect(() => {
-    if (typeof CSS !== "undefined" && CSS.supports("field-sizing", "content")) return;
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "0px";
-    el.style.height = `${Math.min(el.scrollHeight, MAX_TEXTAREA_HEIGHT)}px`;
-  }, [value]);
+  function setText(value: string) {
+    editDraft(threadId, (draft) => ({ ...draft, text: value }));
+  }
 
-  const hasContent = value.trim().length > 0 || attachments.length > 0;
-  const canSend = mode === "send" && hasContent && !disabled;
-  const canSteer = mode === "stop" && Boolean(onSteer) && value.trim().length > 0 && !disabled;
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== "Enter" || e.shiftKey) return;
-    e.preventDefault();
-    if (isImeComposing(e)) return;
-    if (mode === "send" && canSend) onSend();
-    else if (mode === "stop" && canSteer && onSteer) onSteer();
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (canSend) onSend();
-  };
-
-  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = clipboardFiles(e.clipboardData);
-    if (files.length === 0) return;
-    const hasConsumable =
-      files.some((file) => file.type.startsWith("image/")) || Boolean(onAttachFiles);
-    if (!hasConsumable) return;
-    e.preventDefault();
-    dispatchAttachmentFiles(files, { onAttachImages, onAttachFiles });
-  };
-
-  const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = "";
-    if (files.length > 0) dispatchAttachmentFiles(files, { onAttachImages, onAttachFiles });
-  };
+  async function send() {
+    if (!canSubmit) return;
+    if (running) {
+      setSteering(true);
+      try {
+        await steerKernelTurn(threadId, text.trim());
+        // 纠偏只接收文本。图片与新输入的内容留给下一回合。
+        editDraft(threadId, (draft) => (draft.text === text ? { ...draft, text: "" } : draft));
+      } catch (error) {
+        toast.error("纠偏失败：" + String(error));
+      } finally {
+        setSteering(false);
+      }
+      return;
+    }
+    if (useKernelThreadStore.getState().threads[threadId]?.running) return;
+    void submitKernelTurn({
+      threadId,
+      text: text.trim(),
+      imageIds: images,
+      modelLibraryId: model.activeEntryId,
+    });
+    editDraft(threadId, (draft) => ({ ...draft, text: "", images: [] }));
+  }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className={cn("@container mx-auto w-full max-w-chat-column", className)}
-    >
-      <div
-        className={cn(
-          "rounded-xl border border-border bg-card px-3 pb-2 pt-2.5 shadow-sm transition-colors",
-          "focus-within:border-primary focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring",
-          disabled && "opacity-80",
-        )}
-      >
-        {attachments.length > 0 && (
-          <ul className="mb-2 flex flex-wrap gap-2 p-0" role="list" aria-label="待发送图片">
-            {attachments.map((image) => (
-              <li
-                key={image.id}
-                className="group relative size-16 overflow-hidden rounded-lg border border-border-subtle bg-muted"
-              >
-                <MarkdownImage
-                  src={`chat-image://${image.imageId}`}
-                  alt={image.alt || "附件图片"}
-                  variant="thumb"
-                  fill
-                />
-                <button
-                  type="button"
-                  aria-label="移除图片"
-                  onClick={() => onRemoveAttachment?.(image.id)}
-                  className="absolute right-1 top-1 flex size-6 items-center justify-center rounded-md border border-border-subtle bg-card/95 text-foreground shadow-xs transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring"
-                >
-                  <X className="size-3" aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        <label htmlFor={textareaId} className="sr-only">
-          消息输入框
-        </label>
-        <Textarea
-          id={textareaId}
-          data-prompt-input="true"
-          ref={textareaRef}
-          value={value}
-          onChange={(e) => onValueChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          placeholder={placeholder}
-          disabled={disabled}
-          rows={1}
-          className="min-h-11 max-h-52 w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-1 py-1.5 text-md leading-6 text-foreground shadow-none [field-sizing:content] focus-visible:outline-none"
-        />
-
-        <div className="flex min-w-0 flex-wrap items-center gap-1 pt-1">
+    <MessageComposer
+      threadId={threadId}
+      model={model}
+      running={running}
+      allowSteer
+      canSubmit={canSubmit}
+      onSubmit={send}
+      input={{
+        ref: inputRef,
+        value: text,
+        placeholder: running ? "补充说明，按 Enter 纠偏…" : "输入消息，Shift + Enter 换行",
+        onChange: (event) => setText(event.target.value),
+        onPaste: (event) => {
+          const files = clipboardFiles(event.clipboardData);
+          if (!files.length) return;
+          event.preventDefault();
+          void attachFiles(threadId, files, imagesOnly);
+        },
+      }}
+      leading={
+        <>
           <input
-            ref={fileInputRef}
-            type="file"
-            accept={onAttachFiles ? undefined : "image/*"}
-            multiple
+            ref={picker}
             hidden
-            onChange={handleFilePicked}
+            multiple
+            type="file"
+            accept={imagesOnly ? "image/*" : undefined}
+            onChange={(event) => {
+              const files = Array.from(event.target.files ?? []);
+              event.target.value = "";
+              void attachFiles(threadId, files, imagesOnly);
+            }}
           />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-8 rounded-md text-muted-foreground hover:text-foreground"
-                aria-label={onAttachFiles ? "添加图片或上传文件" : "添加图片"}
-                onClick={() => fileInputRef.current?.click()}
-                disabled={disabled || (!onAttachImages && !onAttachFiles)}
-              >
-                <Paperclip className="size-4" aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {onAttachFiles
-                ? "添加图片或上传文件到会话临时目录（也可直接粘贴截图）"
-                : "添加图片（也可直接粘贴截图）"}
-            </TooltipContent>
-          </Tooltip>
-
-          {models && onSelectModel && (
-            <ModelSelector
-              models={models}
-              activeEntryId={activeEntryId}
-              activeLabel={activeLabel}
-              onSelect={onSelectModel}
-              menuLabel={modelMenuLabel}
-              onConfigureModel={onConfigureModel}
-              className="min-w-0 shrink @max-3xs:max-w-24 @max-3xs:gap-1 @max-3xs:px-1"
-            />
-          )}
-
-          {mode === "stop" ? (
-            <div className="ms-auto flex items-center gap-1.5">
-              {onSteer && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1.5 rounded-full px-3"
-                  disabled={!canSteer}
-                  onClick={onSteer}
-                  title="将当前输入作为纠偏注入正在运行的回合"
-                >
-                  <SendHorizonal className="size-3.5" aria-hidden="true" />
-                  <span>纠偏</span>
-                </Button>
-              )}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="icon"
-                    className="size-8 rounded-full"
-                    aria-label={stopping ? "正在停止" : "停止生成"}
-                    disabled={stopping}
-                    onClick={onStop}
-                  >
-                    {stopping ? (
-                      <Loader2
-                        className="size-4 animate-spin motion-reduce:animate-none"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <Square className="size-3" fill="currentColor" aria-hidden="true" />
-                    )}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{stopping ? "正在停止…" : "停止生成"}</TooltipContent>
-              </Tooltip>
-            </div>
-          ) : (
-            <Button
-              type="submit"
-              size="icon"
-              className="ms-auto size-control-md rounded-full"
-              aria-label="发送消息"
-              disabled={!canSend}
-              title="发送（Enter）"
+          <Button
+            size="icon"
+            variant="ghost"
+            title={attachLabel}
+            aria-label={attachLabel}
+            disabled={!!uploading}
+            onClick={() => picker.current?.click()}
+          >
+            {uploading ? <Loader2 className="motion-safe:animate-spin" /> : <Paperclip />}
+          </Button>
+        </>
+      }
+    >
+      <PendingInputs threadId={threadId} />
+      {images.length > 0 && (
+        <div className="chat-scroll flex gap-2 overflow-x-auto p-1">
+          {images.map((id) => (
+            <div
+              className="relative size-16 shrink-0 overflow-hidden rounded-md border border-border-subtle"
+              key={id}
             >
-              <ArrowUp className="size-4" strokeWidth={2.2} aria-hidden="true" />
-            </Button>
-          )}
+              <MarkdownImage src={`chat-image://${id}`} alt="待发送图片" variant="thumb" fill />
+              <Button
+                size="icon-sm"
+                variant="secondary"
+                className="absolute right-0 top-0"
+                aria-label="移除图片"
+                onClick={() =>
+                  editDraft(threadId, (draft) => ({
+                    ...draft,
+                    images: draft.images.filter((image) => image !== id),
+                  }))
+                }
+              >
+                <X />
+              </Button>
+            </div>
+          ))}
         </div>
-      </div>
-
-      <div className="mt-1.5 flex min-w-0 items-center justify-between gap-3 px-1 text-2xs leading-4 text-muted-foreground">
-        <div className="min-w-0 flex-1">{statsBar}</div>
-        <div className="hidden shrink-0 items-center gap-2 @md:flex" aria-hidden="true">
-          <span className="inline-flex items-center gap-1">
-            <kbd className="rounded-xs border border-border-subtle bg-muted px-1 font-sans text-2xs leading-4 text-muted-foreground">
-              Enter
-            </kbd>
-            {mode === "stop" ? "发送纠偏" : "发送"}
-          </span>
-          <span>·</span>
-          <span className="inline-flex items-center gap-1">
-            <kbd className="rounded-xs border border-border-subtle bg-muted px-1 font-sans text-2xs leading-4 text-muted-foreground">
-              Shift + Enter
-            </kbd>
-            换行
-          </span>
-        </div>
-      </div>
-    </form>
+      )}
+    </MessageComposer>
   );
 }

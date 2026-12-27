@@ -1,243 +1,158 @@
-:root {
-  color-scheme: light;
-  --p-white: #ffffff;
-  --p-paper: #f8f9f5;
-  --p-sidebar: #f1f3ed;
-  --p-mist: #eef1ea;
-  --p-hover: #e8ede5;
-  --p-line-subtle: #dfe5dc;
-  --p-line: #c8d1c5;
-  --p-line-control: #7d8c80;
-  --p-ink: #202a24;
-  --p-ink-secondary: #3f4d44;
-  --p-ink-muted: #59675d;
-  --p-pine: #216a53;
-  --p-pine-hover: #195640;
-  --p-pine-soft: #e4f1e9;
-  --p-pine-subtle: #f0f6f2;
-  --p-pine-border: #b8d7c7;
-  --p-link: #1d634d;
-  --p-selection: #d5eadb;
-  --p-selection-ink: #173f2f;
-  --p-bubble-bg: #e4eee7;
-  --p-bubble-ink: #1d2b22;
-  --p-success: #2b6e49;
-  --p-warning: #8b5414;
-  --p-danger: #b93f3a;
-  --p-info: #2e648f;
-
-  --p-night-950: #101713;
-  --p-night-900: #151d18;
-  --p-night-850: #1d2821;
-  --p-night-800: #232f28;
-  --p-night-750: #2a3830;
-  --p-night-line-subtle: #2d3c33;
-  --p-night-line: #3b4d41;
-  --p-night-line-control: #6d8173;
-  --p-night-ink: #e7eee8;
-  --p-night-ink-secondary: #c4d0c6;
-  --p-night-ink-muted: #a4b3a7;
-  --p-mint: #9ed2b7;
-  --p-mint-hover: #b8e4cc;
-  --p-mint-soft: #284336;
-  --p-mint-subtle: #1d2f26;
-  --p-mint-border: #3e6450;
-  --p-night-selection: #2f5240;
-  --p-night-selection-ink: #e7f5ec;
-  --p-night-bubble-bg: #263b30;
-  --p-night-bubble-ink: #e8efe9;
-  --p-mint-success: #9fd4af;
-  --p-mint-warning: #e8c486;
-  --p-mint-danger: #f0a8a2;
-  --p-mint-danger-ink: #381b19;
-  --p-mint-info: #a4cae8;
-  --p-mint-primary-ink: #13291e;
-  --r-1: 4px;
-  --r-2: 6px;
-  --r-3: 8px;
-  --r-4: 12px;
-  --r-5: 16px;
-  --r-pill: 9999px;
-  /* Tailwind 数值工具与组件几何共享一把尺，跟随用户默认字号缩放。 */
-  --space-1: 0.25rem;
-  --space-0-5: calc(0.5 * var(--space-1));
-  --space-1-5: calc(1.5 * var(--space-1));
-  --space-2: calc(2 * var(--space-1));
-  --space-3: calc(3 * var(--space-1));
-  --space-3-5: calc(3.5 * var(--space-1));
-  --space-4: calc(4 * var(--space-1));
-  --space-6: calc(6 * var(--space-1));
-  --space-8: calc(8 * var(--space-1));
-  --font-size-2xs: 0.6875rem;
-  --font-size-xs: 0.75rem;
-  --font-size-sm: 0.8125rem;
-  --font-size-md: 0.875rem;
-  --font-size-base: 1rem;
-  --font-size-lg: 1.125rem;
-  --font-size-xl: 1.25rem;
-  --font-size-2xl: 1.5rem;
-  --font-size-body: var(--font-size-sm);
-  --line-height-body: 1.5;
-  --line-height-prose-heading: 1.28;
-  --line-height-code: 1.65;
-  --leading-content: 1.7;
-  --control-h-xs: var(--space-6);
-  --control-h-sm: calc(7 * var(--space-1));
-  --control-h-md: var(--space-8);
-  --control-h-lg: calc(9 * var(--space-1));
-  --control-h-xl: calc(10 * var(--space-1));
-  --control-h-touch: calc(11 * var(--space-1));
-  --size-icon-xs: var(--space-3);
-  --size-icon-sm: var(--space-3-5);
-  --size-icon-md: var(--space-4);
-  --size-icon-lg: calc(5 * var(--space-1));
-  --size-icon-xl: var(--space-6);
-  --size-switch-thumb-offset: calc(4.5 * var(--space-1));
-  --size-menu-viewport-max: calc(100vw - 2 * var(--space-4));
-  --size-dialog-sm: min(420px, var(--size-menu-viewport-max));
-  --size-dialog-md: min(540px, var(--size-menu-viewport-max));
-  --size-dialog-lg: min(640px, var(--size-menu-viewport-max));
-  --size-dialog-xl: min(880px, var(--size-menu-viewport-max));
-  --size-dialog-settings: min(1040px, var(--size-menu-viewport-max));
-  --size-dialog-settings-h: min(760px, calc(100dvh - 3rem));
-  --size-dialog-settings-max-h: 90dvh;
-  --size-dialog-preview: min(1280px, 94vw);
-  --size-dialog-max-h: min(88dvh, 900px);
-  --size-lightbox-max-h: 92dvh;
-  --size-image-inline-max-h: 520px;
-  --size-image-viewport-max-h: 84dvh;
-  --size-sheet: var(--size-dialog-sm);
-  --size-drawer: min(300px, calc(100vw - 8rem));
-  --size-toast: min(380px, var(--size-menu-viewport-max));
-  --size-chat-column: 55rem;
-  --size-overlay-safe: calc(100% - 1.5rem);
-  --size-command-list-max-h: min(60dvh, 460px);
-  --size-memo-body-max-h: 55dvh;
-  --size-table-min-width: 30rem;
-  --blur-overlay: 2px;
-  --font-sans:
-    -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC",
-    "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --motion-fast: 120ms;
-  --motion-normal: 180ms;
-  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --background: var(--p-paper);
-  --surface: var(--p-paper);
-  --surface-elevated: var(--p-white);
-  --surface-hover: var(--p-hover);
-  --surface-selected: var(--p-pine-soft);
-  --foreground: var(--p-ink);
-  --foreground-secondary: var(--p-ink-secondary);
-  --card: var(--p-white);
-  --card-foreground: var(--p-ink);
-  --popover: var(--p-white);
-  --popover-foreground: var(--p-ink);
-  --muted: var(--p-mist);
-  --muted-foreground: var(--p-ink-muted);
-  --secondary: var(--p-mist);
-  --secondary-foreground: var(--p-ink);
-  --input: var(--p-white);
-  --sidebar: var(--p-sidebar);
-  --sidebar-border: var(--p-line-subtle);
-  --overlay: rgb(20 30 24 / 0.38);
-  --selection: var(--p-selection);
-  --selection-foreground: var(--p-selection-ink);
-  --border: var(--p-line);
-  --border-subtle: var(--p-line-subtle);
-  --border-strong: var(--p-line-control);
-  --border-control: var(--p-line-control);
-  --ring: var(--p-pine);
-  --primary: var(--p-pine);
-  --primary-foreground: var(--p-white);
-  --primary-hover: var(--p-pine-hover);
-  --primary-soft: var(--p-pine-soft);
-  --primary-subtle: var(--p-pine-subtle);
-  --border-primary: var(--p-pine-border);
-  --link: var(--p-link);
-  --link-hover: var(--p-pine-hover);
-  --success: var(--p-success);
-  --warning: var(--p-warning);
-  --info: var(--p-info);
-  --destructive: var(--p-danger);
-  --destructive-foreground: var(--p-white);
-  --radius-xs: var(--r-1);
-  --radius-sm: var(--r-2);
-  --radius-md: var(--r-3);
-  --radius-lg: var(--r-4);
-  --radius-xl: var(--r-5);
-  --radius-full: var(--r-pill);
-  --shadow-xs: 0 1px 2px rgb(25 40 30 / 0.04);
-  --shadow-sm: 0 1px 2px rgb(25 40 30 / 0.05), 0 2px 8px rgb(25 40 30 / 0.04);
-  --shadow-md: 0 4px 16px rgb(25 40 30 / 0.08), 0 1px 3px rgb(25 40 30 / 0.04);
-  --shadow-lg: 0 16px 40px rgb(20 32 25 / 0.16), 0 4px 12px rgb(20 32 25 / 0.06);
-  --chat-user-bubble-bg: var(--p-bubble-bg);
-  --chat-user-bubble-text: var(--p-bubble-ink);
-  --markdown-inline-bg: var(--muted);
-  --markdown-inline-border: var(--border-subtle);
-  --markdown-inline-text: var(--foreground);
-  --theme-preview-light-bg: var(--p-paper);
-  --theme-preview-light-sidebar: var(--p-sidebar);
-  --theme-preview-light-ink: var(--p-ink);
-  --theme-preview-light-accent: var(--p-pine);
-  --theme-preview-dark-bg: var(--p-night-900);
-  --theme-preview-dark-sidebar: var(--p-night-950);
-  --theme-preview-dark-ink: var(--p-night-ink);
-  --theme-preview-dark-accent: var(--p-mint);
-}
-
-.dark {
-  color-scheme: dark;
-  --background: var(--p-night-900);
-  --surface: var(--p-night-850);
-  --surface-elevated: var(--p-night-800);
-  --surface-hover: var(--p-night-750);
-  --surface-selected: var(--p-mint-soft);
-  --foreground: var(--p-night-ink);
-  --foreground-secondary: var(--p-night-ink-secondary);
-  --card: var(--p-night-850);
-  --card-foreground: var(--p-night-ink);
-  --popover: var(--p-night-800);
-  --popover-foreground: var(--p-night-ink);
-  --muted: var(--p-night-750);
-  --muted-foreground: var(--p-night-ink-muted);
-  --secondary: var(--p-night-750);
-  --secondary-foreground: var(--p-night-ink);
-  --input: var(--p-night-800);
-  --sidebar: var(--p-night-950);
-  --sidebar-border: var(--p-night-line-subtle);
-  --overlay: rgb(4 8 6 / 0.64);
-  --selection: var(--p-night-selection);
-  --selection-foreground: var(--p-night-selection-ink);
-  --border: var(--p-night-line);
-  --border-subtle: var(--p-night-line-subtle);
-  --border-strong: var(--p-night-line-control);
-  --border-control: var(--p-night-line-control);
-  --ring: var(--p-mint);
-  --primary: var(--p-mint);
-  --primary-foreground: var(--p-mint-primary-ink);
-  --primary-hover: var(--p-mint-hover);
-  --primary-soft: var(--p-mint-soft);
-  --primary-subtle: var(--p-mint-subtle);
-  --border-primary: var(--p-mint-border);
-  --link: var(--p-mint);
-  --link-hover: var(--p-mint-hover);
-  --success: var(--p-mint-success);
-  --warning: var(--p-mint-warning);
-  --info: var(--p-mint-info);
-  --destructive: var(--p-mint-danger);
-  --destructive-foreground: var(--p-mint-danger-ink);
-  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.2);
-  --shadow-sm: 0 2px 8px rgb(0 0 0 / 0.22);
-  --shadow-md: 0 6px 20px rgb(0 0 0 / 0.3);
-  --shadow-lg: 0 16px 40px rgb(0 0 0 / 0.44), 0 4px 12px rgb(0 0 0 / 0.24);
-  --chat-user-bubble-bg: var(--p-night-bubble-bg);
-  --chat-user-bubble-text: var(--p-night-bubble-ink);
-}
-
 @layer base {
-  /* 工作台预算与 CSS 共用的窗口尺寸，供 JS 直接读取 rem。 */
   :root {
+    color-scheme: light;
+    --p-white: #ffffff;
+    --p-paper: #fcfdfb;
+    --p-sidebar: #f2f5f3;
+    --p-mist: #edf1ef;
+    --p-hover: #e3ebe7;
+    --p-line-subtle: #e0e7e3;
+    --p-line: #cbd6d0;
+    --p-line-control: #86968f;
+    --p-ink: #182722;
+    --p-ink-secondary: #364b44;
+    --p-ink-muted: #5a6c65;
+    --p-pine: #11664f;
+    --p-pine-deep: #183e35;
+    --p-pine-hover: #0c523f;
+    --p-pine-soft: #d9ede4;
+    --p-pine-subtle: #edf7f1;
+    --p-pine-border: #acd4c2;
+    --p-link: #0a604d;
+    --p-selection: #cceadd;
+    --p-selection-ink: #173f2f;
+    --p-bubble-bg: #e5f3ec;
+    --p-bubble-ink: #172f26;
+    --p-success: #2b6e49;
+    --p-warning: #8b5414;
+    --p-danger: #b93f3a;
+    --p-info: #2e648f;
+
+    --r-1: 4px;
+    --r-2: 6px;
+    --r-3: 8px;
+    --r-4: 12px;
+    --r-5: 16px;
+    --r-pill: 9999px;
+    /* Tailwind 数值工具与组件几何共享一把尺，跟随用户默认字号缩放。 */
+    --space-1: 0.25rem;
+    --space-0-5: calc(0.5 * var(--space-1));
+    --space-1-5: calc(1.5 * var(--space-1));
+    --space-2: calc(2 * var(--space-1));
+    --space-3: calc(3 * var(--space-1));
+    --space-3-5: calc(3.5 * var(--space-1));
+    --space-4: calc(4 * var(--space-1));
+    --space-6: calc(6 * var(--space-1));
+    --space-8: calc(8 * var(--space-1));
+    --font-size-2xs: 0.6875rem;
+    --font-size-xs: 0.75rem;
+    --font-size-sm: 0.8125rem;
+    --font-size-md: 0.875rem;
+    --font-size-base: 1rem;
+    --font-size-lg: 1.125rem;
+    --font-size-xl: 1.25rem;
+    --font-size-2xl: 1.5rem;
+    --font-size-body: var(--font-size-sm);
+    --line-height-body: 1.5;
+    --line-height-prose-heading: 1.28;
+    --line-height-code: 1.65;
+    --leading-content: 1.7;
+    --control-h-xs: var(--space-6);
+    --control-h-sm: calc(7 * var(--space-1));
+    --control-h-md: var(--space-8);
+    --control-h-lg: calc(9 * var(--space-1));
+    --control-h-xl: calc(10 * var(--space-1));
+    --control-h-touch: calc(11 * var(--space-1));
+    --size-icon-xs: var(--space-3);
+    --size-icon-sm: var(--space-3-5);
+    --size-icon-md: var(--space-4);
+    --size-icon-lg: calc(5 * var(--space-1));
+    --size-icon-xl: var(--space-6);
+    --size-switch-thumb-offset: calc(4.5 * var(--space-1));
+    --size-menu-viewport-max: calc(100vw - 2 * var(--space-4));
+    --size-dialog-sm: min(420px, var(--size-menu-viewport-max));
+    --size-dialog-md: min(540px, var(--size-menu-viewport-max));
+    --size-dialog-lg: min(640px, var(--size-menu-viewport-max));
+    --size-dialog-xl: min(880px, var(--size-menu-viewport-max));
+    --size-dialog-settings: min(1040px, var(--size-menu-viewport-max));
+    --size-dialog-settings-h: min(760px, calc(100dvh - 3rem));
+    --size-dialog-settings-max-h: 90dvh;
+    --size-dialog-preview: min(1280px, 94vw);
+    --size-dialog-max-h: min(88dvh, 900px);
+    --size-lightbox-max-h: 92dvh;
+    --size-image-inline-max-h: 520px;
+    --size-image-viewport-max-h: 84dvh;
+    --size-sheet: var(--size-dialog-sm);
+    --size-drawer: min(300px, calc(100vw - 8rem));
+    --size-toast: min(380px, var(--size-menu-viewport-max));
+    --size-chat-column: 55rem;
+    --size-command-list-max-h: min(60dvh, 460px);
+    --size-memo-body-max-h: 55dvh;
+    --size-table-min-width: 30rem;
+    --blur-overlay: 2px;
+    --font-sans:
+      -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC",
+      "Microsoft YaHei", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --motion-fast: 120ms;
+    --motion-normal: 180ms;
+    --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --background: var(--p-paper);
+    --surface: var(--p-paper);
+    --surface-elevated: var(--p-white);
+    --surface-hover: var(--p-hover);
+    --surface-selected: var(--p-pine-soft);
+    --foreground: var(--p-ink);
+    --foreground-secondary: var(--p-ink-secondary);
+    --card: var(--p-white);
+    --card-foreground: var(--p-ink);
+    --popover: var(--p-white);
+    --popover-foreground: var(--p-ink);
+    --muted: var(--p-mist);
+    --muted-foreground: var(--p-ink-muted);
+    --secondary: var(--p-mist);
+    --secondary-foreground: var(--p-ink);
+    --input: var(--p-white);
+    --sidebar: var(--p-sidebar);
+    --navigation: var(--p-pine-deep);
+    --sidebar-border: var(--p-line-subtle);
+    --overlay: rgb(20 30 24 / 0.38);
+    --selection: var(--p-selection);
+    --selection-foreground: var(--p-selection-ink);
+    --border: var(--p-line);
+    --border-subtle: var(--p-line-subtle);
+    --border-strong: var(--p-line-control);
+    --border-control: var(--p-line-control);
+    --ring: var(--p-pine);
+    --primary: var(--p-pine);
+    --primary-foreground: var(--p-white);
+    --primary-hover: var(--p-pine-hover);
+    --primary-soft: var(--p-pine-soft);
+    --primary-subtle: var(--p-pine-subtle);
+    --border-primary: var(--p-pine-border);
+    --link: var(--p-link);
+    --link-hover: var(--p-pine-hover);
+    --success: var(--p-success);
+    --warning: var(--p-warning);
+    --info: var(--p-info);
+    --destructive: var(--p-danger);
+    --destructive-foreground: var(--p-white);
+    --radius-xs: var(--r-1);
+    --radius-sm: var(--r-2);
+    --radius-md: var(--r-3);
+    --radius-lg: var(--r-4);
+    --radius-xl: var(--r-5);
+    --radius-full: var(--r-pill);
+    --shadow-xs: 0 1px 2px rgb(25 40 30 / 0.04);
+    --shadow-sm: 0 1px 2px rgb(25 40 30 / 0.05), 0 2px 8px rgb(25 40 30 / 0.04);
+    --shadow-md: 0 4px 16px rgb(25 40 30 / 0.08), 0 1px 3px rgb(25 40 30 / 0.04);
+    --shadow-lg: 0 16px 40px rgb(20 32 25 / 0.16), 0 4px 12px rgb(20 32 25 / 0.06);
+    --chat-user-bubble-bg: var(--p-bubble-bg);
+    --chat-user-bubble-text: var(--p-bubble-ink);
+    --markdown-inline-bg: var(--muted);
+    --markdown-inline-border: var(--border-subtle);
+    --markdown-inline-text: var(--foreground);
+    /* 工作台预算与 CSS 共用的窗口尺寸，供 JS 直接读取 rem。 */
     --size-rail: 4.5rem;
     --size-nav-collapsed: 2.5rem;
     --size-window-toolbar: 2.25rem;
@@ -332,15 +247,15 @@
     user-select: none;
   }
 
-  button,
-  input,
-  textarea,
-  select {
-    transition:
-      background-color var(--motion-fast) var(--motion-ease),
-      border-color var(--motion-fast) var(--motion-ease),
-      color var(--motion-fast) var(--motion-ease),
-      box-shadow var(--motion-fast) var(--motion-ease);
+  @media (prefers-reduced-motion: no-preference) {
+    button,
+    input,
+    textarea,
+    select {
+      transition-property: background-color, border-color, color, box-shadow;
+      transition-duration: var(--motion-fast);
+      transition-timing-function: var(--motion-ease);
+    }
   }
 
   :where(a:any-link, button, input, textarea, select, summary, [tabindex]):focus-visible {
@@ -364,14 +279,6 @@
   @media (prefers-reduced-motion: reduce) {
     html {
       scroll-behavior: auto;
-    }
-    .animate-pulse,
-    .animate-ping,
-    .animate-fade-in {
-      animation: none;
-    }
-    .animate-spin {
-      animation-duration: 3s;
     }
   }
 }

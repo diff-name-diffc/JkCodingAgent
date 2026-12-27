@@ -21,7 +21,7 @@ export function Section({
     >
       <div className="space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="m-0 text-xs font-semibold text-foreground">{title}</h3>
+          <h3 className="m-0 text-md font-semibold text-foreground">{title}</h3>
           {aside}
         </div>
         {description && <p className="text-xs leading-5 text-muted-foreground">{description}</p>}

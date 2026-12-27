@@ -1,14 +1,11 @@
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { AhaSettingsV2, ChatCategoryAgentConfig } from "../../types";
-import { queryClient } from "../../lib/query-client";
 import { toast } from "../Toast";
-import { createAutoSaveQueue } from "./use-auto-save-source";
+import { createAutoSaveQueue, type AutoSaveSourceError } from "../../lib/auto-save-queue";
 import defaultChatPrompt from "../../../config/default-chat-system-prompt.txt?raw";
 
-export const CHAT_MODELS_QUERY_KEY = ["chat", "models"] as const;
-
-export type SaveError = { fieldId?: string; message: string } | null;
+type SaveError = AutoSaveSourceError | null;
 
 export type AhaSettingsStore = {
   settings: AhaSettingsV2 | null;
@@ -31,23 +28,9 @@ export type AhaSettingsStore = {
   flush: () => Promise<boolean>;
 };
 
-const AhaSettingsContext = createContext<AhaSettingsStore | null>(null);
-
-export function useAhaSettings(): AhaSettingsStore {
-  const store = useContext(AhaSettingsContext);
-  if (!store) throw new Error("useAhaSettings 必须在 AhaSettingsProvider 内使用");
-  return store;
-}
-
-export const AhaSettingsProvider = AhaSettingsContext.Provider;
-
 export const DEFAULT_CHAT_CATEGORY_SYSTEM_PROMPT = defaultChatPrompt;
 
-// ── 模块级单例状态 ────────────────────────────────────────────────────────────
-// 设置弹窗可随多个 keep-alive 项目页同时挂载、也会随项目关闭被连带卸载，
-// 因此状态与保存管线放模块级：
-// 弹窗卸载不中断 debounce/保存，多个弹窗实例共享同一份状态、编辑互相同步。
-
+// 聊天、画板和设置弹窗共享保存队列。关闭弹窗不会丢弃在途编辑。
 let settings: AhaSettingsV2 | null = null;
 let chatCategoryConfigs: ChatCategoryAgentConfig[] = [];
 let activeChatCategoryId: string | null = null;
@@ -56,7 +39,7 @@ let loadTask: Promise<void> | null = null;
 let categoryLoad = 0;
 const editedCategories = new Set<string>();
 
-// 全局设置和分类分别保存，切换主题或模型不应重写无关分类的工具和目录。
+// 全局设置和分类分别保存，切换模型不应重写无关分类的工具和目录。
 const settingsQueue = createAutoSaveQueue<AhaSettingsV2>({
   read: () => {
     if (!settings) throw new Error("设置尚未加载");
@@ -65,9 +48,9 @@ const settingsQueue = createAutoSaveQueue<AhaSettingsV2>({
   save: (value) => invoke<AhaSettingsV2>("aha_save_settings_v2", { settings: value }),
   onSaved: (value) => {
     settings = value;
-    void queryClient.invalidateQueries({ queryKey: CHAT_MODELS_QUERY_KEY });
   },
   onStatus: notify,
+  onError: (message) => toast.error("保存失败：" + message),
 });
 
 const categoryQueue = createAutoSaveQueue<ChatCategoryAgentConfig[]>({
@@ -79,6 +62,7 @@ const categoryQueue = createAutoSaveQueue<ChatCategoryAgentConfig[]>({
     replaceCategories(configs);
   },
   onStatus: notify,
+  onError: (message) => toast.error("保存失败：" + message),
 });
 
 type Subscriber = () => void;
@@ -234,10 +218,6 @@ async function flush(): Promise<boolean> {
   return true;
 }
 
-/**
- * 订阅模块级单例 Aha 设置 store（失焦/变更自动保存管线，替代旧的全局手动保存按钮）。
- * 首个订阅者挂载时惰性加载一次；之后所有弹窗实例共享同一份状态。
- */
-export function useAhaSettingsStore(): AhaSettingsStore {
+export function useAhaSettings(): AhaSettingsStore {
   return useSyncExternalStore(subscribe, getSnapshot);
 }

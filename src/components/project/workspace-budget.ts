@@ -12,7 +12,7 @@
  * 默认值对应 16px 根字号的桌面窗口，运行时由 readWorkspaceChrome 传入实时 CSS 尺寸。
  */
 
-export interface WorkspaceChromeSizes {
+interface WorkspaceChromeSizes {
   /** 全局应用 rail 宽，包含图标下方的入口文字。 */
   railWidth: number;
   /** 上下文导航收起时保留的展开按钮栏宽。 */
@@ -37,7 +37,7 @@ export interface WorkspaceChromeSizes {
 
 /**
  * 终端 dock 高度范围（单一出处）：workspace-prefs 的 sanitize 与
- * useProjectPanels 的拖拽钳制共用，避免三处字面量漂移。
+ * ShellTerminalPanel 的拖拽钳制共用，避免三处字面量漂移。
  */
 export const TERMINAL_HEIGHT_LIMITS = { min: 100, max: 600 } as const;
 
@@ -71,7 +71,7 @@ export interface WorkspaceBudgetInput {
   editorRatioPref: number;
 }
 
-export type WorkspaceDegradation =
+type WorkspaceDegradation =
   | { kind: "terminal-height-clamped"; from: number; to: number }
   | { kind: "main-height-below-min"; height: number }
   | { kind: "nav-collapsed" }
@@ -82,6 +82,7 @@ export interface WorkspaceBudget {
   collapsedNavWidth: number;
   /** 临时适配后的导航宽（0 = 收起）。 */
   navWidth: number;
+  navFits: boolean;
   /** 临时适配后的终端高度（0 = 关闭）。 */
   terminalHeight: number;
   /** 中央主区可用宽。 */
@@ -134,10 +135,11 @@ export function resolveWorkspaceBudget(input: WorkspaceBudgetInput): WorkspaceBu
 
   // ── 导航 ────────────────────────────────────────────────
   let navWidth = 0;
+  const preferred = clamp(input.navWidthPref, chrome.navMin, chrome.navMax);
+  const navFits = availableWidth - preferred >= chrome.minChatWidth;
   if (input.navOpen) {
-    const preferred = clamp(input.navWidthPref, chrome.navMin, chrome.navMax);
     // 收起导航前至少保证单栏对话最小宽
-    if (availableWidth - preferred >= chrome.minChatWidth) {
+    if (navFits) {
       navWidth = preferred;
     } else {
       degradations.push({ kind: "nav-collapsed" });
@@ -195,6 +197,7 @@ export function resolveWorkspaceBudget(input: WorkspaceBudgetInput): WorkspaceBu
     railWidth: chrome.railWidth,
     collapsedNavWidth,
     navWidth,
+    navFits,
     terminalHeight,
     mainWidth,
     mainHeight,

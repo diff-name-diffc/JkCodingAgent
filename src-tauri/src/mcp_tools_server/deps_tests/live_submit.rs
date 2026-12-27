@@ -1,7 +1,7 @@
 //! 真实内核、真实 HTTP MCP、回环模拟模型。只读临时库中的空 SSH 配置。
 use super::*;
 use crate::agent::config::DispatcherAgentConfig;
-use crate::kernel::client::{KernelGrpcClient, ModelRouteAuth};
+use crate::kernel::client::KernelGrpcClient;
 use crate::kernel::process::KernelProcessManager;
 use crate::kernel::proto::v1::*;
 use crate::kernel::turn_config::build_turn_config;
@@ -97,15 +97,22 @@ async fn live_submit_turn_calls_bound_ssh_list_servers() {
     let cfg = DispatcherAgentConfig {
         root_dir: dir.path().canonicalize().unwrap(),
         db_path: dir.path().join("mcp.sqlite3"),
-        temperature: 0.1,
     };
+    let mut settings = db.get_settings_v2().unwrap();
+    settings.chat.chat_model_configs = vec![crate::agent::db::DispatcherModelConfig {
+        api_key: "test-key".into(),
+        url: gateway_url,
+        model: "mock-model".into(),
+        active: true,
+        ..Default::default()
+    }];
+    db.save_settings_v2(&settings).unwrap();
     let mut turn = build_turn_config(
         &db,
         &cfg,
         &McpRegistry::new(db.clone()),
         (host.url(), host.token()),
         &binding,
-        None,
         None,
     )
     .unwrap();
@@ -114,23 +121,18 @@ async fn live_submit_turn_calls_bound_ssh_list_servers() {
     let text = "列出服务器配置";
     let _lease = host.turns.bind(&binding.thread_id, &mut turn.mcp_meta);
     let turn_id = turn.mcp_meta[TURN_KEY].clone();
-    let auth = ModelRouteAuth {
-        api_key: "test-key".into(),
-        gateway_url,
-        project_id: "work".into(),
-    };
     let req = identity
         .model_request(
             SubmitTurnRequest {
                 target: Some(submit_turn_request::Target::ThreadId(binding.thread_id)),
                 text: text.into(),
-                model: "mock-model".into(),
+                model: turn.model,
                 mcp_servers: turn.mcp_servers,
                 mcp_meta: turn.mcp_meta,
                 execution_mode: ExecutionMode::Standard as i32,
                 ..Default::default()
             },
-            &auth,
+            &turn.auth,
         )
         .unwrap();
     let mut count = 0;

@@ -1,8 +1,4 @@
 //! 应用级键值配置：app_config 表（key → value_json）。
-//!
-//! 承载不属于智能体领域但同属应用生命周期配置的条目：全局浏览器选项
-//! （browser）。外观主题已并入 `AhaSettingsV2`
-//! （dispatcher_settings.theme），不再占用本表。
 
 use anyhow::{Context, Result};
 use rusqlite::{params, OptionalExtension, Transaction};

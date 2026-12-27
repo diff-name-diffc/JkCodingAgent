@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::mcp::project_file::read_project_mcp_config_sync;
 use crate::mcp::{McpConfig, McpScope};
+use crate::shared::path::managed_path;
 
 pub(super) struct LoadedScopeConfig {
     pub project_path: Option<PathBuf>,
@@ -32,11 +32,26 @@ pub(super) fn load_merged_config(
             config: Ok(global),
         }),
         McpScope::Project(path) => {
-            let loaded = read_project_mcp_config_sync(path)?;
-            let config = loaded.config.map(|project| merge_configs(global, project));
+            let file = managed_path(path, &path.join(".jkcodingagent/mcp.json"))?;
+            let config = match std::fs::read(&file) {
+                Ok(raw) => serde_json::from_slice(&raw)
+                    .map_err(|error| format!("解析 {} 失败：{error}", file.display()))
+                    .map(|project| merge_configs(global, project)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(global),
+                Err(error) => Err(format!("读取 {} 失败：{error}", file.display())),
+            };
+            let flags = db.project_mcp_flags(path).map_err(|e| format!("{e:#}"))?;
+            let config = config.map(|mut config| {
+                for (name, enabled) in flags {
+                    if let Some(server) = config.servers.get_mut(&name) {
+                        server.enabled = Some(enabled);
+                    }
+                }
+                config
+            });
             Ok(LoadedScopeConfig {
                 project_path: Some(path.to_path_buf()),
-                config_path: Some(loaded.config_path),
+                config_path: Some(file),
                 config,
             })
         }

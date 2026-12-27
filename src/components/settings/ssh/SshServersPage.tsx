@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Download, Plus, RefreshCw, Server } from "lucide-react";
 import type { SshServerConfig } from "../../../types";
@@ -7,11 +7,6 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { EmptyState } from "../../ui/empty-state";
 import { Section } from "../Section";
 import { toast } from "../../Toast";
-import {
-  loadSshTestRecords,
-  recordSshTest,
-  type ProviderTestRecord,
-} from "../providers/provider-prefs";
 import { SshImportDialog } from "./SshImportDialog";
 import { SshServerCard } from "./SshServerCard";
 import { SSH_DEFAULT_COMMAND_TIMEOUT_SECS } from "./ssh-limits";
@@ -41,82 +36,52 @@ export function SshServersPage() {
   const ssh = useSshServersConfig();
   const { config, setConfig, loading, loadError, saveError, scheduleSave, loadConfig } = ssh;
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const serverList = useRef<HTMLDivElement>(null);
-  const [testRecords, setTestRecords] = useState<Record<string, ProviderTestRecord>>(() =>
-    loadSshTestRecords(),
-  );
   const [expandedAudit, setExpandedAudit] = useState<string | null>(null);
-  const [pendingDeleteIndex, setPendingDeleteIndex] = useState<number | null>(null);
+  const [pendingDeleteServer, setPendingDeleteServer] = useState<SshServerConfig | null>(null);
   // 导入本机 ~/.ssh/config：非空时展示选择对话框。
   const [importEntries, setImportEntries] = useState<SshServerConfig[] | null>(null);
   const [importing, setImporting] = useState(false);
   // 每台服务器默认折叠，仅在用户展开或新增时展开其详细配置。
-  const [expandedServers, setExpandedServers] = useState<Set<number>>(new Set());
+  const [expandedServers, setExpandedServers] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     void loadConfig();
-    // 服务器字段在失焦时提交。Escape 需在 Radix 的关闭检查前触发失焦。
-    function commitBeforeClose(event: KeyboardEvent) {
-      if (
-        event.key === "Escape" &&
-        !event.isComposing &&
-        event.target instanceof HTMLInputElement &&
-        serverList.current?.contains(event.target)
-      )
-        event.target.blur();
-    }
-    window.addEventListener("keydown", commitBeforeClose, true);
-    return () => window.removeEventListener("keydown", commitBeforeClose, true);
   }, [loadConfig]);
 
   function updateServer(
-    index: number,
-    updater: (server: SshServerConfig) => SshServerConfig,
-    fieldId?: string,
+    id: string,
+    update: (server: SshServerConfig) => SshServerConfig,
+    fieldId: string,
   ) {
-    setConfig((prev) => ({
-      servers: prev.servers.map((server, i) => (i === index ? updater(server) : server)),
+    setConfig(({ servers }) => ({
+      servers: servers.map((server) => (server.id === id ? update(server) : server)),
     }));
     scheduleSave(fieldId);
   }
 
-  function toggleServer(index: number) {
+  function toggleServer(id: string) {
     setExpandedServers((prev) => {
       const next = new Set(prev);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   }
 
   function addServer() {
-    const newIndex = config.servers.length;
-    setConfig((prev) => ({
-      servers: [...prev.servers, { ...EMPTY_SERVER, id: nextServerId(prev.servers) }],
-    }));
-    // 新增的服务器自动展开，方便立即填写。
-    setExpandedServers((prev) => new Set(prev).add(newIndex));
-    scheduleSave();
+    const id = nextServerId(config.servers);
+    setConfig(({ servers }) => ({ servers: [...servers, { ...EMPTY_SERVER, id }] }));
+    setExpandedServers((prev) => new Set(prev).add(id));
   }
 
-  function removeServer(index: number) {
-    setConfig((prev) => ({ servers: prev.servers.filter((_, i) => i !== index) }));
-    // 删除后保持其余服务器展开状态与列表下标一致。
+  function removeServer(id: string) {
+    setConfig(({ servers }) => ({ servers: servers.filter((server) => server.id !== id) }));
     setExpandedServers((prev) => {
-      const next = new Set<number>();
-      for (const i of prev) {
-        if (i < index) next.add(i);
-        else if (i > index) next.add(i - 1);
-      }
+      const next = new Set(prev);
+      next.delete(id);
       return next;
     });
     scheduleSave();
-  }
-
-  function handleTested(serverId: string, status: "ok" | "failed") {
-    const record: ProviderTestRecord = { status, at: Date.now() };
-    recordSshTest(serverId, record);
-    setTestRecords((prev) => ({ ...prev, [serverId]: record }));
   }
 
   async function openImport() {
@@ -140,26 +105,14 @@ export function SshServersPage() {
       setImportEntries(null);
       return;
     }
-    const startIndex = config.servers.length;
-    setConfig((prev) => {
-      // 与现有服务器及批次内部做 id 去重（导入条目之间已在后端去重）。
-      const used = new Set(prev.servers.map((server) => server.id));
-      const appended = selected.map((entry) => {
-        const base = entry.id || nextServerId([...prev.servers]);
-        const id = uniqueImportServerId(base, used);
-        used.add(id);
-        return { ...entry, id };
-      });
-      return { servers: [...prev.servers, ...appended] };
+    const used = new Set(config.servers.map((server) => server.id));
+    const appended = selected.map((entry) => {
+      const id = uniqueImportServerId(entry.id || nextServerId(config.servers), used);
+      used.add(id);
+      return { ...entry, id };
     });
-    // 新导入的条目自动展开，方便补充密码等未导入的凭据。
-    setExpandedServers((prev) => {
-      const next = new Set(prev);
-      for (let offset = 0; offset < selected.length; offset += 1) {
-        next.add(startIndex + offset);
-      }
-      return next;
-    });
+    setConfig(({ servers }) => ({ servers: [...servers, ...appended] }));
+    setExpandedServers((prev) => new Set([...prev, ...appended.map((entry) => entry.id)]));
     setImportEntries(null);
     // 后端校验是全有或全无：缺凭据的条目保存必失败，还会连累整批配置。
     // 存在不完整条目时不立即触发保存（等用户补全凭据后的编辑再触发），
@@ -179,9 +132,6 @@ export function SshServersPage() {
     }
   }
 
-  const pendingDeleteServer =
-    pendingDeleteIndex !== null ? config.servers[pendingDeleteIndex] : undefined;
-
   return (
     <div className="space-y-8">
       <Section
@@ -199,7 +149,9 @@ export function SshServersPage() {
               disabled={loading || ssh.incomplete}
             >
               <RefreshCw
-                className={loading ? "animate-spin motion-reduce:animate-none" : undefined}
+                className={
+                  loading ? "motion-safe:animate-spin motion-reduce:animate-none" : undefined
+                }
                 aria-hidden="true"
               />
               {saveError ? "重试保存" : loadError ? "重试加载" : "刷新"}
@@ -229,7 +181,7 @@ export function SshServersPage() {
               <span className="min-w-0 grow basis-48 break-words text-warning">
                 {saveError
                   ? `保存失败：${saveError.message}`
-                  : "请补全导入服务器的密码或私钥路径后再保存。"}
+                  : "请补全主机、用户名和认证信息后再保存。"}
               </span>
               <Button
                 variant="outline"
@@ -270,21 +222,17 @@ export function SshServersPage() {
               />
             )
           ) : (
-            <div ref={serverList} className="space-y-2.5">
-              {config.servers.map((server, index) => (
+            <div className="space-y-2.5">
+              {config.servers.map((server) => (
                 <SshServerCard
                   key={server.id}
                   server={server}
-                  expanded={expandedServers.has(index)}
-                  testRecord={server.id ? testRecords[server.id] : undefined}
+                  expanded={expandedServers.has(server.id)}
                   errorFieldId={saveError?.fieldId}
                   errorMessage={saveError?.message}
-                  onToggleExpand={() => toggleServer(index)}
-                  onUpdate={(updater, fieldId) => updateServer(index, updater, fieldId)}
-                  onRemove={() => setPendingDeleteIndex(index)}
-                  onTested={(status) => {
-                    if (server.id.trim()) handleTested(server.id, status);
-                  }}
+                  onToggleExpand={() => toggleServer(server.id)}
+                  onUpdate={(updater, fieldId) => updateServer(server.id, updater, fieldId)}
+                  onRemove={() => setPendingDeleteServer(server)}
                 />
               ))}
             </div>
@@ -333,7 +281,7 @@ export function SshServersPage() {
         }}
       />
       <ConfirmDialog
-        open={pendingDeleteIndex !== null}
+        open={pendingDeleteServer !== null}
         title="删除 SSH 服务器"
         description={
           pendingDeleteServer
@@ -342,10 +290,10 @@ export function SshServersPage() {
         }
         confirmLabel="删除"
         onConfirm={() => {
-          if (pendingDeleteIndex !== null) removeServer(pendingDeleteIndex);
-          setPendingDeleteIndex(null);
+          if (pendingDeleteServer !== null) removeServer(pendingDeleteServer.id);
+          setPendingDeleteServer(null);
         }}
-        onCancel={() => setPendingDeleteIndex(null)}
+        onCancel={() => setPendingDeleteServer(null)}
       />
     </div>
   );

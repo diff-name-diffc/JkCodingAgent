@@ -86,9 +86,22 @@ describe("trimMcpStatusToTools", () => {
     expect(healthy.aggregate).toBe("healthy");
   });
 
-  it("returns null when nothing is configured or nothing matches", () => {
+  it("未选择工具或尚未加载时不显示连接详情", () => {
     expect(trimMcpStatusToTools(full, new Set())).toBeNull();
-    expect(trimMcpStatusToTools(full, new Set(["mcp__gone__tool"]))).toBeNull();
     expect(trimMcpStatusToTools(null, new Set(["mcp__files__list"]))).toBeNull();
+  });
+  it("所有或部分已选工具不可用时，列出具体工具并保留异常状态", () => {
+    const missing = "mcp__gone__tool";
+    const gone = trimMcpStatusToTools(full, new Set([missing]));
+    expect(gone).toMatchObject({ servers: [], unavailable: [missing], aggregate: "degraded" });
+    const partial = trimMcpStatusToTools(full, new Set([missing, "mcp__files__list"]));
+    expect(partial).toMatchObject({
+      healthyServerCount: 1,
+      unavailable: [missing],
+      aggregate: "degraded",
+    });
+    expect(
+      trimMcpStatusToTools({ ...full, configError: "配置解析失败" }, new Set([missing]))?.aggregate,
+    ).toBe("invalid_config");
   });
 });

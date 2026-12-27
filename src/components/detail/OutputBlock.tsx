@@ -1,6 +1,6 @@
 import { cn } from "../../lib/cn";
 
-export interface OutputBlockProps {
+interface OutputBlockProps {
   text: string;
   emptyHint?: string;
   maxChars?: number;

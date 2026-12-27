@@ -1,40 +1,11 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
-
 use anyhow::Context;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use tauri_plugin_dialog::DialogExt;
 
 use crate::agent::DispatcherState;
 use crate::shared::error::{CommandResult, IntoCommandResult};
 
-type StorageResult<T> = std::result::Result<T, StorageError>;
-
-#[derive(Debug, thiserror::Error)]
-pub enum StorageError {
-    #[error("{action} 失败（{path}）：{source}")]
-    Io {
-        action: &'static str,
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-}
-
-fn io_error(
-    action: &'static str,
-    path: impl Into<PathBuf>,
-) -> impl FnOnce(std::io::Error) -> StorageError {
-    move |source| StorageError::Io {
-        action,
-        path: path.into(),
-        source,
-    }
-}
-
-// ── Data types (mirror TypeScript interfaces) ────────────────────────────────
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug)]
 pub struct Project {
     pub id: String,
     pub name: String,
@@ -43,53 +14,66 @@ pub struct Project {
     pub last_opened_at: i64,
 }
 
-// ── Atomic write (write to tmp then rename) ───────────────────────────────────
-
-/// 原子写入：先写入唯一临时文件，再 rename 到目标路径。
-/// 临时文件名包含 pid + 纳秒时间戳，避免并发写入时临时文件相互覆盖。
-pub fn atomic_write(path: &Path, content: &str) -> StorageResult<()> {
-    let uid = format!(
-        "{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    );
-    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let tmp = path.with_file_name(format!(".{file_name}.{uid}.tmp"));
-    fs::write(&tmp, content).map_err(io_error("写入临时文件", tmp.clone()))?;
-    // 覆盖已有文件时保留其权限位：临时文件按默认权限（受 umask 影响）创建，
-    // rename 直接替换目录项，不恢复会丢失既有文件的可执行位等特殊权限
-    //（旧「打开+截断」写法天然保留 mode）。
-    if let Ok(metadata) = fs::metadata(path) {
-        let permissions = metadata.permissions();
-        fs::set_permissions(&tmp, permissions).map_err(io_error("恢复文件权限", tmp.clone()))?;
-    }
-    fs::rename(&tmp, path).map_err(io_error("替换目标文件", path))
-}
-
-// ── Tauri commands（projects 表为唯一权威源）────────────────────────────────
-
 #[tauri::command]
-pub fn load_projects(state: tauri::State<'_, DispatcherState>) -> CommandResult<Vec<Project>> {
-    state
-        .db()
-        .list_projects()
-        .context("加载项目列表失败")
-        .into_command_result()
-}
-
-#[tauri::command]
-pub fn save_projects(
+pub async fn load_projects(
     state: tauri::State<'_, DispatcherState>,
-    projects: Vec<Project>,
-) -> CommandResult<()> {
-    state
-        .db()
-        .save_projects_all(&projects)
-        .context("保存项目列表失败")
+) -> CommandResult<Vec<Project>> {
+    let db = state.db().clone();
+    tokio::task::spawn_blocking(move || {
+        db.list_projects()
+            .context("加载项目列表失败")
+            .into_command_result()
+    })
+    .await
+    .map_err(|error| format!("加载项目列表任务失败：{error}"))?
+}
+
+/// 已登记项目只接收 id。新增项目的路径必须来自用户在系统文件夹选择器中的选择。
+#[tauri::command]
+pub async fn open_project(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DispatcherState>,
+    project_id: Option<String>,
+) -> CommandResult<Option<Project>> {
+    let db = state.db().clone();
+    if let Some(id) = project_id {
+        return tokio::task::spawn_blocking(move || {
+            db.touch_project(&id, chrono::Utc::now().timestamp_millis())
+                .map(Some)
+                .into_command_result()
+        })
+        .await
+        .map_err(|error| format!("打开项目任务失败：{error}"))?;
+    }
+    tokio::task::spawn_blocking(move || {
+        let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+            return Ok(None);
+        };
+        let selected = folder
+            .into_path()
+            .map_err(|error| format!("选择的目录路径无效：{error}"))?;
+        let path = selected
+            .canonicalize()
+            .map_err(|error| format!("读取项目目录失败：{error}"))?;
+        if !path.is_dir() {
+            return Err("项目路径不是目录".to_string());
+        }
+        let raw = path.to_str().ok_or("项目路径包含非 UTF-8 字符")?;
+        let name = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or(raw);
+        db.register_project(&Project {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.to_owned(),
+            path: raw.to_owned(),
+            last_opened_at: chrono::Utc::now().timestamp_millis(),
+        })
+        .map(Some)
         .into_command_result()
+    })
+    .await
+    .map_err(|error| format!("选择项目任务失败：{error}"))?
 }
 
 /// `project_delete` 的返回值：随删除结果带出被级联删除的会话 id，

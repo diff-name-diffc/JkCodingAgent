@@ -8,6 +8,7 @@ use russh::keys::{PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use sha2::{Digest, Sha256};
 
 use super::audit::{sanitize_error_text, sanitize_ssh_error};
+use super::db::HostKeyChange;
 use super::validation::{expand_key_path, MAX_TIMEOUT_SECS};
 use super::{SshAuthMethod, SshDb, SshServerConfig};
 
@@ -18,7 +19,8 @@ use super::{SshAuthMethod, SshDb, SshServerConfig};
 pub(super) struct SshClientHandler {
     server_id: String,
     db: SshDb,
-    reject_reason: Arc<Mutex<Option<String>>>,
+    approved: Option<HostKeyChange>,
+    reject_reason: Arc<Mutex<Option<ConnectError>>>,
     accepted_key: Arc<Mutex<Option<PublicKey>>>,
 }
 
@@ -35,30 +37,18 @@ impl client::Handler for SshClientHandler {
         let fingerprint = match host_key_fingerprint(&key) {
             Ok(fingerprint) => fingerprint,
             Err(error) => {
-                *self.reject_reason.lock() = Some(format!(
+                *self.reject_reason.lock() = Some(ConnectError::permanent(format!(
                     "SSH server {} 的主机公钥编码失败，已拒绝连接：{error}",
                     self.server_id
-                ));
+                )));
                 return Ok(false);
             }
         };
         let db = self.db.clone();
         let server_id = self.server_id.clone();
-        // 固定记录的读写在本地 SQLite 上，放入 spawn_blocking 遵守「不阻塞执行器」约定。
-        let verdict = tokio::task::spawn_blocking({
-            let fingerprint = fingerprint.clone();
-            move || -> Result<Option<String>, String> {
-                match db.host_key_pin(&server_id)? {
-                    Some(pinned) if pinned == fingerprint => Ok(None),
-                    Some(pinned) => Ok(Some(format!(
-                        "SSH server {server_id} 的主机密钥与已固定指纹不一致（疑似中间人攻击，或服务器已重建）：\n固定指纹：{pinned}\n实际指纹：{fingerprint}\n如确认是合法变更，请在应用的 SSH 设置中重新测试连接并更新指纹。"
-                    ))),
-                    None => {
-                        db.set_host_key_pin(&server_id, &fingerprint)?;
-                        Ok(None)
-                    }
-                }
-            }
+        let approved = self.approved.take();
+        let verdict = tokio::task::spawn_blocking(move || {
+            db.check_host_key(&server_id, fingerprint, approved)
         })
         .await
         .unwrap_or_else(|error| Err(error.to_string()));
@@ -67,14 +57,21 @@ impl client::Handler for SshClientHandler {
                 *self.accepted_key.lock() = Some(key.clone());
                 Ok(true)
             }
-            Ok(Some(reason)) => {
-                *self.reject_reason.lock() = Some(reason);
+            Ok(Some(change)) => {
+                let message = format!(
+                    "SSH server {} 主机密钥不一致，已拒绝连接。\n固定指纹：{}\n实际指纹：{}",
+                    self.server_id, change.pinned, change.presented
+                );
+                *self.reject_reason.lock() = Some(ConnectError {
+                    change: Some(change),
+                    ..ConnectError::permanent(message)
+                });
                 Ok(false)
             }
-            // fail-closed：固定记录读写失败时拒绝连接。
             Err(error) => {
-                *self.reject_reason.lock() =
-                    Some(format!("主机密钥固定记录读写失败，已拒绝连接：{error}"));
+                *self.reject_reason.lock() = Some(ConnectError::permanent(format!(
+                    "主机指纹校验失败，已拒绝连接：{error}"
+                )));
                 Ok(false)
             }
         }
@@ -95,17 +92,20 @@ fn host_key_fingerprint(key: &PublicKey) -> Result<String, String> {
 /// 建连失败 + 瞬态分类。`transient = true` 表示网络层瞬态错误
 /// （路由抖动、连接被重置等），值得短退避后重试一次；认证被拒、
 /// 主机密钥不一致、私钥加载失败等是确定性失败，重试只会掩盖真实原因。
-#[derive(Clone, Debug)]
-pub(super) struct ConnectError {
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct ConnectError {
+    change: Option<HostKeyChange>,
     pub(super) message: String,
-    pub(super) transient: bool,
+    #[serde(skip)]
+    transient: bool,
 }
 
 impl ConnectError {
-    fn permanent(message: String) -> Self {
+    pub(super) fn permanent(message: String) -> Self {
         Self {
             message,
             transient: false,
+            change: None,
         }
     }
 }
@@ -165,19 +165,13 @@ where
             tokio::time::sleep(retry_delay).await;
             match attempt().await {
                 Ok(value) => Ok(value),
-                Err(second) => {
-                    let message = if second.transient {
-                        format!(
-                            "{}（已自动重试一次仍失败，多为瞬时网络中断；若持续失败请检查本机网络/VPN 与服务器可达性）",
-                            second.message
-                        )
-                    } else {
-                        second.message
-                    };
-                    Err(ConnectError {
-                        message,
-                        transient: second.transient,
-                    })
+                Err(mut second) => {
+                    if second.transient {
+                        second
+                            .message
+                            .push_str("（已自动重试一次仍失败，请检查本机网络与服务器可达性）");
+                    }
+                    Err(second)
                 }
             }
         }
@@ -201,23 +195,35 @@ pub(super) async fn connect_verified(
     server: &SshServerConfig,
     ssh_db: &SshDb,
 ) -> Result<(Handle<SshClientHandler>, PublicKey), String> {
+    connect_with_approval(server, ssh_db, None)
+        .await
+        .map_err(|error| error.message)
+}
+
+/// 只有设置页测试允许携带用户刚确认的指纹对。
+pub(super) async fn connect_with_approval(
+    server: &SshServerConfig,
+    ssh_db: &SshDb,
+    approved: Option<HostKeyChange>,
+) -> Result<(Handle<SshClientHandler>, PublicKey), ConnectError> {
     with_one_transient_retry(
-        || connect_once(server, ssh_db),
+        || connect_once(server, ssh_db, approved.clone()),
         TRANSIENT_CONNECT_RETRY_DELAY,
     )
     .await
-    .map_err(|error| error.message)
 }
 
 /// 单次建连尝试：TCP + SSH 握手 + 认证，失败按确定性/瞬态分类。
 async fn connect_once(
     server: &SshServerConfig,
     ssh_db: &SshDb,
+    approved: Option<HostKeyChange>,
 ) -> Result<(Handle<SshClientHandler>, PublicKey), ConnectError> {
     let address = format!("{}:{}", server.host, server.port);
     let reject_reason = Arc::new(Mutex::new(None));
     let accepted_key = Arc::new(Mutex::new(None));
     let handler = SshClientHandler {
+        approved,
         server_id: server.id.clone(),
         db: ssh_db.clone(),
         reject_reason: reject_reason.clone(),
@@ -261,11 +267,12 @@ async fn connect_once(
             // 主机密钥校验拒绝 / 固定记录故障：用 handler 记录的详细原因。
             let transient = is_transient_connect_error(&error);
             if let Some(reason) = reject_reason.lock().clone() {
-                return Err(ConnectError::permanent(reason));
+                return Err(reason);
             }
             return Err(ConnectError {
                 message: sanitize_ssh_error(&format!("连接 SSH server {} 失败", server.id), error),
                 transient,
+                change: None,
             });
         }
         Ok(Ok(handle)) => handle,

@@ -35,11 +35,11 @@ export const KernelSubagentCard = memo(function KernelSubagentCard({
         <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-xs">
           <ChevronRight
             aria-hidden
-            className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
+            className="h-3.5 w-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform group-open:rotate-90 motion-reduce:transition-none"
           />
           {isRunning ? (
             <Loader2
-              className="h-3.5 w-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none"
+              className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin text-primary motion-reduce:animate-none"
               aria-hidden
             />
           ) : (

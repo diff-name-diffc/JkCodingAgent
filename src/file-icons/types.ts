@@ -1,4 +1,4 @@
-export type FileIconGlyph =
+type FileIconGlyph =
   | "badge"
   | "lines"
   | "markdown"
@@ -26,7 +26,7 @@ export type FileIconGlyph =
   | "globe"
   | "wasm";
 
-export type FileCategory =
+type FileCategory =
   | "folder"
   | "code"
   | "config"

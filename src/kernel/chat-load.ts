@@ -3,8 +3,8 @@
  * 渲染分组规则见 `step-projection.ts`；待处理的 `userInput`（`status === 'pending'`）置底浮动。
  */
 
+import { userMessageContent } from "../lib/chat-images";
 import type { KernelThreadDetail, KernelTurnItem, KernelUserInputRequested } from "../types/kernel";
-import { projectKernelRenderEntries, type KernelRenderEntry } from "./step-projection";
 import {
   MAIN_OWNER,
   toolBlockId,
@@ -58,8 +58,11 @@ export function loadKernelTurnItems(
         type: "user",
         id: item.id || `user:${++seq}`,
         turnId,
-        text: texts.join("\n"),
-        images: images.length || !cached ? images : cached,
+        ...userMessageContent(
+          state.threadId,
+          texts.join("\n"),
+          images.length || !cached ? images : cached,
+        ),
         originKind: origin?.kind || "user",
         requestId: origin?.requestId || undefined,
       });
@@ -291,17 +294,4 @@ export function reconcilePendingUserInput(
     else blocks.push(next);
   }
   return { ...state, blocks };
-}
-
-export type { KernelRenderEntry, KernelStep } from "./step-projection";
-
-/**
- * 按模型步投影渲染项（`think → 工具活动 → 草稿正文`，think/工具默认折叠；
- * 最终结论出现时折叠全部过程并外置结论正文；pending `userInput` 置底）。
- */
-export function groupKernelRenderEntries(
-  blocks: KernelBlock[],
-  running = false,
-): KernelRenderEntry[] {
-  return projectKernelRenderEntries(blocks, running);
 }

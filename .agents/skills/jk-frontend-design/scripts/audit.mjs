@@ -1,26 +1,52 @@
 // 仅检查活动区域，打开模态框后不把遮罩下面的按钮误判为重叠。
 export function inspectLayout({ scene, width, height }) {
+  const overlay = [...document.querySelectorAll('[role="dialog"],[role="menu"],[role="listbox"]')]
+    .filter(
+      (el) =>
+        !el.closest('[aria-hidden="true"]') &&
+        el.checkVisibility({ checkVisibilityCSS: true }) &&
+        el.getClientRects().length,
+    )
+    .at(-1);
   const root =
-    document.querySelector('[role="dialog"]') ??
-    document.querySelector('.z-sheet-content > aside[aria-label="项目上下文导航"]') ??
+    overlay ??
     document.querySelector(scene === "drawer" ? 'aside[aria-label="会话侧边栏"]' : "#root");
   const issues = [];
   const name = (el) =>
     el.getAttribute("aria-label") || el.innerText?.trim().slice(0, 32) || el.tagName;
   if (!root?.innerText.trim()) throw new Error("目标区域为空白");
+  if (overlay) {
+    const bounds = overlay.getBoundingClientRect();
+    const hit = document.elementFromPoint(
+      bounds.x + bounds.width / 2,
+      bounds.y + bounds.height / 2,
+    );
+    if (!overlay.contains(hit)) issues.push("活动弹层被其他面板遮挡");
+  }
   if (
     innerWidth !== width ||
     innerHeight !== height ||
     document.documentElement.scrollWidth > width + 1
   )
     issues.push("视口尺寸或页面宽度异常");
+  if (scene === "imagePreview") {
+    const image = root.querySelector("img");
+    const button = root.querySelector("button");
+    if (!image?.naturalWidth || !button) throw new Error("附图或预览控件未就绪");
+    if (button.getBoundingClientRect().bottom > image.getBoundingClientRect().top)
+      issues.push("关闭按钮遮挡预览图片");
+  }
   if (root.innerText.includes("渲染出错")) issues.push("React 错误边界");
+  if (
+    /加载会话历史失败|同步待回答请求失败|无法读取会话|读取分类失败|设置加载失败|视觉场景缺少 IPC 数据/.test(
+      root.innerText,
+    )
+  )
+    issues.push("宿主数据加载失败");
   // 以下是产品使用的等宽栅格。比较相邻卡片的实际坐标与栅格声明，防止局部偏移或间距叠加。
   const gridSelector = {
-    chat: 'main [aria-busy="false"] ul[role="list"]',
-    projects: '[aria-labelledby="recent-projects-heading"] ul',
-    settings: "fieldset > .grid",
-    providers: '[aria-label="模型服务分类"]',
+    chat: 'main [aria-label="对话分类"]',
+    settings: '[aria-label="模型服务分类"]',
   }[scene];
   if (gridSelector) {
     const grid = root.querySelector(gridSelector);
@@ -28,7 +54,7 @@ export function inspectLayout({ scene, width, height }) {
     const css = getComputedStyle(grid);
     const columns = css.gridTemplateColumns.split(" ").length;
     const items = [...grid.children].map((el) => el.getBoundingClientRect());
-    if (css.display !== "grid" || (scene === "projects" && columns !== (width < 840 ? 1 : 2))) {
+    if (css.display !== "grid" || ![1, 2, 4].includes(columns)) {
       issues.push("栅格列数或布局模式异常");
     }
     for (let i = 1; i < items.length; i++) {
@@ -48,6 +74,19 @@ export function inspectLayout({ scene, width, height }) {
         issues.push("第 " + (i + 1) + " 个栅格项宽度、对齐或留白异常");
       }
     }
+  }
+  if (scene === "projects") {
+    const rows = [...root.querySelectorAll("main li")].map((row) => row.getBoundingClientRect());
+    if (
+      rows.length < 2 ||
+      rows.some(
+        (row, i) =>
+          row.x !== rows[0].x ||
+          row.width !== rows[0].width ||
+          (i > 0 && row.top < rows[i - 1].bottom - 1),
+      )
+    )
+      issues.push("项目列表行未对齐");
   }
   if (scene === "log") {
     const rows = [...root.querySelectorAll("[data-line]")].slice(0, 5);
@@ -76,7 +115,7 @@ export function inspectLayout({ scene, width, height }) {
     if (r.width <= 1 || r.height <= 1 || r.top >= height || r.bottom <= 0) continue;
     const css = getComputedStyle(el);
     const control = el.matches(
-      'button,a[href],input,textarea,[role="button"],[role="treeitem"],[role="tab"],[role="combobox"],[role="switch"]',
+      'button,a[href],input,textarea,[role="button"],[role="treeitem"],[role="tab"],[role="combobox"],[role="switch"],[role="menuitem"],[role="menuitemradio"],[role="option"]',
     );
     const text = [...el.childNodes].some(
       (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim(),

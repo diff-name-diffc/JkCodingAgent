@@ -1,50 +1,44 @@
-import { ArrowUpRight } from "lucide-react";
-import { cn } from "../../lib/cn";
-import { PLAIN_CHAT_EMPTY_STATE } from "./chat-empty-content";
-import { ChatWelcomeHeading } from "./chat-welcome-heading";
+import { ArrowUpRight, MessageSquareText } from "lucide-react";
+import { Button } from "../ui/button";
+import { EmptyState } from "../ui/empty-state";
 
-export interface EmptyChatStateProps {
-  onPickPrompt: (prompt: string) => void;
-  prompts?: string[];
+export interface ChatEmptyStateContent {
   title?: string;
   copy?: string;
-  className?: string;
+  prompts?: string[];
 }
 
 export function EmptyChatState({
   onPickPrompt,
-  prompts = PLAIN_CHAT_EMPTY_STATE.prompts,
-  title = PLAIN_CHAT_EMPTY_STATE.title,
-  copy = PLAIN_CHAT_EMPTY_STATE.copy,
-  className,
-}: EmptyChatStateProps) {
+  prompts = [],
+  title = "开始对话",
+  copy,
+}: ChatEmptyStateContent & { onPickPrompt: (prompt: string) => void }) {
   return (
-    <div
-      className={cn(
-        "@container chat-scroll flex h-full min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-4 sm:py-8 short-height:py-2",
-        className,
-      )}
-    >
-      <div className="my-auto flex w-full max-w-2xl flex-col items-center animate-fade-in">
-        <ChatWelcomeHeading title={title} copy={copy} />
-        <ul className="mt-7 grid w-full grid-cols-1 gap-2.5 p-0 @lg:grid-cols-2" role="list">
-          {prompts.map((prompt) => (
-            <li key={prompt} className="min-w-0">
-              <button
-                type="button"
-                onClick={() => onPickPrompt(prompt)}
-                className="group flex min-h-14 w-full items-start justify-between gap-3 rounded-xl border border-border-subtle bg-card px-3.5 py-3 text-left text-xs leading-5 text-foreground-secondary transition-colors hover:border-primary-border hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-              >
-                <span className="min-w-0 flex-1 text-pretty">{prompt}</span>
-                <ArrowUpRight
-                  className="mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
-                  aria-hidden="true"
-                />
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
+    <div className="chat-scroll flex min-h-0 grow overflow-y-auto px-4 py-3">
+      <EmptyState
+        className="m-auto w-full max-w-md px-0 py-3 [&_h2]:text-xl [&_p]:text-sm"
+        icon={<MessageSquareText />}
+        title={title}
+        description={copy}
+        action={
+          prompts.length > 0 && (
+            <div className="flex w-full flex-col gap-1.5">
+              {prompts.map((prompt) => (
+                <Button
+                  key={prompt}
+                  variant="ghost"
+                  className="h-auto min-h-control-md w-full shrink justify-between gap-3 whitespace-normal px-3 py-2 text-left font-normal hover:bg-primary-subtle hover:text-primary"
+                  onClick={() => onPickPrompt(prompt)}
+                >
+                  {prompt}
+                  <ArrowUpRight className="text-muted-foreground" />
+                </Button>
+              ))}
+            </div>
+          )
+        }
+      />
     </div>
   );
 }

@@ -3,12 +3,10 @@
 //! 项目注册表是应用生命周期配置的一部分（全局权威源，存 SQLite）；
 //! 会话等运行数据以 `project_id` 关联本表，项目删除时在同一事务内级联清理。
 
-use std::path::PathBuf;
-
 use anyhow::{Context, Result};
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 
-use super::content::remove_chat_image_dir;
+use super::kernel_threads::delete_thread_tx;
 use super::DispatcherDb;
 use crate::project::storage::Project;
 
@@ -35,17 +33,27 @@ fn row_to_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
     })
 }
 
-/// 项目删除后需要清理的文件资源（提交成功后 best-effort 执行）。
-pub(crate) struct ProjectCleanupPlan {
-    /// 被级联删除的会话 id 列表（供前端清理内存 store 中的会话残留状态）。
-    pub deleted_session_ids: Vec<String>,
-    /// 会话图片目录（chat-images/{workspace_id}，DB 行已在事务内删除）。
-    pub image_dirs: Vec<PathBuf>,
-    /// 项目仓库内应用自有的运行期数据目录（browser-profile / local_env）。
-    pub workspace_dirs: Vec<PathBuf>,
+fn thread_ids(conn: &rusqlite::Connection, project_id: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT thread_id FROM kernel_threads WHERE kind = 'project' AND project_id = ?1 ORDER BY thread_id",
+    )?;
+    let ids = stmt
+        .query_map([project_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids)
 }
 
 impl DispatcherDb {
+    pub(crate) fn has_project_path(&self, path: &str) -> Result<bool> {
+        self.conn()?
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE path = ?1)",
+                [path],
+                |row| row.get(0),
+            )
+            .context("查询项目目录失败")
+    }
+
     pub fn list_projects(&self) -> Result<Vec<Project>> {
         let conn = self.conn()?;
         let mut stmt = conn
@@ -71,154 +79,56 @@ impl DispatcherDb {
         .context("load project")
     }
 
-    /// 整列表同步保存：前端仍按「重写整个列表」的语义调用，事务内
-    /// 先清空再按顺序插入，保持列表顺序（sort_order）稳定。
-    ///
-    /// 防误用保护：载荷不允许缺失任何现存项目 id——「移除项目」必须走带级联
-    /// 清理的 `delete_project`，否则该项目下的会话/图片等关联数据会成为孤儿。
-    /// 事务用 IMMEDIATE：一上来就持有写锁，「读现存 id 校验 → DELETE 重写」
-    /// 全程不会有其它写者插入提交，消除 DEFERRED 快照下的并发窗口。
-    pub fn save_projects_all(&self, projects: &[Project]) -> Result<()> {
-        let mut conn = self.conn()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing_ids = tx
-            .prepare("SELECT id FROM projects")
-            .context("load existing project ids")?
-            .query_map([], |row| row.get::<_, String>(0))
-            .context("load existing project ids")?
-            .collect::<std::result::Result<std::collections::HashSet<String>, _>>()
-            .context("load existing project ids")?;
-        let payload_ids: std::collections::HashSet<&str> =
-            projects.iter().map(|project| project.id.as_str()).collect();
-        if let Some(missing) = existing_ids
-            .iter()
-            .find(|id| !payload_ids.contains(id.as_str()))
-        {
-            anyhow::bail!(
-                "不允许通过 save_projects 移除项目（会绕过级联清理），请使用 project_delete：缺失项目 {missing}"
-            );
-        }
-        tx.execute("DELETE FROM projects", [])
-            .context("clear projects")?;
-        for (sort_order, project) in projects.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO projects (id, name, path, last_opened_at, sort_order)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+    /// 同一路径重复打开时只更新访问时间，项目 id 和已有会话保持不变。
+    pub fn register_project(&self, project: &Project) -> Result<Project> {
+        self.conn()?
+            .query_row(
+                "INSERT INTO projects (id, name, path, last_opened_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(path) DO UPDATE SET last_opened_at = excluded.last_opened_at
+             RETURNING id, name, path, last_opened_at",
                 params![
                     project.id,
                     project.name,
                     project.path,
-                    project.last_opened_at,
-                    sort_order as i64
+                    project.last_opened_at
                 ],
-            )
-            .with_context(|| format!("insert project {}", project.id))?;
-        }
-        tx.commit().context("commit save projects")
-    }
-
-    /// 列出项目关联的内核线程 id（`project_delete` 据此逐个清理日志快照阻断、
-    /// 浏览器会话、内核线程与交互终端）。
-    pub fn project_session_ids(&self, project_id: &str) -> Result<Vec<String>> {
-        let conn = self.conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT thread_id FROM kernel_threads WHERE kind = 'project' AND project_id = ?1 ORDER BY thread_id",
-        )?;
-        let ids = stmt
-            .query_map(params![project_id], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .context("collect project thread ids")?;
-        Ok(ids)
-    }
-
-    pub(crate) fn delete_project(
-        &self,
-        project_id: &str,
-        expected_ids: &[String],
-    ) -> Result<ProjectCleanupPlan> {
-        let mut conn = self.conn()?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-
-        let project = tx
-            .query_row(
-                "SELECT id, name, path, last_opened_at FROM projects WHERE id = ?1",
-                params![project_id],
                 row_to_project,
             )
-            .optional()
-            .context("load project for delete")?
-            .ok_or_else(|| anyhow::anyhow!("project not found: {project_id}"))?;
+            .context("登记项目失败")
+    }
 
-        let workspace_ids: Vec<String> = {
-            let mut stmt = tx
-                .prepare(
-                    "SELECT thread_id FROM kernel_threads WHERE kind = 'project' AND project_id = ?1 ORDER BY thread_id",
-                )
-                .context("load project kernel threads")?;
-            let ids = stmt
-                .query_map(params![project_id], |row| row.get::<_, String>(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .context("collect project kernel thread ids")?;
-            ids
-        };
+    pub fn touch_project(&self, id: &str, opened_at: i64) -> Result<Project> {
+        // 重新打开时将已验证的旧版系统目录别名归一，保证项目 MCP 开关按同一路径查找。
+        let root = crate::project::registered_root(self, id)?;
+        self.conn()?.query_row(
+            "UPDATE projects SET last_opened_at=?2, path=?3 WHERE id=?1 RETURNING id,name,path,last_opened_at",
+            params![id, opened_at, root.to_str().context("项目路径不是 UTF-8")?],
+            row_to_project,
+        ).context("项目不存在或更新打开时间失败")
+    }
 
-        if workspace_ids != expected_ids {
+    pub fn project_session_ids(&self, project_id: &str) -> Result<Vec<String>> {
+        let conn = self.conn()?;
+        thread_ids(&conn, project_id)
+    }
+
+    pub(crate) fn delete_project(&self, project_id: &str, expected_ids: &[String]) -> Result<()> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if thread_ids(&tx, project_id)? != expected_ids {
             anyhow::bail!("项目会话列表已改变，请重新确认删除");
         }
-        let mut image_dirs: Vec<PathBuf> = Vec::new();
-        for workspace_id in &workspace_ids {
-            tx.execute(
-                "DELETE FROM chat_images WHERE workspace_id = ?1",
-                params![workspace_id],
-            )?;
-            tx.execute(
-                "DELETE FROM python_code_runs WHERE workspace_id = ?1",
-                params![workspace_id],
-            )?;
-            tx.execute(
-                "DELETE FROM kernel_threads WHERE thread_id = ?1",
-                params![workspace_id],
-            )?;
-            if let Ok(dir) = crate::chat_images::workspace_image_dir(workspace_id) {
-                image_dirs.push(dir);
-            }
+        for id in expected_ids {
+            delete_thread_tx(&tx, id)?;
         }
-        tx.execute("DELETE FROM projects WHERE id = ?1", params![project_id])?;
-        tx.commit().context("commit delete project")?;
-
-        let mut workspace_dirs = Vec::new();
-        let repo_root = PathBuf::from(&project.path);
-        let jk_dir = repo_root.join(".jkcodingagent");
-        // 只清理应用自有的运行期数据；config.toml / mcp.json 可能随仓库共享给
-        // 团队（git 提交），删除项目时保留。
-        workspace_dirs.push(jk_dir.join("browser-profile"));
-        workspace_dirs.push(jk_dir.join("local_env"));
-
-        Ok(ProjectCleanupPlan {
-            deleted_session_ids: workspace_ids,
-            image_dirs,
-            workspace_dirs,
-        })
-    }
-}
-
-/// 项目删除提交后的文件清理：会话图片目录与仓库内运行期目录，失败仅告警。
-pub(crate) fn cleanup_project_files(plan: &ProjectCleanupPlan) {
-    for dir in &plan.image_dirs {
-        if let Err(error) = remove_chat_image_dir(dir) {
-            eprintln!("remove chat image dir failed (project delete): {error:#}");
+        tx.execute(
+            "DELETE FROM app_config WHERE key = 'mcp.enabled.' || ?1",
+            [project_id],
+        )?;
+        if tx.execute("DELETE FROM projects WHERE id = ?1", [project_id])? == 0 {
+            anyhow::bail!("项目不存在或已删除：{project_id}");
         }
-    }
-    for dir in &plan.workspace_dirs {
-        if !dir.exists() {
-            continue;
-        }
-        if let Err(error) = std::fs::remove_dir_all(dir) {
-            eprintln!(
-                "remove project workspace dir failed ({}): {error}",
-                dir.display()
-            );
-        }
+        tx.commit().context("commit delete project")
     }
 }
 
@@ -244,47 +154,46 @@ mod tests {
     }
 
     #[test]
-    fn save_projects_all_replaces_whole_list_and_keeps_order() {
-        let (db, _root) = test_db();
-        db.save_projects_all(&[sample_project("a", "/tmp/a"), sample_project("b", "/tmp/b")])
-            .unwrap();
-        // 允许重排与新增，但不允许缺失现存 id（见下条测试）。
-        db.save_projects_all(&[
-            sample_project("b", "/tmp/b"),
-            sample_project("a", "/tmp/a"),
-            sample_project("c", "/tmp/c"),
-        ])
-        .unwrap();
-        let projects = db.list_projects().unwrap();
-        let ids: Vec<&str> = projects.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, vec!["b", "a", "c"]);
+    fn opening_updates_only_the_selected_project() {
+        let (db, root) = test_db();
+        let path = root.path().to_str().unwrap();
+        db.register_project(&sample_project("a", path)).unwrap();
+        db.register_project(&sample_project("b", "/tmp/b")).unwrap();
+        let mut duplicate = sample_project("new", path);
+        duplicate.last_opened_at = 42;
+        let old = db.register_project(&duplicate).unwrap();
+        assert_eq!(old.id, "a");
+        assert_eq!(old.name, "项目 a");
+        assert_eq!(old.last_opened_at, 42);
+        let opened = db.touch_project("a", 99).unwrap();
+        assert_eq!(opened.last_opened_at, 99);
+        let root = root.path().canonicalize().unwrap();
+        assert_eq!(opened.path, root.to_str().unwrap());
+        db.set_project_mcp_flag(&root, "local", false).unwrap();
+        assert!(!db.project_mcp_flags(&root).unwrap()["local"]);
+        assert_eq!(
+            db.find_project("b").unwrap().unwrap().last_opened_at,
+            1_700_000_000
+        );
+        assert!(db.touch_project("deleted", 101).is_err());
+        assert_eq!(db.list_projects().unwrap().len(), 2);
     }
 
     #[test]
-    fn save_projects_all_rejects_removal_and_rolls_back() {
+    fn opening_cannot_reassign_an_existing_id() {
         let (db, _root) = test_db();
-        db.save_projects_all(&[sample_project("a", "/tmp/a"), sample_project("b", "/tmp/b")])
-            .unwrap();
-
-        // 载荷缺失现存 id：视为误用「移除项目」，整事务回滚并报错引导 project_delete。
-        let error = db
-            .save_projects_all(&[sample_project("b", "/tmp/b")])
-            .unwrap_err();
-        assert!(error.to_string().contains("project_delete"));
-
-        let projects = db.list_projects().unwrap();
-        let ids: Vec<&str> = projects.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, vec!["a", "b"], "事务回滚后原列表保持不变");
+        db.register_project(&sample_project("a", "/tmp/a")).unwrap();
+        assert!(db.register_project(&sample_project("a", "/tmp/b")).is_err());
+        assert_eq!(db.find_project("a").unwrap().unwrap().path, "/tmp/a");
     }
 
     #[test]
     fn delete_project_cascades_sessions_and_keeps_other_projects() {
         let (db, _root) = test_db();
-        db.save_projects_all(&[
-            sample_project("p1", "/tmp/p1"),
-            sample_project("p2", "/tmp/p2"),
-        ])
-        .unwrap();
+        db.register_project(&sample_project("p1", "/tmp/p1"))
+            .unwrap();
+        db.register_project(&sample_project("p2", "/tmp/p2"))
+            .unwrap();
 
         let conn = db.conn().unwrap();
         for (thread_id, project) in [("s1", "p1"), ("s2", "p1"), ("s3", "p2")] {
@@ -299,13 +208,9 @@ mod tests {
 
         assert!(db.delete_project("p1", &["s1".into()]).is_err());
         assert!(db.find_project("p1").unwrap().is_some());
-        let plan = db
-            .delete_project("p1", &["s1".into(), "s2".into()])
-            .unwrap();
-        let mut deleted_ids = plan.deleted_session_ids.clone();
-        deleted_ids.sort();
-        assert_eq!(deleted_ids, vec!["s1", "s2"], "返回值带出被删会话 id");
-        assert_eq!(plan.workspace_dirs.len(), 2);
+        let ids = db.project_session_ids("p1").unwrap();
+        assert_eq!(ids, vec!["s1", "s2"]);
+        db.delete_project("p1", &ids).unwrap();
 
         let conn = db.conn().unwrap();
         let remaining_p1: i64 = conn

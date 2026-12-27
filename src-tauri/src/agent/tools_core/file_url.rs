@@ -7,65 +7,29 @@
 /// 与单斜杠 `file:/path`（RFC 8089 合法形式，浏览器引擎会归一化为三斜杠）。
 /// 仅接受空主机或 `localhost`；其他主机（`file://host/...`）无法在本地校验，直接拒绝。
 pub(super) fn file_url_to_path(url: &str) -> Result<std::path::PathBuf, String> {
-    let Some((scheme, rest)) = url.split_once(':') else {
-        return Err("错误：不是有效的 file:// URL".to_string());
-    };
-    if !scheme.eq_ignore_ascii_case("file") {
-        return Err("错误：不是有效的 file:// URL".to_string());
+    // URL 解析器会为 file://host 补斜杠，先拒绝省略路径及相对路径的输入。
+    let (scheme, rest) = url.split_once(':').ok_or("错误：无效的文件 URL")?;
+    let raw = rest.split(['?', '#']).next().unwrap_or_default();
+    if !scheme.eq_ignore_ascii_case("file")
+        || !raw.starts_with('/')
+        || raw
+            .strip_prefix("//")
+            .is_some_and(|authority| !authority.contains('/'))
+    {
+        return Err("错误：file:// URL 缺少本地绝对路径".into());
     }
-    let rest = rest.split(['?', '#']).next().unwrap_or_default();
-    let path = match rest.strip_prefix("//") {
-        Some(after_authority) => {
-            // rest 形如 `[host]/path`；host 与 path 以第一个 `/` 分隔。
-            let Some(slash_index) = after_authority.find('/') else {
-                return Err(format!("错误：file:// URL 缺少本地路径：{url}"));
-            };
-            let host = &after_authority[..slash_index];
-            if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
-                return Err(format!("错误：file:// URL 不支持非本地主机：{host}"));
-            }
-            &after_authority[slash_index..]
-        }
-        // 单斜杠 `file:/path`（无 authority）。
-        None => rest,
-    };
-    if !path.starts_with('/') {
-        return Err(format!("错误：file:// URL 缺少本地路径：{url}"));
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("错误：无效的文件 URL：{e}"))?;
+    if parsed.host_str().is_some() {
+        return Err("错误：file:// URL 只支持本地主机".into());
     }
-    Ok(std::path::PathBuf::from(percent_decode(path)))
-}
-
-/// 解码 URL 百分号转义（如 `%20` -> 空格），避免编码后的路径绕过校验。
-/// 纯字节处理：先校验 `%` 后两字节均为 ASCII 十六进制位再解码，
-/// 避免在多字节 UTF-8 字符上做 `&str` 切片导致 panic。
-pub(super) fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%'
-            && index + 2 < bytes.len()
-            && bytes[index + 1].is_ascii_hexdigit()
-            && bytes[index + 2].is_ascii_hexdigit()
-        {
-            // 已确保为 ASCII 十六进制位，from_utf8 必然成功。
-            if let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3]) {
-                if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                    decoded.push(byte);
-                    index += 3;
-                    continue;
-                }
-            }
-        }
-        decoded.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&decoded).to_string()
+    parsed
+        .to_file_path()
+        .map_err(|_| "错误：无法解析文件 URL 为本地路径".into())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{file_url_to_path, percent_decode};
+    use super::file_url_to_path;
 
     #[test]
     fn file_url_to_path_parses_local_paths() {
@@ -105,13 +69,12 @@ mod tests {
     }
 
     #[test]
-    fn percent_decode_handles_utf8_and_leaves_plus_literal() {
-        assert_eq!(percent_decode("a%20b"), "a b");
-        // UTF-8 多字节序列（中 = E4 B8 AD）
-        assert_eq!(percent_decode("%E4%B8%AD"), "中");
-        // 文件路径中 `+` 是字面量，不应解码为空格
-        assert_eq!(percent_decode("a+b"), "a+b");
-        // 非法转义按原样保留
-        assert_eq!(percent_decode("%ZZ"), "%ZZ");
+    fn file_url_keeps_path_characters_but_excludes_query_and_fragment() {
+        assert_eq!(
+            file_url_to_path("file:///a+b%20%E4%B8%AD%ZZ?x#z").unwrap(),
+            std::path::PathBuf::from("/a+b 中%ZZ")
+        );
+        assert!(file_url_to_path("file:relative").is_err());
+        assert!(file_url_to_path("file://localhost?x=/").is_err());
     }
 }

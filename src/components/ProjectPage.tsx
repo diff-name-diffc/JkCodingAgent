@@ -1,412 +1,260 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import type { Project } from "../types";
-import { SessionPanel } from "./SessionPanel";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { PanelLeftOpen } from "lucide-react";
-import { AppRail } from "./shell/AppRail";
-import { ContextNav, type ContextNavTab } from "./shell/ContextNav";
-import { StatusDockBar } from "./shell/StatusDockBar";
-import { ErrorBoundary } from "./ErrorBoundary";
-import { useProjectPanels } from "../hooks/useProjectPanels";
-import { useBrowserSessionLinkNav } from "../hooks/useBrowserSessionDock";
+import type { Project } from "../types";
+import { useEditorTabs } from "../hooks/use-editor-tabs";
+import { useOpenBrowserLink } from "../hooks/use-open-browser-link";
 import { useWorkspaceBudget } from "../hooks/useWorkspaceBudget";
 import { useGlobalShortcuts } from "../hooks/use-global-shortcuts";
-import type { ShortcutBinding } from "../lib/keyboard-bindings";
+import { useSessions } from "../hooks/use-session-queries";
+import { useProjectMcpStatus } from "../hooks/use-mcp-status";
 import { selectWorkspacePrefs, useWorkspaceStore } from "../stores/workspace-store";
-import { CONTEXT_TABS, type WorkspacePrefs } from "./project/workspace-prefs";
 import {
   KEEP_ALIVE_PANE_CLOSED,
   nextKeepAlivePaneState,
   type KeepAlivePaneState,
 } from "../lib/keep-alive-pane";
-import { useProjectMcpStatus } from "../hooks/use-mcp-status";
-import { ProjectMainArea, ProjectWorkspaceLayout } from "./project/ProjectWorkspaceLayout";
+import { ChatCommands } from "./chat/command-palette";
+import { NavigationSheet } from "./layout/NavigationSheet";
+import { CONTEXT_TABS, type ContextTab, type WorkspacePrefs } from "./project/workspace-prefs";
 import { ProjectLazyPaneFallback } from "./project/ProjectLazyPaneFallback";
-import { ProjectOverlays } from "./project/ProjectOverlays";
-import { ProjectWorkbenchContent } from "./project/ProjectWorkbenchContent";
+import { ProjectWorkbench } from "./project/ProjectWorkbench";
+import { ContextNav } from "./shell/ContextNav";
+import { StatusDockBar } from "./shell/StatusDockBar";
+import { SessionPanel } from "./SessionPanel";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { Button } from "./ui/button";
 
+const McpStatusDialog = lazy(() =>
+  import("./McpStatusDialog").then((m) => ({ default: m.McpStatusDialog })),
+);
 const FileExplorer = lazy(() =>
-  import("./FileExplorer").then((module) => ({ default: module.FileExplorer })),
+  import("./FileExplorer").then((m) => ({ default: m.FileExplorer })),
 );
-const GitChanges = lazy(() =>
-  import("./GitChanges").then((module) => ({ default: module.GitChanges })),
-);
-const GitHistory = lazy(() =>
-  import("./GitHistory").then((module) => ({ default: module.GitHistory })),
-);
+const GitChanges = lazy(() => import("./git/GitChanges").then((m) => ({ default: m.GitChanges })));
+const GitHistory = lazy(() => import("./git/GitHistory").then((m) => ({ default: m.GitHistory })));
 const ShellTerminalPanel = lazy(() =>
-  import("./ShellTerminalPanel").then((module) => ({ default: module.ShellTerminalPanel })),
+  import("./ShellTerminalPanel").then((m) => ({ default: m.ShellTerminalPanel })),
 );
+
+interface Props {
+  project: Project;
+  visible: boolean;
+  openProjects: Project[];
+  onSwitchProject: (project: Project) => void;
+  onCloseProject: (project: Project) => void;
+  onOpen: () => void;
+  onDirtyChange: (dirty: boolean) => void;
+}
 
 export function ProjectPage({
   project,
-  visible = true,
-  allProjects = [],
+  visible,
   openProjects,
-  onNavigateHome,
   onSwitchProject,
   onCloseProject,
   onOpen,
-}: {
-  project: Project;
-  visible?: boolean;
-  allProjects?: Project[];
-  /** 当前已打开（挂载）的项目窗口，展示在左侧项目栏。必传：项目栏语义
-   * 是「仅展示已打开的窗口」，不在组件内回退 allProjects，避免两套语义。 */
-  openProjects: Project[];
-  /** 全局 rail 入口：定向返回欢迎页的聊天/项目/架构空间。 */
-  onNavigateHome?: (space: "chat" | "projects" | "architecture") => void;
-  onSwitchProject: (project: Project) => void;
-  onCloseProject?: (project: Project) => void;
-  onOpen: () => void;
-}) {
-  const panels = useProjectPanels(project.id);
-  const {
-    openFiles,
-    terminalHeight,
-    handleFileSelect,
-    handleFileTreeRename,
-    handleFileTreeDelete,
-    handleDiffFileSelect,
-    handleCommitSelect,
-    handleCommitFileClick,
-    commitTerminalHeight,
-  } = panels;
-
-  // 终端 dock 两态机：mounted 后保持挂载（xterm/PTY 保活），
-  // visible 只控制显示；仅「结束会话」卸载组件并 kill shell。
-  const [terminalDock, setTerminalDock] = useState<KeepAlivePaneState>(KEEP_ALIVE_PANE_CLOSED);
-  const [showMcpStatus, setShowMcpStatus] = useState(false);
-  const {
-    status: mcpStatus,
-    checking: mcpChecking,
-    updatingServer: mcpUpdatingServer,
-    refresh: refreshMcpStatus,
-    setServerEnabled: toggleMcpServerEnabled,
-  } = useProjectMcpStatus(project.path, visible);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [sessionWorkbenchVisible, setSessionWorkbenchVisible] = useState(true);
-  // 布局偏好按工作区持久化；setter 经 store 校验后落盘。
-  const workspacePrefs = useWorkspaceStore(selectWorkspacePrefs(project.id));
-  const sessionSidebarCollapsed = workspacePrefs.sessionSidebarCollapsed;
-  const editorPaneRatio = workspacePrefs.editorPaneRatio;
-  const contextTab = workspacePrefs.contextTab;
-  const contextNavWidth = workspacePrefs.contextNavWidth;
-  const setWorkspacePref = useCallback(
-    (patch: Partial<WorkspacePrefs>) => useWorkspaceStore.getState().setPrefs(project.id, patch),
-    [project.id],
-  );
-  const setSessionSidebarCollapsed = useCallback(
-    (value: boolean) => setWorkspacePref({ sessionSidebarCollapsed: value }),
-    [setWorkspacePref],
-  );
-  const setEditorPaneRatio = useCallback(
-    (value: number) => setWorkspacePref({ editorPaneRatio: value }),
-    [setWorkspacePref],
-  );
-  const setContextTab = useCallback(
-    (value: ContextNavTab) => setWorkspacePref({ contextTab: value }),
-    [setWorkspacePref],
-  );
-  const setContextNavWidth = useCallback(
-    (value: number) => setWorkspacePref({ contextNavWidth: value }),
-    [setWorkspacePref],
-  );
-
-  // 项目工作区全局键位：Mod+1..4 切上下文导航页签（会话/文件/
-  // 变更/历史，顺序与 CONTEXT_TABS 单一出处）、Mod+J 切终端 dock 显隐
-  // （与 StatusDockBar 同一状态机路径，隐藏≠结束，PTY 保活语义不变）。
-  // 仅可见工作区注册——多项目保活下隐藏实例不响应。
-  const workspaceShortcuts = useMemo<ShortcutBinding[]>(
-    () => [
-      ...CONTEXT_TABS.map((tab, index): ShortcutBinding => ({
-        key: String(index + 1),
-        mod: true,
-        handler: () => setWorkspacePref({ contextTab: tab }),
-      })),
-      {
-        key: "j",
-        mod: true,
-        handler: () => setTerminalDock((state) => nextKeepAlivePaneState(state, "toggle")),
-      },
-    ],
-    [setWorkspacePref],
-  );
-  useGlobalShortcuts(workspaceShortcuts, { enabled: visible });
-
-  // 空间预算：偏好为冻结输入，窄窗临时适配只体现在 budget 输出。
-  // 编辑区内容判定收敛到 panels 单一派生值。
-  const hasEditorContent = panels.hasEditorContent;
+  onDirtyChange,
+}: Props) {
+  const container = useRef<HTMLDivElement>(null);
+  const [terminal, setTerminal] = useState<KeepAlivePaneState>(KEEP_ALIVE_PANE_CLOSED);
+  const [showMcp, setShowMcp] = useState(false);
+  const [commitMessage, setCommitMessage] = useState("");
+  const [drawer, setDrawer] = useState(false);
+  const [view, setView] = useState<"chat" | "split" | "editor">("split");
+  const prefs = useWorkspaceStore(selectWorkspacePrefs(project.id));
+  const { contextNavWidth, contextTab, sessionSidebarCollapsed, terminalHeight, editorPaneRatio } =
+    prefs;
+  const save = (patch: Partial<WorkspacePrefs>) =>
+    useWorkspaceStore.getState().setPrefs(project.id, patch);
+  const mcp = useProjectMcpStatus(project.path, visible);
   const budget = useWorkspaceBudget({
     navOpen: !sessionSidebarCollapsed,
     navWidthPref: contextNavWidth,
-    terminalOpen: terminalDock.visible,
+    terminalOpen: terminal.visible,
     terminalHeightPref: terminalHeight,
-    dualPaneRequested: sessionWorkbenchVisible && hasEditorContent,
+    dualPaneRequested: true,
     editorRatioPref: editorPaneRatio,
   });
-
-  const handleSelectSession = useCallback((sessionId: string | null) => {
-    if (sessionId) setSessionWorkbenchVisible(true);
-    setActiveSessionId(sessionId);
-  }, []);
-
-  // 扩大/还原主区：收起/恢复会话 pane（浏览器标签等共用，切换不触发重跑）。
-  const handleExpandMainArea = useCallback(() => {
-    setSessionWorkbenchVisible((visible) => !visible);
-  }, []);
-
-  // Files 面板是 lazy 块（含 seti 图标 eager 资源），首次打开才求值会卡顿；
-  // 挂载后的空闲窗口预取，让首次点击命中缓存。
-  useEffect(() => {
-    if (!visible) return;
-    const timer = window.setTimeout(() => {
-      void import("./FileExplorer");
-    }, 600);
-    return () => window.clearTimeout(timer);
-  }, [visible]);
-
-  // 浏览器 = 主区标签：开/关标签只影响视图；进程生命周期由
-  // 面板头部「关闭浏览器」承担（隐藏 ≠ 结束）。无头化后 Agent 执行不再
-  // 自动弹出浏览器标签，仅用户点击链接时主动打开。
-  const { activeEditorTab, handleOpenBrowserTab } = panels;
-  // 导航列表 ↔ 主区 diff 对应：变更页按 (path, staged)、历史页按 hash 高亮。
-  const activeDiffTab = activeEditorTab?.kind === "diff" ? activeEditorTab.diff : null;
-  const activeFileDiff =
-    activeDiffTab?.kind === "file"
-      ? { path: activeDiffTab.filePath, staged: activeDiffTab.staged }
-      : null;
-  const activeCommitHash =
-    activeDiffTab?.kind === "commit" || activeDiffTab?.kind === "commit-file"
-      ? activeDiffTab.hash
-      : null;
-  const openBrowserPanel = useCallback(() => {
-    handleOpenBrowserTab();
-    if (!budget.dualPane) setSessionWorkbenchVisible(false);
-  }, [handleOpenBrowserTab, budget.dualPane]);
-  const { navigateToUrl: handleOpenMarkdownLink } = useBrowserSessionLinkNav({
-    activeSessionId,
-    projectPath: project.path,
-    onOpen: openBrowserPanel,
-  });
-
-  const railNode = <AppRail space="project" onNavigateHome={onNavigateHome} />;
-
-  const [navOverlayOpen, setNavOverlayOpen] = useState(
-    () => budget.navWidth === 0 && !activeSessionId,
+  const { navFits, dualPane } = budget;
+  const showConversation = useCallback(() => {
+    setView((previous) => (dualPane && previous !== "chat" ? "split" : "chat"));
+    setDrawer(false);
+  }, [dualPane]);
+  const revealEditor = useCallback(() => {
+    setView((previous) => (dualPane && previous !== "editor" ? "split" : "editor"));
+    setDrawer(false);
+  }, [dualPane]);
+  const panels = useEditorTabs(revealEditor);
+  const sessions = useSessions(project, showConversation);
+  const navigateToUrl = useOpenBrowserLink(
+    sessions.active?.id ?? null,
+    panels.handleOpenBrowserTab,
   );
 
-  useEffect(() => {
-    if (budget.navWidth > 0) setNavOverlayOpen(false);
-  }, [budget.navWidth]);
+  const editor = panels.hasEditorContent && view !== "chat";
+  const chat = !editor || (view === "split" && dualPane);
+  const tab = panels.activeEditorTab;
+  const diff = tab?.kind === "diff" ? tab.diff : null;
+  const browser = editor && tab?.kind === "browser";
 
   useEffect(() => {
-    if (!navOverlayOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key === "Escape" &&
-        !document.querySelector('[role="dialog"], [role="alertdialog"]')
-      ) {
-        setNavOverlayOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [navOverlayOpen]);
+    if (navFits || !visible) setDrawer(false);
+  }, [navFits, visible]);
+  useEffect(() => {
+    if (!panels.hasEditorContent) {
+      setView("split");
+      onDirtyChange(false);
+    }
+  }, [panels.hasEditorContent, onDirtyChange]);
 
-  const handleOverlaySelectSession = useCallback(
-    (id: string | null) => {
-      handleSelectSession(id);
-      setNavOverlayOpen(false);
-    },
-    [handleSelectSession],
+  function toggleNav() {
+    if (navFits) save({ sessionSidebarCollapsed: !sessionSidebarCollapsed });
+    else setDrawer((value) => !value);
+  }
+  function selectNav(contextTab: ContextTab) {
+    save({ contextTab, ...(navFits && { sessionSidebarCollapsed: false }) });
+    if (!navFits) setDrawer(true);
+  }
+  function toggleTerminal() {
+    setTerminal((state) => nextKeepAlivePaneState(state, "toggle"));
+  }
+  useGlobalShortcuts(
+    [
+      ...CONTEXT_TABS.map((tab, index) => ({
+        key: String(index + 1),
+        mod: true,
+        handler: () => selectNav(tab),
+      })),
+      { key: "j", mod: true, handler: toggleTerminal },
+    ],
+    { enabled: visible },
   );
 
-  const renderContextNav = (overlay: boolean) => (
+  const nav = (
     <ContextNav
       project={project}
       openProjects={openProjects}
-      allProjects={allProjects}
+      overlay={!navFits}
       activeTab={contextTab}
-      onTabChange={setContextTab}
+      onTabChange={selectNav}
       width={contextNavWidth}
-      onWidthCommit={setContextNavWidth}
-      onSwitchProject={onSwitchProject}
-      onCloseProject={(target) => onCloseProject?.(target)}
+      onWidthCommit={(contextNavWidth) => save({ contextNavWidth })}
+      onSwitchProject={(item) => {
+        setDrawer(false);
+        onSwitchProject(item);
+      }}
+      onCloseProject={onCloseProject}
       onOpenProject={onOpen}
-      onCollapse={() => (overlay ? setNavOverlayOpen(false) : setSessionSidebarCollapsed(true))}
-      sessionContent={
-        <SessionPanel
-          project={project}
-          activeSessionId={activeSessionId}
-          onSelectSession={overlay ? handleOverlaySelectSession : handleSelectSession}
-        />
-      }
-      filesContent={
-        <ErrorBoundary label="文件浏览器">
-          <Suspense fallback={<ProjectLazyPaneFallback label="文件列表加载中..." />}>
-            <FileExplorer
-              projectPath={project.path}
-              onFileSelect={(...args: Parameters<typeof handleFileSelect>) => {
-                handleFileSelect(...args);
-                if (!budget.dualPane) setSessionWorkbenchVisible(false);
-                if (overlay) setNavOverlayOpen(false);
-              }}
-              onFileRename={handleFileTreeRename}
-              onFileDelete={handleFileTreeDelete}
-              openFilePaths={openFiles.map((tab) => tab.path)}
-              active={visible}
-            />
-          </Suspense>
-        </ErrorBoundary>
-      }
-      changesContent={
-        <ErrorBoundary label="Git 变更">
-          <Suspense fallback={<ProjectLazyPaneFallback label="Git 变更加载中..." />}>
+      onCollapse={toggleNav}
+    >
+      <ErrorBoundary key={contextTab} label="项目导航">
+        <Suspense fallback={<ProjectLazyPaneFallback label="正在加载…" />}>
+          {contextTab === "sessions" && <SessionPanel controller={sessions} />}
+          {contextTab === "files" && (
+            <FileExplorer projectPath={project.path} {...panels.fileTree} active={visible} />
+          )}
+          {contextTab === "changes" && (
             <GitChanges
+              message={commitMessage}
+              setMessage={setCommitMessage}
               projectPath={project.path}
-              onFileSelect={(...args: Parameters<typeof handleDiffFileSelect>) => {
-                handleDiffFileSelect(...args);
-                if (!budget.dualPane) setSessionWorkbenchVisible(false);
-                if (overlay) setNavOverlayOpen(false);
-              }}
-              activeFileDiff={activeFileDiff}
+              onFileSelect={panels.handleDiffFileSelect}
+              activeFileDiff={
+                diff?.kind === "file" ? { path: diff.filePath, staged: diff.staged } : null
+              }
             />
-          </Suspense>
-        </ErrorBoundary>
-      }
-      historyContent={
-        <ErrorBoundary label="Git 历史">
-          <Suspense fallback={<ProjectLazyPaneFallback label="Git 历史加载中..." />}>
+          )}
+          {contextTab === "history" && (
             <GitHistory
               projectPath={project.path}
-              onCommitSelect={(...args: Parameters<typeof handleCommitSelect>) => {
-                handleCommitSelect(...args);
-                if (!budget.dualPane) setSessionWorkbenchVisible(false);
-                if (overlay) setNavOverlayOpen(false);
-              }}
-              onFileClick={handleCommitFileClick}
-              activeCommitHash={activeCommitHash}
+              onCommitSelect={panels.handleCommitSelect}
+              onFileClick={panels.handleCommitFileClick}
+              activeCommitHash={diff && diff.kind !== "file" ? diff.hash : null}
             />
-          </Suspense>
-        </ErrorBoundary>
-      }
-    />
-  );
-
-  const sessionPanelNode =
-    !sessionSidebarCollapsed && budget.navWidth > 0 ? (
-      renderContextNav(false)
-    ) : navOverlayOpen && budget.navWidth === 0 ? (
-      <>
-        <div
-          aria-hidden="true"
-          onClick={() => setNavOverlayOpen(false)}
-          className="absolute inset-y-0 left-rail right-0 z-sheet bg-overlay"
-        />
-        <div className="absolute inset-y-0 left-rail z-sheet-content w-drawer bg-sidebar shadow-lg [&>aside]:!w-full">
-          {renderContextNav(true)}
-        </div>
-      </>
-    ) : (
-      <div className="flex w-nav-collapsed shrink-0 flex-col items-center border-r border-border-subtle bg-sidebar py-2">
-        <button
-          type="button"
-          className="flex size-control-sm pointer-coarse:size-control-touch items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-          aria-label="展开导航"
-          title="展开导航"
-          onClick={() => {
-            if (budget.navWidth > 0) setSessionSidebarCollapsed(false);
-            else setNavOverlayOpen(true);
-          }}
-        >
-          <PanelLeftOpen className="size-3.5" aria-hidden="true" />
-        </button>
-      </div>
-    );
-
-  const workbenchNode = (
-    <ProjectWorkbenchContent
-      project={project}
-      activeSessionId={activeSessionId}
-      mcpStatus={mcpStatus}
-      mcpChecking={mcpChecking}
-      panels={panels}
-      sessionWorkbenchVisible={sessionWorkbenchVisible}
-      onSessionWorkbenchVisibleChange={setSessionWorkbenchVisible}
-      onSelectSession={handleSelectSession}
-      onOpenMarkdownLink={handleOpenMarkdownLink}
-      onOpenMcpStatus={() => setShowMcpStatus(true)}
-      workspaceVisible={visible}
-      budget={budget}
-      editorPaneRatio={editorPaneRatio}
-      onEditorPaneRatioChange={setEditorPaneRatio}
-      onExpandMainArea={handleExpandMainArea}
-    />
-  );
-
-  // 隐藏 ≠ 结束：mount 后隐藏走 CSS，PTY/xterm 保活；仅 terminate 卸载。
-  const shellTerminalNode = terminalDock.mounted ? (
-    <Suspense fallback={null}>
-      <ShellTerminalPanel
-        projectPath={project.path}
-        projectId={project.id}
-        isActive={visible}
-        visible={terminalDock.visible}
-        onHide={() => setTerminalDock((state) => nextKeepAlivePaneState(state, "hide"))}
-        onTerminate={() => setTerminalDock((state) => nextKeepAlivePaneState(state, "terminate"))}
-        height={budget.terminalHeight}
-        onResizeCommit={commitTerminalHeight}
-      />
-    </Suspense>
-  ) : undefined;
-
-  const statusDockNode = (
-    <StatusDockBar
-      terminalActive={terminalDock.visible}
-      onToggleTerminal={() => setTerminalDock((state) => nextKeepAlivePaneState(state, "toggle"))}
-      browserActive={panels.activeEditorTab?.kind === "browser"}
-      onToggleBrowser={() => {
-        if (panels.activeEditorTab?.kind === "browser") panels.handleCloseBrowserTab();
-        else {
-          panels.handleOpenBrowserTab();
-          if (!budget.dualPane) setSessionWorkbenchVisible(false);
-        }
-      }}
-      statusText={project.name}
-    />
-  );
-
-  const mainNode = (
-    <ProjectMainArea
-      workbench={workbenchNode}
-      shellTerminal={shellTerminalNode}
-      statusDock={statusDockNode}
-    />
-  );
-
-  const overlayNode = (
-    <ProjectOverlays
-      showMcpStatus={showMcpStatus}
-      mcpStatus={mcpStatus}
-      mcpChecking={mcpChecking}
-      mcpUpdatingServer={mcpUpdatingServer}
-      onCloseMcpStatus={() => setShowMcpStatus(false)}
-      onRefreshMcpStatus={() => {
-        refreshMcpStatus().catch(console.error);
-      }}
-      onToggleMcpServer={(serverName, enabled) => {
-        toggleMcpServerEnabled(serverName, enabled).catch(console.error);
-      }}
-    />
+          )}
+        </Suspense>
+      </ErrorBoundary>
+    </ContextNav>
   );
 
   return (
-    <ProjectWorkspaceLayout
-      visible={visible}
-      rail={railNode}
-      sessionPanel={sessionPanelNode}
-      main={mainNode}
-      overlays={overlayNode}
-    />
+    <>
+      <ChatCommands
+        controller={sessions}
+        container={container}
+        onShowConversation={showConversation}
+        enabled={visible}
+        onToggleSidebar={toggleNav}
+      />
+      {budget.navWidth ? (
+        nav
+      ) : (
+        <div className="flex w-nav-collapsed shrink-0 flex-col items-center border-r border-border-subtle bg-sidebar py-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="展开导航"
+            title="展开导航"
+            onClick={toggleNav}
+          >
+            <PanelLeftOpen />
+          </Button>
+        </div>
+      )}
+      {!navFits && visible && (
+        <NavigationSheet title="工作区导航" open={drawer} onOpenChange={setDrawer}>
+          {nav}
+        </NavigationSheet>
+      )}
+      <div
+        ref={container}
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+      >
+        <ProjectWorkbench
+          project={project}
+          panels={panels}
+          sessions={sessions}
+          visible={visible}
+          showChat={chat}
+          showEditor={editor}
+          onShowChat={() => setView("chat")}
+          onToggleChat={() => setView(chat ? "editor" : "split")}
+          onDirtyChange={onDirtyChange}
+          mcp={{ ...mcp, onOpen: () => setShowMcp(true) }}
+          onOpenLink={navigateToUrl}
+          budget={budget}
+          onResize={(editorPaneRatio) => save({ editorPaneRatio })}
+        />
+        {terminal.mounted && (
+          <Suspense fallback={null}>
+            <ShellTerminalPanel
+              projectId={project.id}
+              isActive={visible}
+              visible={terminal.visible}
+              onHide={() => setTerminal((state) => nextKeepAlivePaneState(state, "hide"))}
+              onTerminate={() => setTerminal((state) => nextKeepAlivePaneState(state, "terminate"))}
+              height={budget.terminalHeight}
+              onResizeCommit={(terminalHeight) => save({ terminalHeight })}
+            />
+          </Suspense>
+        )}
+        <StatusDockBar
+          chat={chat}
+          editor={editor}
+          terminal={terminal.visible}
+          browser={browser}
+          hasEditor={panels.hasEditorContent}
+          onChat={() => (chat && editor ? setView("editor") : showConversation())}
+          onEditor={() => (chat && editor ? setView("chat") : revealEditor())}
+          onTerminal={toggleTerminal}
+          onBrowser={browser ? panels.handleCloseBrowserTab : panels.handleOpenBrowserTab}
+        />
+      </div>
+      {visible && showMcp && (
+        <Suspense fallback={null}>
+          <McpStatusDialog connection={mcp} onClose={() => setShowMcp(false)} />
+        </Suspense>
+      )}
+    </>
   );
 }

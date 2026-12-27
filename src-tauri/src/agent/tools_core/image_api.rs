@@ -1,154 +1,98 @@
-//! 图片生成/编辑的 DashScope 直连 HTTP 层。
-//!
-//! 迁移自旧 `crate::tools::image_generator`（该模块随旧工具层退役）：
-//! 端点、请求体、尺寸/尺寸缺省、错误文案全部保留；产物落盘仍走唯一入口
-//! `crate::chat_images::save_image`（source = tool_generate）。
+//! DashScope 图片生成、编辑和设置页连通性测试共用的请求协议。
 
+use crate::agent::db::DispatcherModelConfig;
+use crate::chat_images::ImageData;
 use anyhow::Context;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::time::Duration;
-use tokio::sync::watch;
-
-use super::image_fetch::{fetch_and_sniff, image_dimensions, sniff_image_mime};
-use crate::chat_images::compress_image_bytes;
-use crate::shared::cancel::wait_for_cancel as cancellation;
 
 const MAX_FILE_READ_BYTES: usize = 50_000_000;
 
 /// DashScope 多模态生成端点路径（文生图与图片编辑共用）。
 const MULTIMODAL_GENERATION_PATH: &str = "/services/aigc/multimodal-generation/generation";
 
-/// 图片生成工具入参
-#[derive(Debug, Clone)]
-pub(super) struct ImageGenerationInput {
-    pub prompt: String,
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-    /// 图片风格（可选）：声明时透传到请求体 `parameters.style`。
-    pub style: Option<String>,
-    pub negative_prompt: Option<String>,
-    pub model: Option<String>,
-    /// 随机种子（可选）：声明时透传到请求体 `parameters.seed`。
-    pub seed: Option<u64>,
+pub(crate) struct ImageResponse {
+    pub url: String,
+    pub dimensions: Option<(u64, u64)>,
 }
 
-/// 图片生成工具出参
-#[derive(Debug, Clone)]
-pub(super) struct ImageGenerationOutput {
-    pub image_id: String,
-    pub width: u32,
-    pub height: u32,
-    pub generation_prompt: String,
-}
-
-fn make_client(timeout_secs: u64) -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(timeout_secs))
-        .build()
-}
-
-/// 取消文案：服务端可能已完成生成并计费（HTTP 请求无法撤回），取消仅停止
-/// 本地等待；由调用方拼上下文（生成/编辑）。
-const CANCELLED_MESSAGE: &str = "已取消（服务端可能仍在处理并计费，结果不再等待）";
-
-/// 调用 DashScope API 编辑图片，保存到本地并返回结果。
-///
-/// 端点：`POST /api/v1/services/aigc/multimodal-generation/generation`。
-/// `timeout_secs` 为单请求 HTTP 超时（由调用方经 tool_policy::effective_timeout_secs
-/// 解析，与策略层 deadline 同源）；POST（含响应体读取）与产物下载均感知
-/// `cancel_rx`。
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn edit_image(
-    image_path: &str,
-    prompt: String,
-    width: Option<u32>,
-    height: Option<u32>,
-    db: crate::agent::db::DispatcherDb,
-    workspace_id: String,
-    api_key: &str,
-    base_url: &str,
-    default_model: &str,
+/// 请求与下载分开，设置页只检查生成结果，不下载或保存测试图片。
+pub(crate) async fn request_image(
+    config: &DispatcherModelConfig,
+    content: Value,
+    parameters: Value,
     timeout_secs: u64,
-    cancel_rx: Option<watch::Receiver<bool>>,
-) -> anyhow::Result<ImageGenerationOutput> {
-    if api_key.is_empty() {
-        anyhow::bail!("图片编辑 API Key 未配置");
-    }
-
-    let path = image_path.to_owned();
-    let data_uri = tokio::task::spawn_blocking(move || prepare_edit_data_uri(&path))
+) -> anyhow::Result<ImageResponse> {
+    anyhow::ensure!(
+        !config.api_key.trim().is_empty()
+            && !config.url.trim().is_empty()
+            && !config.model.trim().is_empty(),
+        "图片模型未完整配置，请检查模型、地址与 API Key"
+    );
+    let endpoint = multimodal_generation_endpoint(config.url.trim());
+    let response = reqwest::Client::new()
+        .post(&endpoint)
+        .timeout(Duration::from_secs(timeout_secs))
+        .bearer_auth(config.api_key.trim())
+        .json(&json!({
+            "model": config.model.trim(),
+            "input":{"messages":[{"role":"user","content":content}]},
+            "parameters": parameters,
+        }))
+        .send()
         .await
-        .context("准备图片编辑输入任务失败")??;
-    let size = image_size(width, height);
+        .context("请求图片模型失败")?;
+    let status = response.status();
+    let body = response.text().await.context("读取图片模型响应失败")?;
+    let preview = || body.chars().take(500).collect::<String>();
+    anyhow::ensure!(
+        status.is_success(),
+        "图片模型 {} 请求失败（HTTP {status}）：{}",
+        config.model,
+        preview()
+    );
+    let value: Value = serde_json::from_str(&body)
+        .with_context(|| format!("解析图片模型响应失败：{}", preview()))?;
+    parse_response(&value)
+}
 
-    let request_body = serde_json::json!({
-        "model": default_model,
-        "input": {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        { "image": &data_uri },
-                        { "text": &prompt }
-                    ]
-                }
-            ]
-        },
-        "parameters": {
-            "n": 1,
-            "size": size
-        }
+fn parse_response(value: &Value) -> anyhow::Result<ImageResponse> {
+    let url = value["output"]["choices"][0]["message"]["content"]
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .find_map(|item| item["image"].as_str().filter(|url| !url.is_empty()))
+        })
+        .context("无法从模型响应中获取图片 URL")?;
+    let usage = &value["usage"];
+    Ok(ImageResponse {
+        url: url.into(),
+        dimensions: usage["width"].as_u64().zip(usage["height"].as_u64()),
+    })
+}
+
+pub(super) fn generation_parameters(
+    size: String,
+    style: Option<String>,
+    negative: Option<String>,
+    seed: Option<u64>,
+) -> Value {
+    let mut params = json!({
+        "n":1, "negative_prompt": negative.unwrap_or_default(),
+        "prompt_extend":true, "watermark":false, "size":size
     });
-
-    let client = make_client(timeout_secs).context("构建 HTTP 客户端失败")?;
-    let url = multimodal_generation_endpoint(base_url);
-
-    let response = tokio::select! {
-        biased;
-        _ = cancellation(cancel_rx.clone()) => anyhow::bail!("图片编辑 {CANCELLED_MESSAGE}"),
-        result = client
-            .post(&url)
-            .header("Authorization", format!("Bearer {}", api_key))
-            .header("Content-Type", "application/json")
-            .json(&request_body)
-            .send() => result.context("图片编辑 API 请求失败（网络层）")?,
-    };
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = tokio::select! {
-            biased;
-            _ = cancellation(cancel_rx.clone()) => anyhow::bail!("图片编辑 {CANCELLED_MESSAGE}"),
-            result = response.text() => result
-                .unwrap_or_else(|error| format!("（错误响应体读取失败：{error}）")),
-        };
-        anyhow::bail!(
-            "图片编辑 API 请求失败: {} (model={}) - 响应: {}",
-            status,
-            default_model,
-            body
-        );
+    if let Some(seed) = seed {
+        params["seed"] = json!(seed);
     }
-
-    let response_json: serde_json::Value = tokio::select! {
-        biased;
-        _ = cancellation(cancel_rx.clone()) => anyhow::bail!("图片编辑 {CANCELLED_MESSAGE}"),
-        result = response.json() => result?,
-    };
-
-    save_result(
-        &response_json,
-        prompt,
-        db,
-        workspace_id,
-        timeout_secs,
-        cancel_rx,
-    )
-    .await
+    if let Some(style) = style.filter(|s| !s.trim().is_empty()) {
+        params["style"] = json!(style);
+    }
+    params
 }
 
 /// 文件大小先预检，实际读取也限额。压缩可能把 PNG 转为 JPEG，以最终内容为准。
-fn prepare_edit_data_uri(path: &str) -> anyhow::Result<String> {
+pub(super) fn prepare_edit_data_uri(path: &str) -> anyhow::Result<String> {
     use std::io::Read;
     let metadata = std::fs::metadata(path).context("无法读取图片文件信息")?;
     anyhow::ensure!(metadata.is_file(), "图片来源必须是普通文件");
@@ -165,170 +109,14 @@ fn prepare_edit_data_uri(path: &str) -> anyhow::Result<String> {
         bytes.len() <= MAX_FILE_READ_BYTES,
         "图片文件过大，最大支持 50 MB"
     );
-    image_dimensions(&bytes).map_err(anyhow::Error::msg)?;
-    if bytes.len() >= crate::chat_images::COMPRESS_THRESHOLD {
-        bytes = compress_image_bytes(&bytes, crate::chat_images::MAX_COMPRESS_DIM);
-    }
-    let mime = sniff_image_mime(&bytes).context("图片来源必须为 PNG、JPEG、WebP 或 GIF")?;
-    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
+    let data = ImageData::prepare(bytes)?;
+    let mime = data.mime;
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data.bytes);
     Ok(format!("data:{mime};base64,{encoded}"))
 }
 
-fn image_size(width: Option<u32>, height: Option<u32>) -> String {
+pub(super) fn image_size(width: Option<u32>, height: Option<u32>) -> String {
     format!("{}*{}", width.unwrap_or(1024), height.unwrap_or(1024))
-}
-
-/// 调用 DashScope API 生成图片，保存到本地并返回结果。
-///
-/// 端点：`POST /api/v1/services/aigc/multimodal-generation/generation`。
-/// `timeout_secs` 为单请求 HTTP 超时（由调用方经 tool_policy::effective_timeout_secs
-/// 解析，与策略层 deadline 同源）；POST（含响应体读取）与产物下载均感知
-/// `cancel_rx`。
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn generate_image(
-    input: ImageGenerationInput,
-    db: crate::agent::db::DispatcherDb,
-    workspace_id: String,
-    api_key: &str,
-    base_url: &str,
-    default_model: &str,
-    timeout_secs: u64,
-    cancel_rx: Option<watch::Receiver<bool>>,
-) -> anyhow::Result<ImageGenerationOutput> {
-    if api_key.is_empty() {
-        anyhow::bail!("图片生成 API Key 未配置");
-    }
-
-    let model = input
-        .model
-        .clone()
-        .unwrap_or_else(|| default_model.to_string());
-
-    // 构造 size 参数，格式 "WxH"（如 "1024*1024"）
-    let size = image_size(input.width, input.height);
-
-    // 可选参数按「声明才发送」透传：未声明时请求体与不带这些键的老请求体
-    // 逐字节一致，避免向服务端发送显式 null。
-    let mut parameters = serde_json::Map::new();
-    parameters.insert("n".to_string(), json!(1));
-    parameters.insert(
-        "negative_prompt".to_string(),
-        json!(input.negative_prompt.as_deref().unwrap_or("")),
-    );
-    parameters.insert("prompt_extend".to_string(), json!(true));
-    parameters.insert("watermark".to_string(), json!(false));
-    parameters.insert("size".to_string(), json!(size));
-    if let Some(seed) = input.seed {
-        parameters.insert("seed".to_string(), json!(seed));
-    }
-    if let Some(style) = input
-        .style
-        .as_deref()
-        .filter(|style| !style.trim().is_empty())
-    {
-        parameters.insert("style".to_string(), json!(style));
-    }
-
-    let request_body = json!({
-        "model": model,
-        "input": {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        { "text": &input.prompt }
-                    ]
-                }
-            ]
-        },
-        "parameters": parameters
-    });
-
-    let client = make_client(timeout_secs).context("构建 HTTP 客户端失败")?;
-    let url = multimodal_generation_endpoint(base_url);
-
-    let response = tokio::select! {
-        biased;
-        _ = cancellation(cancel_rx.clone()) => anyhow::bail!("图片生成 {CANCELLED_MESSAGE}"),
-        result = client
-            .post(&url)
-            .header("Authorization", format!("Bearer {}", api_key))
-            .header("Content-Type", "application/json")
-            .json(&request_body)
-            .send() => result.context("图片生成 API 请求失败（网络层）")?,
-    };
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = tokio::select! {
-            biased;
-            _ = cancellation(cancel_rx.clone()) => anyhow::bail!("图片生成 {CANCELLED_MESSAGE}"),
-            result = response.text() => result
-                .unwrap_or_else(|error| format!("（错误响应体读取失败：{error}）")),
-        };
-        anyhow::bail!(
-            "图片生成 API 请求失败: {} (model={}) - 响应: {}",
-            status,
-            model,
-            body
-        );
-    }
-
-    let response_json: serde_json::Value = tokio::select! {
-        biased;
-        _ = cancellation(cancel_rx.clone()) => anyhow::bail!("图片生成 {CANCELLED_MESSAGE}"),
-        result = response.json() => result?,
-    };
-
-    save_result(
-        &response_json,
-        input.prompt,
-        db,
-        workspace_id,
-        timeout_secs,
-        cancel_rx,
-    )
-    .await
-}
-
-/// 图片生成、编辑和直接下载共享 HTTP 状态、流式限额与图片内容校验。
-async fn save_result(
-    response: &serde_json::Value,
-    prompt: String,
-    db: crate::agent::db::DispatcherDb,
-    workspace_id: String,
-    timeout_secs: u64,
-    cancel_rx: Option<watch::Receiver<bool>>,
-) -> anyhow::Result<ImageGenerationOutput> {
-    let image_url = response["output"]["choices"][0]["message"]["content"]
-        .as_array()
-        .and_then(|items| items.iter().find_map(|item| item["image"].as_str()))
-        .context("无法从模型响应中获取图片 URL")?;
-    let image = fetch_and_sniff(image_url, timeout_secs, cancel_rx.clone())
-        .await
-        .map_err(anyhow::Error::msg)
-        .context("下载模型产物失败")?;
-    let saved = crate::chat_images::save_image(
-        &db,
-        crate::chat_images::SaveChatImageParams {
-            workspace_id: &workspace_id,
-            bytes: image.bytes,
-            mime_type: image.mime,
-            source: "tool_generate",
-            generation_prompt: Some(&prompt),
-            width: Some(image.width),
-            height: Some(image.height),
-        },
-        cancel_rx,
-    )
-    .await
-    .map_err(|e| anyhow::anyhow!("{e}"))?;
-    Ok(ImageGenerationOutput {
-        image_id: saved.image_id,
-        width: image.width,
-        height: image.height,
-        generation_prompt: prompt,
-    })
 }
 
 /// 规范化图片生成 API 基础地址：
@@ -354,7 +142,7 @@ fn resolve_image_api_base(base_url: &str) -> String {
 
 /// 生成/编辑/连通性测试共用的完整端点 URL（单一构建出处，测试与运行时
 /// 不允许各自拼路径导致「测试通过、运行 404」或反之）。
-pub(crate) fn multimodal_generation_endpoint(base_url: &str) -> String {
+fn multimodal_generation_endpoint(base_url: &str) -> String {
     format!(
         "{base}{MULTIMODAL_GENERATION_PATH}",
         base = resolve_image_api_base(base_url)
@@ -367,6 +155,28 @@ mod tests {
         image_size, multimodal_generation_endpoint, prepare_edit_data_uri, resolve_image_api_base,
         MULTIMODAL_GENERATION_PATH,
     };
+
+    #[test]
+    fn request_preserves_optional_parameters_and_parses_mixed_content() {
+        let mut params = super::generation_parameters("256*512".into(), None, None, None);
+        assert!(params.get("style").is_none() && params.get("seed").is_none());
+        params = super::generation_parameters(
+            "256*512".into(),
+            Some("ink".into()),
+            Some("text".into()),
+            Some(0),
+        );
+        assert_eq!(params["style"], "ink");
+        assert_eq!(params["negative_prompt"], "text");
+        assert_eq!(params["seed"], 0);
+        let response = super::parse_response(&serde_json::json!({
+            "output":{"choices":[{"message":{"content":[{"text":"ok"},{"image":"https://example.test/image"}]}}]},
+            "usage":{"width":256,"height":512}
+        })).unwrap();
+        assert_eq!(response.url, "https://example.test/image");
+        assert_eq!(response.dimensions, Some((256, 512)));
+        assert!(super::parse_response(&serde_json::json!({})).is_err());
+    }
 
     #[test]
     fn resolve_image_api_base_ensures_api_v1_prefix() {

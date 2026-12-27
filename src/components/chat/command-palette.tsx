@@ -1,208 +1,190 @@
-import * as React from "react";
-import { MessageSquarePlus, PanelLeft, Search, Settings, TerminalSquare } from "lucide-react";
-import type { ChatSession } from "../../types";
-import { cn } from "../../lib/cn";
-import { isImeComposing } from "../../lib/keyboard-bindings";
+import { useRef, useState, type RefObject } from "react";
+import { MessageSquarePlus, PanelLeft, Search, Settings, TextCursorInput } from "lucide-react";
+import { useGlobalShortcuts } from "../../hooks/use-global-shortcuts";
+import { useSessionSearch, type SessionController } from "../../hooks/use-session-queries";
+import { isImeComposing, isMacPlatform } from "../../lib/keyboard-bindings";
 import { moveListFocus } from "../../lib/list-focus";
 import { useUIStore } from "../../stores/ui-store";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
+import { Input } from "../ui/input";
 
-const LIST_NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End"]);
-
-export interface CommandPaletteProps {
-  open: boolean;
-  sessions: ChatSession[];
-  onOpenChange: (open: boolean) => void;
-  onNewConversation: () => void;
-  onSelectSession: (id: string) => void;
-  onFocusPrompt: () => void;
+type Props = {
+  controller: SessionController;
+  container: RefObject<HTMLElement | null>;
   onToggleSidebar: () => void;
+  onShowConversation?: () => void;
+  enabled?: boolean;
+};
+
+export function ChatCommands({
+  controller,
+  container,
+  onToggleSidebar,
+  onShowConversation,
+  enabled = true,
+}: Props) {
+  const scope = controller.project?.id ?? "chat";
+  const open = useUIStore((s) => s.commandScope === scope);
+  const showCommands = useUIStore((s) => s.showCommands);
+  const actions = [
+    { label: "新建对话", key: "n", icon: MessageSquarePlus, run: () => controller.start() },
+    {
+      label: "聚焦输入框",
+      key: "l",
+      icon: TextCursorInput,
+      run: () => {
+        onShowConversation?.();
+        requestAnimationFrame(() =>
+          container.current
+            ?.querySelector<HTMLElement>(
+              "textarea[data-prompt-input], [aria-label='对话分类'] button",
+            )
+            ?.focus(),
+        );
+      },
+    },
+    { label: "切换侧边栏", key: "b", icon: PanelLeft, run: onToggleSidebar },
+  ];
+  useGlobalShortcuts(
+    [
+      { key: "k", mod: true, handler: () => showCommands(scope) },
+      ...actions.map(({ key, run }) => ({ key, mod: true, handler: run })),
+    ],
+    { enabled: enabled && !open },
+  );
+  if (!enabled || !open) return null;
+  return (
+    <CommandPalette
+      controller={controller}
+      close={() => showCommands(null)}
+      actions={[
+        ...actions,
+        {
+          label: "打开设置",
+          key: "",
+          icon: Settings,
+          run: () => useUIStore.getState().openAppSettings(),
+        },
+      ]}
+    />
+  );
 }
 
-export function CommandPalette({
-  open,
-  sessions,
-  onOpenChange,
-  onNewConversation,
-  onSelectSession,
-  onFocusPrompt,
-  onToggleSidebar,
-}: CommandPaletteProps) {
-  const [query, setQuery] = React.useState("");
-  const inputRef = React.useRef<HTMLInputElement>(null);
-  const listRef = React.useRef<HTMLDivElement>(null);
-  const close = React.useCallback(() => onOpenChange(false), [onOpenChange]);
-
-  const handleInputKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      if (moveListFocus(listRef.current, event.key, { selector: "button" })) {
-        event.preventDefault();
-      }
-      return;
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      if (isImeComposing(event)) return;
-      listRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.click();
-    }
-  }, []);
-
-  const handleListKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.defaultPrevented || !LIST_NAV_KEYS.has(event.key)) return;
-    if (moveListFocus(listRef.current, event.key, { selector: "button", wrap: false })) {
-      event.preventDefault();
-    }
-  }, []);
-
-  React.useEffect(() => {
-    if (open) setQuery("");
-  }, [open]);
-
-  const normalizedQuery = query.trim().toLowerCase();
-  const filteredSessions = normalizedQuery
-    ? sessions.filter((session) => session.title.toLowerCase().includes(normalizedQuery))
-    : sessions.slice(0, 8);
-
-  const run = (action: () => void) => {
-    onOpenChange(false);
+function CommandPalette({
+  controller,
+  actions,
+  close,
+}: {
+  controller: SessionController;
+  actions: { label: string; key: string; icon: typeof Search; run: () => void }[];
+  close: () => void;
+}) {
+  const [input, setInput] = useState("");
+  const list = useRef<HTMLDivElement>(null);
+  const query = input.trim();
+  const search = useSessionSearch(query, controller.project?.id);
+  const matching = actions.filter((action) => action.label.includes(query));
+  const rows = query ? search.data : controller.sessions.slice(0, 8);
+  const modifier = isMacPlatform() ? "⌘" : "Ctrl+";
+  function run(action: () => void) {
+    close();
     action();
-  };
+  }
 
   return (
     <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) close();
+      open
+      onOpenChange={(value) => {
+        if (!value) close();
       }}
     >
-      <DialogContent
-        size="lg"
-        className="top-24 translate-y-0 gap-0 overflow-hidden p-0"
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          inputRef.current?.focus();
-        }}
-      >
+      <DialogContent size="md" className="gap-0 overflow-hidden p-0">
         <DialogTitle className="sr-only">命令面板</DialogTitle>
         <DialogDescription className="sr-only">搜索会话或执行常用操作</DialogDescription>
-        <div className="flex items-center gap-2.5 border-b border-border-subtle px-4 py-2.5">
-          <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <div className="flex items-center gap-2 border-b border-border-subtle px-4 py-2">
+          <Search className="size-icon-md shrink-0 text-muted-foreground" aria-hidden />
           <Input
-            ref={inputRef}
             aria-label="搜索命令或会话"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={handleInputKeyDown}
-            placeholder="搜索会话或输入动作…"
-            className="h-8 border-0 bg-transparent px-0 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            value={input}
+            placeholder="搜索会话或操作"
+            onChange={(event) => setInput(event.target.value)}
+            className="border-0 bg-transparent px-0 focus-visible:outline-none"
+            onKeyDown={(event) => {
+              if (isImeComposing(event)) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                list.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.click();
+              } else if (
+                ["ArrowUp", "ArrowDown"].includes(event.key) &&
+                moveListFocus(list.current, event.key, { selector: "button" })
+              )
+                event.preventDefault();
+            }}
           />
-          <kbd className="shrink-0 rounded-xs border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-            Esc
-          </kbd>
+          <kbd className="text-xs text-muted-foreground">Esc</kbd>
         </div>
-
         <div
           className="chat-scroll max-h-command-list overflow-y-auto p-2"
-          ref={listRef}
-          onKeyDown={handleListKeyDown}
+          ref={list}
+          onKeyDown={(event) => {
+            if (
+              ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key) &&
+              moveListFocus(list.current, event.key, { selector: "button", wrap: false })
+            )
+              event.preventDefault();
+          }}
         >
-          <CommandSection title="快捷动作">
-            <CommandButton
-              icon={<MessageSquarePlus />}
-              label="新建对话"
-              shortcut="⌘N"
-              onClick={() => run(onNewConversation)}
-            />
-            <CommandButton
-              icon={<TerminalSquare />}
-              label="聚焦输入框"
-              shortcut="⌘L"
-              onClick={() => run(onFocusPrompt)}
-            />
-            <CommandButton
-              icon={<PanelLeft />}
-              label="切换侧边栏"
-              shortcut="⌘B"
-              onClick={() => run(onToggleSidebar)}
-            />
-            <CommandButton
-              icon={<Settings />}
-              label="打开设置"
-              onClick={() => run(() => useUIStore.getState().openAppSettings())}
-            />
-          </CommandSection>
-
-          <CommandSection title={normalizedQuery ? "匹配的会话" : "最近会话"}>
-            {filteredSessions.length === 0 ? (
-              <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-                没有匹配的会话
-              </div>
-            ) : (
-              filteredSessions.map((session) => (
-                <CommandButton
-                  key={session.id}
-                  label={session.title.trim() || "新对话"}
-                  meta={new Date(session.updatedAt).toLocaleString()}
-                  onClick={() => run(() => onSelectSession(session.id))}
-                />
-              ))
-            )}
-          </CommandSection>
+          {matching.map(({ label, icon: Icon, key, run: action }) => (
+            <Button
+              key={label}
+              aria-label={label}
+              aria-keyshortcuts={
+                key ? `${isMacPlatform() ? "Meta" : "Control"}+${key.toUpperCase()}` : undefined
+              }
+              variant="ghost"
+              className="w-full justify-start font-normal"
+              onClick={() => run(action)}
+            >
+              <Icon />
+              {label}
+              {key && (
+                <kbd className="ms-auto text-xs text-muted-foreground">
+                  {modifier}
+                  {key.toUpperCase()}
+                </kbd>
+              )}
+            </Button>
+          ))}
+          <h3 className="px-3 pb-1.5 pt-3 text-xs font-medium text-muted-foreground">
+            {query ? "会话搜索结果" : "最近会话"}
+          </h3>
+          {rows?.length ? (
+            rows.map((row) => (
+              <Button
+                key={row.id}
+                aria-label={row.title || "新对话"}
+                variant="ghost"
+                className="w-full justify-start font-normal"
+                onClick={() => run(() => controller.select(row))}
+              >
+                <span className="truncate">{row.title || "新对话"}</span>
+                <span className="ms-auto text-xs text-muted-foreground">
+                  {new Date(row.updatedAt).toLocaleDateString()}
+                </span>
+              </Button>
+            ))
+          ) : (
+            <p className="px-3 py-4 text-sm text-muted-foreground" role="status">
+              {query && search.error
+                ? String(search.error)
+                : query && search.isPending
+                  ? "正在搜索…"
+                  : "没有匹配的会话"}
+            </p>
+          )}
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function CommandSection({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="mb-2 last:mb-0">
-      <h3 className="px-2.5 py-1.5 text-2xs font-medium text-muted-foreground">{title}</h3>
-      <div className="space-y-0.5">{children}</div>
-    </section>
-  );
-}
-
-function CommandButton({
-  icon,
-  label,
-  meta,
-  shortcut,
-  onClick,
-}: {
-  icon?: React.ReactNode;
-  label: string;
-  meta?: string;
-  shortcut?: string;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      className="h-auto w-full justify-start rounded-md px-2.5 py-2 text-left font-normal"
-      onClick={onClick}
-    >
-      {icon && (
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground [&_svg]:size-3.5">
-          {icon}
-        </span>
-      )}
-      <span className={cn("min-w-0 flex-1", !icon && "pl-1")}>
-        <span className="block truncate text-xs font-medium text-foreground">{label}</span>
-        {meta && (
-          <span className="mt-0.5 block truncate text-2xs font-normal text-muted-foreground">
-            {meta}
-          </span>
-        )}
-      </span>
-      {shortcut && (
-        <kbd className="shrink-0 rounded-xs border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-          {shortcut}
-        </kbd>
-      )}
-    </Button>
   );
 }

@@ -4,9 +4,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { ToolsTab } from "./tools/ToolsTab";
 import { ChatCategoryToolsTab } from "./tools/ChatCategoryToolsTab";
 import { ToolTimeoutsSection } from "./tools/ToolTimeoutsSection";
-import { toast } from "../Toast";
 
-export function ToolsPage() {
+export function ToolsPage({ scope = "chat" }: { scope?: "chat" | "project" | "timeouts" }) {
   const store = useAhaSettings();
   if (!store.settings) {
     return (
@@ -17,7 +16,7 @@ export function ToolsPage() {
   }
 
   return (
-    <Tabs defaultValue="chat">
+    <Tabs defaultValue={scope}>
       <TabsList
         aria-label="工具设置范围"
         className="grid h-auto w-full grid-cols-3 sm:inline-flex sm:w-fit"
@@ -33,23 +32,7 @@ export function ToolsPage() {
         </TabsTrigger>
       </TabsList>
       <TabsContent value="chat" className="mt-5">
-        <ChatCategoryToolsTab
-          configs={store.chatCategoryConfigs}
-          activeCategoryId={store.activeChatCategoryId}
-          onActiveCategoryChange={store.setActiveChatCategoryId}
-          onReload={() => {
-            store
-              .reloadChatCategoryConfigs()
-              .catch((error) => toast.error(`刷新分类失败：${String(error)}`));
-          }}
-          onChange={(categoryId, patch) =>
-            store.updateChatCategoryConfigs((configs) =>
-              configs.map((config) =>
-                config.categoryId === categoryId ? { ...config, ...patch } : config,
-              ),
-            )
-          }
-        />
+        <ChatCategoryToolsTab />
       </TabsContent>
       <TabsContent value="project" className="mt-5">
         <Section

@@ -9,7 +9,7 @@ import { nextRovingIndex } from "./roving-index";
  * tablist（ContextNav）用 roving tabindex 语义，不走本工具。
  */
 
-export interface MoveListFocusOptions {
+interface MoveListFocusOptions {
   /** 项目选择器（相对容器）。 */
   selector: string;
   /** 焦点不在列表内时的入列方向键行为：ArrowDown→首项 / ArrowUp→末项。 */

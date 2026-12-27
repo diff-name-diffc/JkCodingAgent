@@ -453,13 +453,7 @@ fn atomic_write_at(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| format!("创建备忘录目录失败：{error}"))?;
     }
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| "备忘录文件名非法".to_string())?;
-    let tmp_path = path.with_file_name(format!(".{file_name}.tmp"));
-    fs::write(&tmp_path, content).map_err(|error| format!("写入备忘录失败：{error}"))?;
-    fs::rename(&tmp_path, path).map_err(|error| format!("写入备忘录失败：{error}"))
+    crate::shared::atomic_write(path, content)
 }
 
 fn delete_file_at(path: &Path) -> Result<(), String> {

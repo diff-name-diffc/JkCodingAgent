@@ -1,3 +1,4 @@
+import { discardDraft } from "../stores/composer-store";
 /**
  * `tnbs-agent` 内核线程客户端状态管理（Zustand + Tauri `Channel<KernelStreamPacket>`）。
  *
@@ -63,6 +64,7 @@ export const useKernelThreadStore = create<KernelThreadStore>((set, get) => ({
     }),
   removeThread: (threadId) => {
     streams.delete(threadId);
+    discardDraft(threadId);
     queries.removeThread(threadId);
     set((state) => {
       const threads = { ...state.threads };
@@ -249,10 +251,8 @@ export async function submitKernelTurn(params: {
   text: string;
   imageIds?: string[];
   modelLibraryId?: string;
-  extraInstructions?: string;
-  displayImages?: string[];
 }): Promise<void> {
-  const { threadId, text, imageIds, modelLibraryId, extraInstructions, displayImages } = params;
+  const { threadId, text, imageIds, modelLibraryId } = params;
   return executeTurn(
     threadId,
     (onEvent) =>
@@ -261,11 +261,9 @@ export async function submitKernelTurn(params: {
         text,
         imageIds: imageIds?.length ? imageIds : null,
         modelLibraryId: modelLibraryId ?? null,
-        extraInstructions: extraInstructions ?? null,
-        debug: false,
         onEvent,
       }),
-    { text, images: displayImages ?? [] },
+    { text, images: imageIds?.map((id) => "chat-image://" + id) ?? [] },
   );
 }
 
@@ -274,7 +272,6 @@ export async function continueKernelTurn(threadId: string, modelLibraryId?: stri
     invoke<void>("kernel_continue_turn", {
       threadId,
       modelLibraryId: modelLibraryId ?? null,
-      debug: false,
       onEvent,
     }),
   );

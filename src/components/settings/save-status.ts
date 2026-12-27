@@ -10,7 +10,7 @@
  *   届时自然回到 saving；二者实践中互斥，error 优先保证失败不被「保存中」掩盖。
  * - 全部空闲即「已保存」：设置从磁盘加载即与存储同步，初次未编辑也成立。
  */
-export type SaveStatus = "loading" | "saving" | "saved" | "error" | "unsaved";
+type SaveStatus = "loading" | "saving" | "saved" | "error" | "unsaved";
 
 /**
  * 保存源的模式（供 save-sources 注册表使用）：
@@ -21,7 +21,7 @@ export type SaveStatus = "loading" | "saving" | "saved" | "error" | "unsaved";
 export type SaveSourceMode = "auto" | "manual";
 
 /** 聚合输入的源状态形状（save-sources.SaveSourceStatus 的结构子集）。 */
-export interface SaveSourceStatusInput {
+interface SaveSourceStatusInput {
   mode: SaveSourceMode;
   dirty: boolean;
   saving: boolean;

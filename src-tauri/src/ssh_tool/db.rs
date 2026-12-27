@@ -1,9 +1,6 @@
 //! SSH 全局配置的 SQLite 存取层。
 //!
-//! 设计原则（配置分层重构 P1）：SSH 服务器是应用生命周期资产，属于全局唯一
-//! 权威源（`~/.jkcodingagent/jkbot.sqlite3`），对所有项目 / 聊天上下文可见；
-//! 不再按项目路径分键存储。凭据入库后，Agent 文件工具对数据库文件的访问由
-//! `agent::tools::builtin::common::is_protected_agent_path` 拒绝。
+//! SSH 服务器由宿主全局管理，所有项目和聊天共用同一份配置。
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -11,11 +8,27 @@ use std::sync::Arc;
 use chrono::Utc;
 use r2d2::Pool;
 use r2d2_sqlite::SqliteConnectionManager;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use super::{SshAuditLog, SshAuditRecord, SshServerConfig, SshToolsConfig, AUDIT_RECORD_LIMIT};
 
 pub type SharedPool = Arc<Pool<SqliteConnectionManager>>;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct HostKeyChange {
+    pub pinned: String,
+    pub presented: String,
+}
+
+fn host_key_pin(conn: &Connection, server_id: &str) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT fingerprint FROM ssh_host_keys WHERE server_id = ?1",
+        [server_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|error| format!("读取 SSH 主机指纹失败：{error}"))
+}
 
 /// SSH 配置 / 主机密钥 / 审计在全局库中的三张表。
 /// 供 schema.rs 基线建库时调用（CREATE IF NOT EXISTS 幂等）。
@@ -138,43 +151,40 @@ impl SshDb {
             .ok_or_else(|| format!("未找到已启用的 SSH server：{server_id}"))
     }
 
-    pub fn host_key_pin(&self, server_id: &str) -> Result<Option<String>, String> {
-        let conn = self.conn()?;
-        let pin = conn
-            .query_row(
-                "SELECT fingerprint FROM ssh_host_keys WHERE server_id = ?1",
-                params![server_id],
-                |row| row.get::<_, String>(0),
-            )
-            .map(Some)
-            .or_else(|error| match error {
-                rusqlite::Error::QueryReturnedNoRows => Ok(None),
-                other => Err(other),
-            })
-            .map_err(|error| format!("读取 SSH 主机密钥固定记录失败：{error}"))?;
-        Ok(pin)
-    }
-
-    pub fn set_host_key_pin(&self, server_id: &str, fingerprint: &str) -> Result<(), String> {
-        let conn = self.conn()?;
-        conn.execute(
-            "INSERT INTO ssh_host_keys (server_id, fingerprint, updated_at)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(server_id) DO UPDATE SET fingerprint = ?2, updated_at = ?3",
-            params![server_id, fingerprint, Utc::now().to_rfc3339()],
-        )
-        .map(|_| ())
-        .map_err(|error| format!("写入 SSH 主机密钥固定记录失败：{error}"))
-    }
-
-    pub fn remove_host_key_pin(&self, server_id: &str) -> Result<(), String> {
-        let conn = self.conn()?;
-        conn.execute(
-            "DELETE FROM ssh_host_keys WHERE server_id = ?1",
-            params![server_id],
-        )
-        .map(|_| ())
-        .map_err(|error| format!("删除 SSH 主机密钥固定记录失败：{error}"))
+    /// 首次连接和变更确认共用同一事务，避免并发连接在读取与写入间抢先更换指纹。
+    pub(super) fn check_host_key(
+        &self,
+        server_id: &str,
+        presented: String,
+        approved: Option<HostKeyChange>,
+    ) -> Result<Option<HostKeyChange>, String> {
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| format!("开始 SSH 主机指纹校验失败：{error}"))?;
+        let current = host_key_pin(&tx, server_id)?;
+        match current {
+            Some(pinned) if pinned == presented => return Ok(None),
+            Some(pinned) => {
+                let change = HostKeyChange { pinned, presented };
+                if approved.as_ref() != Some(&change) {
+                    return Ok(Some(change));
+                }
+                tx.execute(
+                    "UPDATE ssh_host_keys SET fingerprint = ?2, updated_at = ?3 WHERE server_id = ?1",
+                    params![server_id, change.presented, Utc::now().to_rfc3339()],
+                )
+            }
+            None if approved.is_some() => return Err("原 SSH 主机指纹已移除，请重新测试连接".into()),
+            None => tx.execute(
+                "INSERT INTO ssh_host_keys (server_id, fingerprint, updated_at) VALUES (?1, ?2, ?3)",
+                params![server_id, presented, Utc::now().to_rfc3339()],
+            ),
+        }
+        .map_err(|error| format!("写入 SSH 主机指纹失败：{error}"))?;
+        tx.commit()
+            .map_err(|error| format!("提交 SSH 主机指纹失败：{error}"))?;
+        Ok(None)
     }
 
     pub fn append_audit_record(&self, record: &SshAuditRecord) -> Result<(), String> {
@@ -309,12 +319,22 @@ mod tests {
         assert!(ssh_db.find_enabled_server("beta").is_ok());
         assert!(ssh_db.find_enabled_server("missing").is_err());
 
-        // TOFU：学习 → 命中 → 重置
-        assert_eq!(ssh_db.host_key_pin("alpha").unwrap(), None);
-        ssh_db.set_host_key_pin("alpha", "aa:bb").unwrap();
-        assert_eq!(ssh_db.host_key_pin("alpha").unwrap(), Some("aa:bb".into()));
-        ssh_db.remove_host_key_pin("alpha").unwrap();
-        assert_eq!(ssh_db.host_key_pin("alpha").unwrap(), None);
+        let check = |presented: &str, approval| {
+            ssh_db
+                .check_host_key("alpha", presented.into(), approval)
+                .unwrap()
+        };
+        assert_eq!(check("first", None), None);
+        assert_eq!(check("first", None), None);
+        let change = check("second", None).unwrap();
+        assert_eq!(change.pinned, "first");
+        assert_eq!(change.presented, "second");
+        // 下一次握手收到第三个指纹，或用户确认期间记录已经改变，都不得覆盖。
+        let third = check("third", Some(change.clone())).unwrap();
+        assert_eq!(third.pinned, "first");
+        assert_eq!(check("second", Some(change)), None);
+        assert_eq!(check("third", Some(third)).unwrap().pinned, "second");
+        assert_eq!(check("second", None), None);
 
         for index in 0..(AUDIT_RECORD_LIMIT + 10) {
             let mut record = audit_record("2026-01-01T00:00:00Z", "alpha");
@@ -344,8 +364,16 @@ mod tests {
         assert!(removed.is_empty());
 
         // 被删服务器 alpha 留有主机密钥与审计行。
-        ssh_db.set_host_key_pin("alpha", "aa:bb").unwrap();
-        ssh_db.set_host_key_pin("beta", "cc:dd").unwrap();
+        assert_eq!(
+            ssh_db
+                .check_host_key("alpha", "aa:bb".into(), None)
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            ssh_db.check_host_key("beta", "cc:dd".into(), None).unwrap(),
+            None
+        );
         ssh_db
             .append_audit_record(&audit_record("2026-01-01T00:00:00Z", "alpha"))
             .unwrap();
@@ -358,8 +386,14 @@ mod tests {
             .save_servers(&[server("beta", "10.0.0.2", "ops")])
             .unwrap();
         assert_eq!(removed, vec!["alpha".to_string()]);
-        assert_eq!(ssh_db.host_key_pin("alpha").unwrap(), None);
-        assert_eq!(ssh_db.host_key_pin("beta").unwrap(), Some("cc:dd".into()));
+        assert_eq!(
+            host_key_pin(&ssh_db.conn().unwrap(), "alpha").unwrap(),
+            None
+        );
+        assert_eq!(
+            host_key_pin(&ssh_db.conn().unwrap(), "beta").unwrap(),
+            Some("cc:dd".into())
+        );
         let log = ssh_db.list_audit().unwrap();
         assert_eq!(log.records.len(), 1);
         assert_eq!(log.records[0].server_id, "beta");

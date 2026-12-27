@@ -200,3 +200,105 @@ fn only_server_prefix_is_normalized() {
     assert_eq!(first.canonical_name, "mcp__srv__read");
     assert_eq!(second.canonical_name, "mcp__srv__Read-File.v2");
 }
+
+#[test]
+fn project_switches_are_private_follow_global_updates_and_expire_on_removal() {
+    use crate::agent::db::DispatcherDb;
+    use crate::mcp::{McpRegistry, McpScope};
+    use crate::project::storage::Project;
+    use crate::test_util::TempDirGuard;
+    use std::fs;
+
+    let tmp = TempDirGuard::new("project-switches");
+    let db = DispatcherDb::new(tmp.path().join("db.sqlite")).unwrap();
+    let [one, two] = ["one", "two"].map(|id| {
+        let path = tmp.path().canonicalize().unwrap().join(id);
+        fs::create_dir(&path).unwrap();
+        db.register_project(&Project {
+            id: id.into(),
+            name: id.into(),
+            path: path.display().to_string(),
+            last_opened_at: 1,
+        })
+        .unwrap();
+        path
+    });
+    let mut global = McpConfig::default();
+    let mut docs = server("local-docs");
+    docs.env.insert("TOKEN".into(), "sample-secret".into());
+    global.servers.insert("docs.v2".into(), docs);
+    global.servers.insert(
+        "tools".into(),
+        McpServerConfig {
+            url: Some("https://example.test".into()),
+            headers: [("auth".to_string(), "sample-header".to_string())].into(),
+            ..Default::default()
+        },
+    );
+    db.save_global_mcp_config(&global).unwrap();
+    let registry = McpRegistry::new(db.clone());
+    let load = |path: &Path| {
+        registry
+            .load_merged_mcp_config(&McpScope::project(path).unwrap())
+            .unwrap()
+            .servers
+    };
+
+    assert!(registry
+        .set_project_enabled(&one, "missing", false)
+        .is_err());
+    registry
+        .set_project_enabled(&one, "docs.v2", false)
+        .unwrap();
+    registry.set_project_enabled(&one, "tools", false).unwrap();
+    assert!(!one.join(".jkcodingagent").exists());
+    let raw = db.get_app_config_json("mcp.enabled.one").unwrap().unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&raw).unwrap(),
+        serde_json::json!({"docs.v2":false, "tools":false})
+    );
+    assert_eq!(load(&one)["tools"].enabled, Some(false));
+    assert_eq!(load(&two)["tools"].enabled, Some(true));
+    global
+        .servers
+        .get_mut("tools")
+        .unwrap()
+        .headers
+        .insert("auth".into(), "changed".into());
+    db.save_global_mcp_config(&global).unwrap();
+    assert_eq!(load(&one)["tools"].headers["auth"], "changed");
+
+    let conf = one.join(".jkcodingagent");
+    fs::create_dir(&conf).unwrap();
+    let file = conf.join("mcp.json");
+    let source = r#"{"mcpServers":{"tools":{"command":"project-tool","extra":42}}}"#;
+    fs::write(&file, source).unwrap();
+    registry.set_project_enabled(&one, "tools", true).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), source);
+    let current = load(&one);
+    assert_eq!(current["tools"].command.as_deref(), Some("project-tool"));
+    assert!(current["tools"].headers.is_empty());
+    assert_eq!(current["docs.v2"].enabled, Some(false));
+
+    fs::write(&file, "{").unwrap();
+    assert!(registry.set_project_enabled(&one, "tools", false).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "{");
+    db.delete_project("one", &[]).unwrap();
+    assert!(db.get_app_config_json("mcp.enabled.one").unwrap().is_none());
+    assert!(db.set_project_mcp_flag(&one, "tools", true).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn redirected_project_configuration_is_rejected() {
+    use crate::agent::db::DispatcherDb;
+    use crate::mcp::{McpRegistry, McpScope};
+    use crate::test_util::TempDirGuard;
+    let tmp = TempDirGuard::new("project-redirect");
+    let external = TempDirGuard::new("other-config");
+    let db = DispatcherDb::new(tmp.path().join("db.sqlite")).unwrap();
+    std::os::unix::fs::symlink(external.path(), tmp.path().join(".jkcodingagent")).unwrap();
+    let scope = McpScope::project(tmp.path()).unwrap();
+    assert!(McpRegistry::new(db).load_merged_mcp_config(&scope).is_err());
+    assert!(crate::project::commit_prompt(tmp.path()).is_err());
+}

@@ -1,136 +1,232 @@
-import { useState } from "react";
-import { ArrowUpRight, Plus } from "lucide-react";
+import { memo, useState } from "react";
+import {
+  ArrowUpRight,
+  FolderPlus,
+  MessagesSquare,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+  Wrench,
+} from "lucide-react";
 import type { ChatCategory } from "../../types";
-import { cn } from "../../lib/cn";
-import { hexWithAlpha } from "../../lib/hex-alpha";
+import { useUIStore } from "../../stores/ui-store";
+import { useChatCategoriesQuery, useEditCategory } from "../../hooks/use-chat-queries";
+import { useToolCatalog } from "../../hooks/use-tool-catalog";
 import { resolveCategoryIcon } from "../../lib/category-icon";
+import { hexWithAlpha } from "../../lib/hex-alpha";
+import { isMcpToolName } from "../../lib/mcp-category-tools";
+import { useAhaSettings } from "../settings/use-aha-settings";
+import { businessSelection } from "../settings/tools/tool-selection";
+import { ConfirmDialog } from "../settings/ConfirmDialog";
 import { Button } from "../ui/button";
-import { ChatNewCategoryDialog, type ChatCategoryCreateConfig } from "../ChatNewCategoryDialog";
-import { ChatWelcomeHeading } from "./chat-welcome-heading";
+import { EmptyState } from "../ui/empty-state";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "../ui/dropdown-menu";
+import { ChatNewCategoryDialog } from "../ChatNewCategoryDialog";
 
-export interface CategoryPickerStateProps {
-  categories: ChatCategory[];
-  loading?: boolean;
-  onPickCategory: (categoryId: string) => void;
-  onCreateCategory?: (name: string, config?: ChatCategoryCreateConfig) => void;
-  className?: string;
-}
+type Edit = { kind: "create" } | { kind: "rename" | "delete"; category: ChatCategory };
 
 export function CategoryPickerState({
-  categories,
-  loading = false,
-  onPickCategory,
-  onCreateCategory,
-  className,
-}: CategoryPickerStateProps) {
-  const [dialogOpen, setDialogOpen] = useState(false);
+  onPick,
+  creating,
+}: {
+  onPick: (id: string) => void;
+  creating: boolean;
+}) {
+  const categories = useChatCategoriesQuery();
+  const { chatCategoryConfigs } = useAhaSettings();
+  const catalog = useToolCatalog();
+  const [editing, setEditing] = useState<Edit | null>(null);
+  const edit = useEditCategory();
+  const done = () => setEditing(null);
+  const items = categories.data ?? [];
+  const category = editing && "category" in editing ? editing.category : undefined;
 
   return (
     <div
-      className={cn(
-        "@container chat-scroll flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-4 sm:py-8 short-height:py-2",
-        className,
-      )}
-      aria-busy={loading}
+      className="@container chat-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-6 sm:px-8 short-height:py-4"
+      aria-busy={categories.isLoading || creating}
     >
-      <div className="my-auto flex w-full max-w-3xl flex-col items-center py-2 sm:py-4 short-height:py-1">
-        <ChatWelcomeHeading
-          title="选择分类，开始新对话"
-          copy="分类决定对话的系统提示词、可用工具集合与共享工程目录。"
-        />
-
-        {loading ? (
-          <div className="mt-7 grid w-full grid-cols-1 gap-2.5 @lg:grid-cols-2" aria-hidden="true">
-            {Array.from({ length: 6 }).map((_, index) => (
-              <div
-                key={index}
-                className="h-18 animate-pulse rounded-xl border border-border-subtle bg-muted"
-              />
-            ))}
+      <div className="mx-auto my-auto w-full max-w-chat-column space-y-6">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 grow basis-48">
+            <h1 className="text-2xl font-semibold tracking-tight">开始新对话</h1>
+            <p className="mt-2 text-sm leading-5 text-muted-foreground">
+              选择分类，使用对应的工具和提示词。
+            </p>
           </div>
-        ) : categories.length === 0 ? (
-          <div className="mt-7 flex flex-col items-center gap-3 text-xs text-muted-foreground">
-            <p>还没有分类。先创建一个分类来组织对话。</p>
-            {onCreateCategory && (
-              <Button variant="outline" size="sm" onClick={() => setDialogOpen(true)}>
-                <Plus aria-hidden="true" />
-                新建分类
-              </Button>
-            )}
-          </div>
-        ) : (
-          <ul
-            className="mt-7 grid w-full grid-cols-1 gap-2.5 p-0 @max-3xs:mt-4 @lg:grid-cols-2"
-            role="list"
-          >
-            {categories.map((category) => (
-              <li key={category.id} className="min-w-0">
-                <CategoryCard category={category} onPick={() => onPickCategory(category.id)} />
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {!loading && categories.length > 0 && onCreateCategory && (
           <Button
-            variant="ghost"
-            size="sm"
-            className="mt-4 text-muted-foreground"
-            onClick={() => setDialogOpen(true)}
+            variant="outline"
+            className="h-control-lg"
+            onClick={() => setEditing({ kind: "create" })}
           >
-            <Plus aria-hidden="true" />
+            <FolderPlus aria-hidden />
             新建分类
           </Button>
+        </header>
+        {categories.isLoading ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            正在读取分类…
+          </p>
+        ) : categories.error ? (
+          <EmptyState
+            title="无法读取分类"
+            description={String(categories.error)}
+            action={
+              <Button variant="outline" onClick={() => void categories.refetch()}>
+                重试
+              </Button>
+            }
+          />
+        ) : !items.length ? (
+          <EmptyState
+            title="还没有聊天分类"
+            description="新建一个分类即可开始对话。"
+            icon={<MessagesSquare />}
+          />
+        ) : (
+          <ul aria-label="对话分类" className="grid grid-cols-1 gap-3 @xl:grid-cols-2">
+            {items.map((category) => {
+              const allowed = chatCategoryConfigs.find(
+                (item) => item.categoryId === category.id,
+              )?.allowedTools;
+              const count =
+                catalog.data && allowed
+                  ? businessSelection(catalog.data, allowed).active.size +
+                    allowed.filter(isMcpToolName).length
+                  : undefined;
+              return (
+                <CategoryCard
+                  key={category.id}
+                  category={category}
+                  count={count}
+                  disabled={creating}
+                  onPick={onPick}
+                  onEdit={setEditing}
+                />
+              );
+            })}
+          </ul>
+        )}
+        {catalog.error && (
+          <p role="alert" className="text-xs text-destructive">
+            无法读取工具目录，{String(catalog.error)}
+          </p>
         )}
       </div>
-
-      {onCreateCategory && (
-        <ChatNewCategoryDialog
-          open={dialogOpen}
-          initialName=""
-          title="新建分类"
-          confirmLabel="创建"
-          showAgentConfig
-          onSubmit={(name, config) => {
-            onCreateCategory(name, config);
-            setDialogOpen(false);
-          }}
-          onClose={() => setDialogOpen(false)}
+      <ChatNewCategoryDialog
+        open={!!editing && editing.kind !== "delete"}
+        initialName={category?.name ?? ""}
+        showAgentConfig={!category}
+        title={category ? "重命名分类" : "新建分类"}
+        confirmLabel={category ? "保存" : "创建"}
+        busy={edit.isPending}
+        onClose={done}
+        onSubmit={(name, config) => {
+          edit.mutate(
+            category
+              ? { kind: "rename", categoryId: category.id, name }
+              : { kind: "create", name, ...config },
+            { onSuccess: done },
+          );
+        }}
+      />
+      {editing?.kind === "delete" && (
+        <ConfirmDialog
+          open
+          title={`删除「${editing.category.name}」？`}
+          description="已有会话将移到未分类。该分类的工具选择和提示词将被删除。"
+          onCancel={done}
+          onConfirm={() =>
+            edit.mutate({ kind: "delete", categoryId: editing.category.id }, { onSuccess: done })
+          }
         />
       )}
     </div>
   );
 }
 
-function CategoryCard({ category, onPick }: { category: ChatCategory; onPick: () => void }) {
+const CategoryCard = memo(function CategoryCard({
+  category,
+  count,
+  onPick,
+  onEdit,
+  disabled,
+}: {
+  category: ChatCategory;
+  count?: number;
+  disabled: boolean;
+  onPick: (id: string) => void;
+  onEdit: (edit: Edit) => void;
+}) {
   const Icon = resolveCategoryIcon(category.icon);
-  const tint = hexWithAlpha(category.color, "1c");
-  const iconStyle = tint ? { color: category.color, background: tint } : undefined;
-
+  const tint = hexWithAlpha(category.color, "19");
+  const { setActiveChatCategoryId } = useAhaSettings();
   return (
-    <button
-      type="button"
-      className="group flex min-h-18 w-full items-center gap-3 rounded-xl border border-border-subtle bg-card px-3.5 py-3 text-left transition-colors hover:border-primary-border hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-3xs:min-h-16 @max-3xs:py-2"
-      onClick={onPick}
-    >
-      <span
-        className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground-secondary"
-        style={iconStyle}
+    <li className="group relative min-w-0 rounded-xl border border-border-subtle bg-card motion-safe:transition-colors hover:border-primary-border focus-within:border-primary">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onPick(category.id)}
+        className="flex w-full min-w-0 items-center gap-3 rounded-xl py-5 pe-12 ps-4 text-left focus-visible:outline-2 focus-visible:outline-ring @sm:gap-4 @sm:py-6 @sm:ps-5"
+        aria-label={`在「${category.name}」中新建会话`}
       >
-        <Icon className="size-icon-lg" strokeWidth={1.8} aria-hidden="true" />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-xs font-semibold text-foreground">
-          {category.name}
+        <span
+          style={tint ? { backgroundColor: tint, color: category.color } : undefined}
+          className="flex size-control-touch shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary"
+        >
+          <Icon className="size-icon-lg" strokeWidth={1.8} aria-hidden />
         </span>
-        <span className="mt-1 block text-2xs text-muted-foreground tabular-nums">
-          {category.sessionCount > 0 ? `${category.sessionCount} 个会话` : "还没有会话"}
+        <span className="min-w-0">
+          <span className="flex items-center gap-2 text-base font-semibold group-hover:text-primary">
+            <span className="truncate">{category.name}</span>
+            <ArrowUpRight className="size-icon-sm shrink-0 text-primary" aria-hidden />
+          </span>
+          <span className="mt-1 block truncate text-xs leading-5 text-muted-foreground">
+            {category.sessionCount} 个会话{count !== undefined && ` · ${count} 个工具`}
+          </span>
         </span>
-      </span>
-      <ArrowUpRight
-        className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
-        aria-hidden="true"
-      />
-    </button>
+      </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="absolute end-2 top-1/2 -translate-y-1/2 text-muted-foreground"
+            aria-label={"管理分类 " + category.name}
+          >
+            <MoreHorizontal aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem
+            onSelect={() => {
+              setActiveChatCategoryId(category.id);
+              useUIStore.getState().openAppSettings({ tab: "tools" });
+            }}
+          >
+            <Wrench aria-hidden />
+            工具与提示词
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => onEdit({ kind: "rename", category })}>
+            <Pencil aria-hidden />
+            重命名
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            className="text-destructive focus:text-destructive"
+            onSelect={() => onEdit({ kind: "delete", category })}
+          >
+            <Trash2 aria-hidden />
+            删除分类
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </li>
   );
-}
+});

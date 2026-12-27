@@ -1,109 +1,81 @@
-import * as ContextMenu from "@radix-ui/react-context-menu";
-import { useEffect } from "react";
-import type React from "react";
-import { FileGlyph } from "../../file-icons";
+import { useState, type ReactElement } from "react";
+import * as Menu from "@radix-ui/react-context-menu";
+import { AtSign, ClipboardCopy, ClipboardPaste, Copy, PencilLine, Trash2 } from "lucide-react";
+import { copyTextToClipboard } from "../../lib/clipboard-fallback";
 import { cn } from "../../lib/cn";
+import { isMacPlatform } from "../../lib/keyboard-bindings";
+import { toast } from "../Toast";
 import type { TreeNode } from "./tree";
-import type { FileContextActionGroup } from "./fileContextActions";
 
-function FileExplorerContextMenuContent({
-  node,
-  relativePath,
-  groups,
-}: {
+interface Props {
   node: TreeNode;
   relativePath: string;
-  groups: FileContextActionGroup[];
-}) {
-  return (
-    <ContextMenu.Content className="z-popover w-56 max-w-menu-viewport rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-md animate-fade-in">
-      <div className="mb-1 flex items-center gap-2.5 rounded-lg bg-muted/60 px-2.5 py-2">
-        <span className="shrink-0">
-          <FileGlyph
-            name={node.name}
-            path={node.path}
-            extension={node.extension}
-            isDir={node.is_dir}
-            className="size-icon-lg"
-          />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs font-semibold text-foreground">{node.name}</span>
-          <span className="mt-0.5 line-clamp-2 break-all font-mono text-2xs leading-3.5 text-muted-foreground">
-            {relativePath}
-          </span>
-        </span>
-      </div>
+  children: ReactElement;
+  copy: () => void;
+  paste: () => void;
+  rename: () => void;
+  remove: () => void;
+}
 
-      {groups.map((group, groupIndex) => (
-        <div key={group.id}>
-          {groupIndex > 0 && <ContextMenu.Separator className="-mx-1 my-1 h-px bg-border-subtle" />}
-          {group.label && (
-            <ContextMenu.Label className="px-2.5 py-1 text-2xs font-medium text-muted-foreground">
-              {group.label}
-            </ContextMenu.Label>
-          )}
-          {group.items.map((item) => {
-            const Icon = item.icon;
-            return (
-              <ContextMenu.Item
-                key={item.id}
-                className={cn(
-                  "flex cursor-pointer select-none items-start gap-2 rounded-md px-2 py-1.5 text-xs outline-none transition-colors focus:bg-muted focus:text-foreground",
-                  item.tone === "danger" && "text-destructive focus:text-destructive",
-                )}
-                onSelect={() => {
-                  void item.onSelect();
-                }}
-              >
-                <Icon
-                  className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block leading-4">{item.label}</span>
-                  {item.caption && (
-                    <span className="mt-0.5 block text-2xs leading-3.5 text-muted-foreground">
-                      {item.caption}
-                    </span>
-                  )}
-                </span>
-              </ContextMenu.Item>
-            );
-          })}
-        </div>
-      ))}
-    </ContextMenu.Content>
-  );
+async function copyPath(path: string) {
+  try {
+    await copyTextToClipboard(path);
+  } catch (error) {
+    toast.error("复制路径失败：" + String(error));
+  }
 }
 
 export function FileExplorerContextMenu({
-  open,
-  onOpenChange,
   node,
   relativePath,
-  groups,
   children,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  node: TreeNode | null;
-  relativePath: string;
-  groups: FileContextActionGroup[];
-  children: React.ReactNode;
-}) {
-  useEffect(() => {
-    if (open && !node) onOpenChange(false);
-  }, [open, node, onOpenChange]);
-
+  copy,
+  paste,
+  rename,
+  remove,
+}: Props) {
+  const [open, setOpen] = useState(false);
+  const modifier = isMacPlatform() ? "⌘" : "Ctrl+";
   return (
-    <ContextMenu.Root open={open && Boolean(node)} onOpenChange={onOpenChange}>
-      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
-      {node && (
-        <ContextMenu.Portal>
-          <FileExplorerContextMenuContent node={node} relativePath={relativePath} groups={groups} />
-        </ContextMenu.Portal>
+    <Menu.Root onOpenChange={setOpen}>
+      <Menu.Trigger asChild>{children}</Menu.Trigger>
+      {open && (
+        <Menu.Portal>
+          <Menu.Content className="chat-scroll z-popover max-h-dialog-max w-56 max-w-menu-viewport overflow-y-auto rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-md">
+            <Menu.Label
+              className="block truncate px-2 py-2 font-mono text-xs text-muted-foreground"
+              title={relativePath}
+            >
+              {relativePath}
+            </Menu.Label>
+            {(
+              [
+                [ClipboardCopy, node.is_dir ? "复制目录" : "复制文件", copy, modifier + "C"],
+                [ClipboardPaste, "粘贴到此处", paste, modifier + "V"],
+                [Copy, "复制路径", () => void copyPath(node.path)],
+                [AtSign, "复制 @路径", () => void copyPath("@" + node.path)],
+                [PencilLine, "重命名", rename],
+                [Trash2, "删除", remove],
+              ] as const
+            ).map(([Icon, label, run, shortcut]) => (
+              <Menu.Item
+                key={label}
+                onSelect={run}
+                className={cn(
+                  "flex min-h-control-md cursor-pointer select-none items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none focus:bg-muted pointer-coarse:min-h-control-touch",
+                  Icon === Trash2 && "text-destructive focus:bg-destructive/10",
+                )}
+              >
+                <Icon aria-hidden className="size-icon-md shrink-0" />
+                {label}
+                {shortcut && (
+                  <kbd className="ms-auto text-xs text-muted-foreground">{shortcut}</kbd>
+                )}
+              </Menu.Item>
+            ))}
+          </Menu.Content>
+        </Menu.Portal>
       )}
-    </ContextMenu.Root>
+    </Menu.Root>
   );
 }

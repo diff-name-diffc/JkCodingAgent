@@ -191,3 +191,59 @@ fn tool_timeouts_out_of_range_keys_are_stripped_on_roundtrip() {
     let loaded = db.get_settings_v2().unwrap();
     assert_eq!(loaded.tool_timeouts, saved.tool_timeouts);
 }
+
+#[test]
+fn reads_legacy_settings_and_drops_obsolete_options_on_next_save() {
+    let (db, _dir) = test_db();
+    let raw = r#"{"theme":"dark","shared":{"ttsModelConfigs":[]},"chat":{"summaryModelConfigs":[],"allowedTools":["@business:none"]},"modelLibrary":[{"id":"old","category":"tts","model":"archived"}]}"#;
+    db.conn()
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO dispatcher_settings (id, settings_json) VALUES ('default', ?1)",
+            [raw],
+        )
+        .unwrap();
+    let settings = db.get_settings_v2().unwrap();
+    db.save_settings_v2(&settings).unwrap();
+    let stored = stored_json(&db);
+    assert!(stored.get("theme").is_none());
+    assert!(stored["shared"].get("ttsModelConfigs").is_none());
+    assert!(stored["chat"].get("summaryModelConfigs").is_none());
+    assert_eq!(stored["modelLibrary"][0]["model"], "archived");
+    assert_eq!(stored["chat"]["allowedTools"][0], "@business:none");
+}
+
+#[test]
+fn image_tools_use_a_single_binding_for_endpoint_model_and_key() {
+    let mut shared = AhaSharedModels {
+        image_model_configs: vec![DispatcherModelConfig {
+            model: "generate".into(),
+            url: "https://generate.example".into(),
+            api_key: "first".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert_eq!(
+        shared.image_model("edit_image"),
+        shared.image_model("generate_image")
+    );
+    let edit = DispatcherModelConfig {
+        model: "edit".into(),
+        url: "https://edit.example".into(),
+        api_key: "second".into(),
+        ..Default::default()
+    };
+    shared.image_edit_model_configs.push(edit.clone());
+    assert_eq!(shared.image_model("edit_image"), Some(&edit));
+    assert_eq!(
+        shared.image_model("generate_image").unwrap().model,
+        "generate"
+    );
+    assert!(shared.image_model("fetch_image").is_none());
+    shared.image_edit_model_configs[0] = DispatcherModelConfig {
+        library_id: "disabled".into(),
+        ..Default::default()
+    };
+    assert!(shared.image_model("edit_image").unwrap().api_key.is_empty());
+}

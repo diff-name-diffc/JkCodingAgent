@@ -1,9 +1,11 @@
 use russh::Disconnect;
 use tauri::State;
 
+use super::connection::{connect_with_approval, ConnectError};
+use super::db::HostKeyChange;
 use super::validation::validate_single_server;
 use super::{
-    connect, memo, SshAuditLog, SshMemoPayload, SshServerConfig, SshSessionManager, SshToolsConfig,
+    memo, SshAuditLog, SshMemoPayload, SshServerConfig, SshSessionManager, SshToolsConfig,
 };
 
 /// 设置页一次性载荷（原 ssh_tool_load_config + ssh_tool_load_audit 合并）：
@@ -39,17 +41,13 @@ pub async fn ssh_tool_save_config(
 pub async fn ssh_tool_test_server_config(
     manager: State<'_, SshSessionManager>,
     server: SshServerConfig,
-    reset_host_key: Option<bool>,
-) -> Result<String, String> {
-    let config = validate_single_server(server)?;
-    if reset_host_key.unwrap_or(false) {
-        let ssh_db = manager.db.clone();
-        let server_id = config.id.clone();
-        tokio::task::spawn_blocking(move || ssh_db.remove_host_key_pin(&server_id))
-            .await
-            .map_err(|error| error.to_string())??;
-    }
-    let handle = connect(&config, &manager.db).await?;
+    approved: Option<HostKeyChange>,
+) -> Result<String, ConnectError> {
+    let config = tokio::task::spawn_blocking(move || validate_single_server(server))
+        .await
+        .map_err(|error| ConnectError::permanent(error.to_string()))?
+        .map_err(ConnectError::permanent)?;
+    let (handle, _) = connect_with_approval(&config, &manager.db, approved).await?;
     let _ = handle
         .disconnect(Disconnect::ByApplication, "connection test completed", "en")
         .await;

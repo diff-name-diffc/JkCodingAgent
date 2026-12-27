@@ -304,31 +304,7 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String>
     if bytes.len() as u64 > MAX_JSON_BYTES {
         return Err("日志元数据超过大小上限".into());
     }
-    let temporary = parent.join(format!(
-        ".{}.{}.tmp",
-        uuid::Uuid::new_v4(),
-        std::process::id()
-    ));
-    {
-        use std::io::Write;
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options
-            .open(&temporary)
-            .map_err(|error| format!("创建临时元数据失败：{error}"))?;
-        file.write_all(&bytes)
-            .and_then(|_| file.sync_all())
-            .map_err(|error| format!("写入临时元数据失败：{error}"))?;
-    }
-    std::fs::rename(&temporary, path).map_err(|error| {
-        let _ = std::fs::remove_file(&temporary);
-        format!("原子替换日志元数据失败 {}：{error}", path.display())
-    })
+    crate::shared::atomic_write(path, bytes)
 }
 
 fn create_dir(path: &Path) -> Result<(), String> {

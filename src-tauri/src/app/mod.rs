@@ -1,14 +1,10 @@
 use crate::agent::DispatcherState;
 use crate::{
     agent, architecture_canvas, browser, chat_images, kernel, mcp, platform, project,
-    python_runner, scm, shared::TaskManager, ssh_tool, task_runtime, workspace,
+    python_runner, scm, shell, ssh_tool, workspace,
 };
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
-
-fn build_task_manager() -> TaskManager {
-    TaskManager::default()
-}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -69,10 +65,10 @@ pub fn run() {
 
             Ok(())
         })
-        .manage(build_task_manager())
+        .manage(shell::Shells::default())
         .manage(browser::BrowserManager::default())
         .manage(python_runner::PythonRunnerState::default())
-        .manage(workspace::RopeManager::new())
+        .manage(workspace::RopeManager::default())
         // 聊天图片唯一服务出口：`chat-image://{image_id}` 自定义协议，
         // <img src> 直接引用，前端不再有 invoke resolve 两阶段渲染。
         .register_asynchronous_uri_scheme_protocol(
@@ -84,23 +80,17 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
-            task_runtime::pty::send_input,
-            task_runtime::pty::resize_pty,
-            task_runtime::pty::open_shell,
-            task_runtime::pty::kill_shell,
+            shell::open_shell,
+            shell::shell_command,
             browser::commands::browser_start,
             browser::commands::browser_import_chrome_profile,
-            browser::commands::browser_list_chrome_profile_candidates,
             browser::commands::browser_stop,
             browser::commands::browser_preview_set,
             python_runner::commands::python_runner_list_results,
             python_runner::commands::python_runner_start,
             python_runner::commands::python_runner_stop,
             python_runner::commands::python_runner_clear_result,
-            browser::commands::browser_click_at,
-            browser::commands::browser_go_back,
-            browser::commands::browser_navigate,
-            browser::commands::browser_reload,
+            browser::commands::browser_action,
             browser::commands::browser_get_status,
             chat_images::save_chat_image,
             workspace::fs::read_dir_entries,
@@ -109,10 +99,8 @@ pub fn run() {
             workspace::fs::write_file_content,
             workspace::fs::move_fs_entry,
             workspace::fs::delete_fs_entry,
-            workspace::fs::get_file_meta,
-            workspace::fs::copy_fs_entry,
-            platform::clipboard_files::clipboard_write_files,
-            platform::clipboard_files::clipboard_read_files,
+            workspace::copy::copy_fs_entry,
+            workspace::copy::clipboard_write_files,
             workspace::rope::rope_open,
             workspace::rope::rope_read_lines,
             workspace::rope::rope_close,
@@ -122,14 +110,12 @@ pub fn run() {
             scm::git::mutations::git_create_branch,
             scm::git::mutations::git_checkout_branch,
             scm::git::queries::git_log,
-            scm::git::queries::git_commit_detail,
+            scm::git::queries::git_commit_files,
             scm::git::diffs::git_diff,
             scm::git::mutations::git_stage,
             scm::git::mutations::git_commit,
             scm::git::mutations::git_push,
             scm::git::mutations::git_pull,
-            scm::git::queries::git_remote_counts,
-            project::config::init_project_config,
             mcp::commands::mcp_status,
             mcp::commands::mcp_project_set_server_enabled,
             mcp::commands::mcp_global_config_get,
@@ -141,16 +127,15 @@ pub fn run() {
             ssh_tool::commands::ssh_tool_save_memo,
             ssh_tool::config_import::ssh_tool_import_ssh_config,
             project::storage::load_projects,
-            project::storage::save_projects,
+            project::storage::open_project,
             project::storage::project_delete,
             architecture_canvas::architecture_canvas_list,
             architecture_canvas::architecture_canvas_load,
             architecture_canvas::architecture_canvas_save,
             architecture_canvas::architecture_canvas_delete,
-            architecture_canvas::architecture_canvas_rename,
             architecture_canvas::architecture_canvas_reveal_path,
-            agent::commands::chat_uploads::chat_upload_file,
-            agent::commands::chat_workspace_commands::chat_workspace_overview,
+            agent::commands::chat_files::chat_upload_file,
+            agent::commands::chat_files::chat_session_directory,
             agent::commands::category_commands::chat_list_categories,
             agent::commands::category_commands::chat_create_category,
             agent::commands::category_commands::chat_update_category,
@@ -188,6 +173,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                tauri::async_runtime::block_on(app_handle.state::<shell::Shells>().shutdown());
                 let km = app_handle.state::<kernel::KernelManager>().inner().clone();
                 tauri::async_runtime::block_on(km.process().stop());
             }

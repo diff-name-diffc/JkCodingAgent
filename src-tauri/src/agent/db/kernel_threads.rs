@@ -85,6 +85,23 @@ fn insert_binding(conn: &rusqlite::Connection, binding: &KernelThreadBinding) ->
     Ok(())
 }
 
+/// 线程及其宿主记录必须同一事务删除。项目删除复用该路径。
+pub(super) fn delete_thread_tx(tx: &Transaction<'_>, thread_id: &str) -> Result<()> {
+    tx.execute(
+        "DELETE FROM python_code_runs WHERE workspace_id = ?1",
+        params![thread_id],
+    )?;
+    tx.execute(
+        "DELETE FROM chat_images WHERE workspace_id = ?1",
+        params![thread_id],
+    )?;
+    tx.execute(
+        "DELETE FROM kernel_threads WHERE thread_id = ?1",
+        params![thread_id],
+    )?;
+    Ok(())
+}
+
 impl DispatcherDb {
     /// 获取或生成跨重启稳定的 `x-tnbs-instance-id`。
     pub fn get_or_create_kernel_instance_id(&self) -> Result<String> {
@@ -208,36 +225,30 @@ impl DispatcherDb {
     pub fn delete_kernel_thread_binding(&self, thread_id: &str) -> Result<()> {
         let mut conn = self.conn()?;
         let tx = conn.transaction()?;
-        tx.execute(
-            "DELETE FROM python_code_runs WHERE workspace_id = ?1",
-            params![thread_id],
-        )?;
-        tx.execute(
-            "DELETE FROM chat_images WHERE workspace_id = ?1",
-            params![thread_id],
-        )?;
-        tx.execute(
-            "DELETE FROM kernel_threads WHERE thread_id = ?1",
-            params![thread_id],
-        )?;
+        delete_thread_tx(&tx, thread_id)?;
         tx.commit()?;
         Ok(())
     }
 
-    pub fn get_kernel_thread_category_config(
-        &self,
-        thread_id: &str,
-    ) -> Result<Option<super::ChatCategoryAgentConfig>> {
-        let Some(binding) = self.get_kernel_thread_binding(thread_id)? else {
-            return Ok(None);
-        };
-        if binding.category_id.trim().is_empty() {
+    /// Python 只读取本线程的共享目录，避免每次运行都解析所有分类和模型提示词。
+    pub(crate) fn chat_python_directories(&self, thread_id: &str) -> Result<Option<Vec<String>>> {
+        let (kind, category, raw): (String, String, Option<String>) = self.conn()?.query_row(
+            "SELECT t.kind, t.category_id, cfg.project_directories_json
+             FROM kernel_threads t LEFT JOIN chat_category_agent_configs cfg ON cfg.category_id=t.category_id
+             WHERE t.thread_id=?1",
+            [thread_id],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
+        ).with_context(|| format!("读取 Python 执行所属会话失败：{thread_id}"))?;
+        if kind != "chat" {
             return Ok(None);
         }
-        let all = self.list_chat_category_agent_configs()?;
-        Ok(all
-            .into_iter()
-            .find(|cfg| cfg.category_id == binding.category_id))
+        if category.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let raw = raw.with_context(|| format!("聊天分类 {category} 的共享工程目录配置缺失"))?;
+        serde_json::from_str(&raw)
+            .map(Some)
+            .with_context(|| format!("聊天分类 {category} 的共享工程目录配置 JSON 损坏"))
     }
 }
 

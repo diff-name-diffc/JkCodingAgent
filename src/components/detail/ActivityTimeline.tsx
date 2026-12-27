@@ -1,9 +1,9 @@
 import type * as React from "react";
 import { cn } from "../../lib/cn";
 
-export type ActivityRowStatus = "running" | "success" | "error" | "neutral";
+type ActivityRowStatus = "running" | "success" | "error" | "neutral";
 
-export interface ActivityRow {
+interface ActivityRow {
   id: string;
   label: React.ReactNode;
   meta?: React.ReactNode;

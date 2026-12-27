@@ -1,103 +1,93 @@
-//! 统一业务工具注册表与运行调度引擎（`ToolDispatcher`）。
-//!
-//! 职责：
-//! - 维护按 `ToolGroup` 归类的唯一工具注册表
-//! - 与 `ToolSurfacePolicy` 配合输出按需 `list_tools`
-//! - 所有工具调用必经 `ToolHook` 管线（`before_call` → handler → `on_error` / `after_call`）
+//! 业务工具共享注册表。所有调用统一验证授权和参数，审计不输出凭据、入参及工具结果。
 
 mod arguments;
 
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
+use crate::shared::path::{resolve_path, string_arg};
 use serde_json::Value;
+use std::time::Instant;
 
-use super::hooks::{
-    AllowlistHook, AuditLogHook, HookDecision, PathSandboxHook, ToolCallContext, ToolHook,
-};
 use super::surface::ToolSurfacePolicy;
 use super::{BusinessToolDeps, BusinessToolSpec, ToolOutput};
 use crate::agent::tool_error::ToolError;
 
-pub type ToolHandlerFuture =
+type ToolHandlerFuture =
     Pin<Box<dyn Future<Output = Result<ToolOutput, ToolError>> + Send + 'static>>;
-pub type ToolHandlerFn = Arc<dyn Fn(ToolCallContext) -> ToolHandlerFuture + Send + Sync>;
+type ToolHandlerFn = Box<dyn Fn(ToolCallContext) -> ToolHandlerFuture + Send + Sync>;
 
 /// 注册在统一调度器中的单个业务工具条目。
-pub struct RegisteredTool {
-    pub spec: BusinessToolSpec,
-    pub handler: ToolHandlerFn,
+struct RegisteredTool {
+    spec: BusinessToolSpec,
+    handler: ToolHandlerFn,
 }
 
-/// 统一工具运行调度器。
+pub struct ToolCallContext {
+    pub tool_name: &'static str,
+    pub deps: Arc<BusinessToolDeps>,
+    pub args: Value,
+}
+
 pub struct ToolDispatcher {
-    tools: BTreeMap<String, RegisteredTool>,
-    hooks: Vec<Arc<dyn ToolHook>>,
+    tools: BTreeMap<&'static str, RegisteredTool>,
     surface: ToolSurfacePolicy,
 }
 
 impl ToolDispatcher {
-    pub fn new(surface: ToolSurfacePolicy) -> Self {
-        Self {
-            tools: BTreeMap::new(),
-            hooks: Vec::new(),
-            surface,
-        }
+    /// 默认注册表不持有工作区或凭据，供设置目录、回合过滤和 MCP 服务共同借用。
+    pub fn shared() -> &'static Arc<Self> {
+        static DISPATCHER: LazyLock<Arc<ToolDispatcher>> = LazyLock::new(|| {
+            Arc::new(ToolDispatcher::with_default_groups(ToolSurfacePolicy::all()))
+        });
+        &DISPATCHER
     }
 
-    /// 构造包含全部业务分组 + 标准 Hook 链（Allowlist / PathSandbox / AuditLog）的默认调度器。
+    pub fn spec(&self, name: &str) -> Option<&BusinessToolSpec> {
+        self.tools.get(name).map(|tool| &tool.spec)
+    }
+
     pub fn with_default_groups(surface: ToolSurfacePolicy) -> Self {
-        let mut dispatcher = Self::new(surface.clone());
-        dispatcher.register_hook(Arc::new(AllowlistHook::new(surface)));
-        dispatcher.register_hook(Arc::new(PathSandboxHook));
-        dispatcher.register_hook(Arc::new(AuditLogHook));
+        let mut dispatcher = Self {
+            tools: BTreeMap::new(),
+            surface,
+        };
         super::groups::register_all_groups(&mut dispatcher);
         dispatcher
     }
 
-    pub fn register_tool(
+    pub fn register_tool<Fut>(
         &mut self,
         spec: BusinessToolSpec,
-        handler: impl Fn(ToolCallContext) -> ToolHandlerFuture + Send + Sync + 'static,
-    ) {
+        handler: impl Fn(ToolCallContext) -> Fut + Send + Sync + 'static,
+    ) where
+        Fut: Future<Output = Result<ToolOutput, ToolError>> + Send + 'static,
+    {
         assert!(
-            !self.tools.contains_key(spec.name),
-            "重复注册业务工具：{}",
+            spec.input_schema.is_object(),
+            "工具 {} 的参数描述必须是对象",
             spec.name
         );
-        self.tools.insert(
-            spec.name.to_string(),
-            RegisteredTool {
-                spec,
-                handler: Arc::new(handler),
-            },
+        let name = spec.name;
+        let tool = RegisteredTool {
+            spec,
+            handler: Box::new(move |ctx| Box::pin(handler(ctx))),
+        };
+        assert!(
+            self.tools.insert(name, tool).is_none(),
+            "重复注册业务工具：{name}"
         );
     }
 
-    pub fn register_hook(&mut self, hook: Arc<dyn ToolHook>) {
-        self.hooks.push(hook);
-    }
-
-    /// 全量已注册工具（不受当前 `surface` 过滤影响）。
-    pub fn all_specs(&self) -> Vec<BusinessToolSpec> {
+    pub fn visible_specs(&self) -> impl Iterator<Item = &BusinessToolSpec> {
         self.tools
             .values()
-            .map(|entry| entry.spec.clone())
-            .collect()
+            .map(|tool| &tool.spec)
+            .filter(|spec| self.surface.allows(spec.group, spec.name))
     }
 
-    /// 按当前回合 `ToolSurfacePolicy` 过滤后的可见工具列表（供 MCP `list_tools`）。
-    pub fn visible_specs(&self) -> Vec<BusinessToolSpec> {
-        self.tools
-            .values()
-            .filter(|entry| self.surface.allows(entry.spec.group, entry.spec.name))
-            .map(|entry| entry.spec.clone())
-            .collect()
-    }
-
-    /// 统一调度执行入口：必经 Hook 管线。
     pub async fn dispatch(
         &self,
         deps: Arc<BusinessToolDeps>,
@@ -109,33 +99,86 @@ impl ToolDispatcher {
                 .with_code("unknown_tool"));
         };
 
-        let mut ctx = ToolCallContext::new(tool_name.to_string(), entry.spec.group, deps, args);
-
-        if let Err(error) = arguments::check(&entry.spec.input_schema, &ctx.args) {
-            return self.finish(&ctx, Err(error)).await;
-        }
-        for hook in &self.hooks {
-            if let HookDecision::Deny(error) = hook.before_call(&mut ctx).await {
-                return self.finish(&ctx, Err(error)).await;
+        let start = Instant::now();
+        let spec = &entry.spec;
+        let result = async {
+            if !self.surface.allows(spec.group, spec.name) {
+                return Err(ToolError::new(format!("当前回合未启用工具 {}", spec.name))
+                    .with_code("tool_disabled"));
             }
+            arguments::check(&spec.input_schema, &args)?;
+            let mut ctx = ToolCallContext {
+                tool_name: spec.name,
+                deps,
+                args,
+            };
+            normalize_paths(&mut ctx).await?;
+            (entry.handler)(ctx).await
         }
-        let result = (entry.handler)(ctx.clone()).await;
-        self.finish(&ctx, result).await
-    }
-
-    async fn finish(
-        &self,
-        ctx: &ToolCallContext,
-        mut result: Result<ToolOutput, ToolError>,
-    ) -> Result<ToolOutput, ToolError> {
-        if let Err(ref error) = result {
-            for hook in &self.hooks {
-                hook.on_error(ctx, error).await;
-            }
-        }
-        for hook in self.hooks.iter().rev() {
-            hook.after_call(ctx, &mut result).await;
-        }
+        .await;
+        let status = match &result {
+            Ok(_) => "ok",
+            Err(error) => error.code.as_deref().unwrap_or("tool_error"),
+        };
+        eprintln!(
+            "[tool-dispatch] group={} tool={} status={status} elapsed_ms={}",
+            spec.group.as_str(),
+            spec.name,
+            start.elapsed().as_millis()
+        );
         result
     }
+}
+
+/// 在调用处理器之前将本地路径替换为已经授权的绝对路径。远程 SSH 参数不走本地解析。
+async fn normalize_paths(ctx: &mut ToolCallContext) -> Result<(), ToolError> {
+    let key = match ctx.tool_name {
+        "sync_directory" => "source",
+        "edit_image" => "image_path",
+        "browser_open_url" => "url",
+        _ => return Ok(()),
+    };
+    let raw = string_arg(&ctx.args, key)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| ToolError::new(format!("{key} 不能为空")).with_code("invalid_args"))?;
+    let deps = ctx.deps.clone();
+    let resolved = if key == "url" {
+        super::groups::browser::resolve_target_url(
+            raw,
+            deps.session_root.clone(),
+            deps.extra_allowed_dirs.clone(),
+        )
+        .await?
+    } else {
+        tokio::task::spawn_blocking(move || -> Result<String, String> {
+            let path = if let Some(id) = raw
+                .strip_prefix("chat-image://")
+                .filter(|_| key == "image_path")
+            {
+                crate::chat_images::resolve_image(&deps.db, Some(&deps.workspace_id), id)
+                    .map_err(|e| format!("{e:#}"))?
+            } else {
+                let path = if raw
+                    .get(..5)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("file:"))
+                {
+                    super::file_url::file_url_to_path(&raw)?
+                        .into_os_string()
+                        .into_string()
+                        .map_err(|_| "路径包含非 UTF-8 字符")?
+                } else {
+                    raw
+                };
+                resolve_path(&deps.session_root, &deps.extra_allowed_dirs, &path)?
+            };
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| "路径包含非 UTF-8 字符".into())
+        })
+        .await
+        .map_err(|e| ToolError::new(format!("校验路径失败：{e}")))?
+        .map_err(|e| ToolError::new(e).with_code("path_sandbox_denied"))?
+    };
+    ctx.args[key] = Value::String(resolved);
+    Ok(())
 }

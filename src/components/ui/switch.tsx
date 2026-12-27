@@ -27,13 +27,13 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
       <span
         aria-hidden="true"
         className={cn(
-          "inline-flex h-control-xs w-control-xl items-center rounded-full border p-0.5 transition-colors",
+          "inline-flex h-control-xs w-control-xl items-center rounded-full border p-0.5 motion-safe:transition-colors",
           checked ? "border-primary bg-primary" : "border-control-border bg-muted",
         )}
       >
         <span
           className={cn(
-            "block size-icon-md rounded-full shadow-xs transition-transform duration-150 motion-reduce:transition-none",
+            "block size-icon-md rounded-full shadow-xs motion-safe:transition-transform motion-reduce:transition-none",
             checked ? "translate-x-switch-thumb bg-primary-foreground" : "bg-muted-foreground",
           )}
         />

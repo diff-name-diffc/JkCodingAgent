@@ -6,6 +6,10 @@ function pixels(style: CSSStyleDeclaration, token: string) {
   return Number.parseFloat(value) * rem;
 }
 
+export function readSpacing() {
+  return pixels(getComputedStyle(document.documentElement), "--space-1");
+}
+
 export function readWorkspaceChrome() {
   const style = getComputedStyle(document.documentElement);
   return {

@@ -31,11 +31,11 @@ fn init_backfills_default_category_configs() {
         .find(|config| config.category_id == "life")
         .expect("life config exists");
     assert_ne!(tech.system_prompt, life.system_prompt);
-    let catalog = crate::agent::tools_core::business_tool_catalog();
+    let catalog = crate::agent::tools_core::ToolDispatcher::shared();
     for config in &configs {
         for name in &config.allowed_tools {
             assert!(
-                catalog.iter().any(|spec| spec.name == name),
+                catalog.spec(name).is_some(),
                 "分类 {} 引用了未注册工具 {name}",
                 config.category_id
             );
@@ -295,7 +295,7 @@ fn creating_category_can_override_agent_config() {
 }
 
 #[test]
-fn session_resolves_its_category_agent_config() {
+fn turn_reads_only_its_category_tools_and_prompt() {
     let (db, _dir) = test_db();
     let configs = db
         .save_chat_category_agent_configs(&[ChatCategoryAgentConfig {
@@ -310,28 +310,10 @@ fn session_resolves_its_category_agent_config() {
         .expect("save category configs");
     assert!(configs.iter().any(|config| config.category_id == "tech"));
 
-    let bind_thread = |id: &str, kind: &str, category_id: &str, project_id: &str| {
-        db.upsert_kernel_thread_binding(&crate::agent::db::KernelThreadBinding {
-            thread_id: id.to_string(),
-            kind: kind.to_string(),
-            category_id: category_id.to_string(),
-            project_id: project_id.to_string(),
-            custom_title: None,
-            cwd: String::new(),
-            created_at: "2026-01-01T00:00:00Z".to_string(),
-            updated_at: "2026-01-01T00:00:00Z".to_string(),
-        })
-        .unwrap();
-    };
-    bind_thread("tech-s1", "chat", "tech", "");
-    let config = db
-        .get_kernel_thread_category_config("tech-s1")
-        .expect("get session category config")
-        .expect("session has category config");
-
-    assert_eq!(config.category_id, "tech");
-    assert_eq!(config.system_prompt, "tech prompt");
-    assert_eq!(config.allowed_tools, vec!["browser_open_url".to_string()]);
+    let (tools, prompt) = db.chat_turn_config("tech").unwrap();
+    assert_eq!(prompt, "tech prompt");
+    assert_eq!(tools, vec!["browser_open_url".to_string()]);
+    assert!(db.chat_turn_config("missing").is_err());
 }
 
 #[test]
@@ -369,8 +351,7 @@ fn category_directories_are_normalized_and_shared_by_its_chat_sessions() {
             updated_at: "2026-01-01T00:00:00Z".to_string(),
         })
         .unwrap();
-        let config = db.get_kernel_thread_category_config(id).unwrap().unwrap();
-        assert_eq!(config.project_directories, expected);
+        assert_eq!(db.chat_python_directories(id).unwrap().unwrap(), expected);
     }
     db.upsert_kernel_thread_binding(&crate::agent::db::KernelThreadBinding {
         thread_id: "proj-s1".to_string(),
@@ -383,10 +364,7 @@ fn category_directories_are_normalized_and_shared_by_its_chat_sessions() {
         updated_at: "2026-01-01T00:00:00Z".to_string(),
     })
     .unwrap();
-    assert!(db
-        .get_kernel_thread_category_config("proj-s1")
-        .unwrap()
-        .is_none());
+    assert!(db.chat_python_directories("proj-s1").unwrap().is_none());
 }
 
 #[test]
@@ -436,7 +414,10 @@ fn corrupted_directory_json_fails_loudly_and_is_not_repaired_to_empty() {
         updated_at: "2026-01-01T00:00:00Z".to_string(),
     })
     .unwrap();
-    assert!(db.get_kernel_thread_category_config("corrupt-s1").is_err());
+    assert!(db.chat_python_directories("corrupt-s1").is_err());
+    assert!(db.chat_python_directories("missing").is_err());
+    assert!(db.chat_turn_config(&other_config.category_id).is_ok());
+    assert!(db.chat_turn_config("tech").is_err());
     other_config.system_prompt = "失败的更新".to_string();
     assert!(db
         .save_chat_category_agent_configs(&[other_config])

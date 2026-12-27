@@ -11,7 +11,7 @@ mod metrics;
 mod remote;
 mod support;
 
-pub(crate) use local::validate_text_file;
+pub(crate) use local::{resolve_log_file, validate_text_file};
 pub(crate) use support::blocking;
 
 use super::index::{build_index, IndexError};

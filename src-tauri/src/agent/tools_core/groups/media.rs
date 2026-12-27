@@ -1,18 +1,16 @@
 //! 多媒体业务工具组（`ToolGroup::Media`）：直连图片模型 API / HTTP 下载并落会话图片库。
 
-use std::path::PathBuf;
-
 use base64::Engine as _;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::agent::tool_error::ToolError;
-use crate::agent::tool_policy::effective_timeout_secs;
+use crate::agent::tool_policy::{FETCH_TIMEOUT, IMAGE_TIMEOUT};
 use crate::agent::tools_core::dispatcher::ToolDispatcher;
-use crate::agent::tools_core::image_api::{self, ImageGenerationInput};
-use crate::agent::tools_core::image_fetch::fetch_and_sniff;
-use crate::agent::tools_core::{BusinessToolSpec, ToolGroup, ToolOutput};
-use crate::chat_images::SaveChatImageParams;
-use crate::shared::path::{bounded_dimension_arg, resolve_path, string_arg, u64_arg};
+use crate::agent::tools_core::image_fetch::fetch_image_bytes;
+use crate::agent::tools_core::{dispatcher::ToolCallContext, image_api};
+use crate::agent::tools_core::{BusinessToolDeps, BusinessToolSpec, ToolGroup, ToolOutput};
+use crate::chat_images::save_image;
+use crate::shared::path::{bounded_dimension_arg, string_arg, u64_arg};
 
 pub(super) fn register(dispatcher: &mut ToolDispatcher) {
     dispatcher.register_tool(
@@ -30,56 +28,12 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     "seed": { "type": "integer", "minimum": 0, "description": "可选随机种子" },
                     "negative_prompt": { "type": "string" },
                     "model": { "type": "string", "description": "可选覆盖模型名，默认用设置中的图片模型" },
-                    "timeout_secs": { "type": "integer", "minimum": 30, "maximum": 300 }
+                    "timeout_secs": IMAGE_TIMEOUT.schema()
                 },
                 "required": ["prompt"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                let prompt = string_arg(&ctx.args, "prompt")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 prompt"))?;
-                let width =
-                    bounded_dimension_arg(&ctx.args, "width").map_err(ToolError::new)?;
-                let height =
-                    bounded_dimension_arg(&ctx.args, "height").map_err(ToolError::new)?;
-                let timeout_secs = effective_timeout_secs(
-                    "generate_image",
-                    u64_arg(&ctx.args, "timeout_secs"),
-                    ctx.deps.tool_timeouts.for_tool("generate_image"),
-                );
-                let creds = image_credentials(ctx.deps.db.clone()).await?;
-                let input = ImageGenerationInput {
-                    prompt: prompt.clone(),
-                    width,
-                    height,
-                    style: string_arg(&ctx.args, "style"),
-                    negative_prompt: string_arg(&ctx.args, "negative_prompt"),
-                    model: string_arg(&ctx.args, "model"),
-                    seed: u64_arg(&ctx.args, "seed"),
-                };
-                let output = image_api::generate_image(
-                    input,
-                    ctx.deps.db.clone(),
-                    ctx.deps.workspace_id.clone(),
-                    &creds.api_key,
-                    &creds.url,
-                    &creds.model,
-                    timeout_secs,
-                    None,
-                )
-                .await
-                .map_err(|e| ToolError::new(format!("错误：图片生成失败：{e:#}")))?;
-                build_saved_image_output(
-                    &ctx.deps.db,
-                    &output.image_id,
-                    output.width,
-                    output.height,
-                    json!({ "generationPrompt": output.generation_prompt }),
-                )
-                .await
-            })
-        },
+        create_image,
     );
 
     dispatcher.register_tool(
@@ -94,67 +48,12 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     "prompt": { "type": "string" },
                     "width": { "type": "integer", "minimum": 256, "maximum": 4096 },
                     "height": { "type": "integer", "minimum": 256, "maximum": 4096 },
-                    "timeout_secs": { "type": "integer", "minimum": 30, "maximum": 300 }
+                    "timeout_secs": IMAGE_TIMEOUT.schema()
                 },
                 "required": ["image_path", "prompt"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                let raw_path = string_arg(&ctx.args, "image_path")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 image_path"))?;
-                let prompt = string_arg(&ctx.args, "prompt")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 prompt"))?;
-                let width =
-                    bounded_dimension_arg(&ctx.args, "width").map_err(ToolError::new)?;
-                let height =
-                    bounded_dimension_arg(&ctx.args, "height").map_err(ToolError::new)?;
-                let timeout_secs = effective_timeout_secs(
-                    "edit_image",
-                    u64_arg(&ctx.args, "timeout_secs"),
-                    ctx.deps.tool_timeouts.for_tool("edit_image"),
-                );
-                let path = resolve_image_source_path(
-                    raw_path,
-                    ctx.deps.session_root.clone(),
-                    ctx.deps.extra_allowed_dirs.clone(),
-                )
-                .await?;
-                let path_str = path
-                    .to_str()
-                    .ok_or_else(|| ToolError::new("错误：图片路径包含非 UTF-8 字符"))?
-                    .to_string();
-                let creds = image_credentials(ctx.deps.db.clone()).await?;
-                let default_model = if creds.edit_model.trim().is_empty() {
-                    creds.model.as_str()
-                } else {
-                    creds.edit_model.as_str()
-                };
-                let output = image_api::edit_image(
-                    &path_str,
-                    prompt,
-                    width,
-                    height,
-                    ctx.deps.db.clone(),
-                    ctx.deps.workspace_id.clone(),
-                    &creds.api_key,
-                    &creds.url,
-                    default_model,
-                    timeout_secs,
-                    None,
-                )
-                .await
-                .map_err(|e| ToolError::new(format!("错误：图片编辑失败：{e:#}")))?;
-                build_saved_image_output(
-                    &ctx.deps.db,
-                    &output.image_id,
-                    output.width,
-                    output.height,
-                    json!({}),
-                )
-                .await
-            })
-        },
+        create_image,
     );
 
     dispatcher.register_tool(
@@ -166,127 +65,110 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "type": "object",
                 "properties": {
                     "url": { "type": "string", "description": "图片的完整 URL（http/https）" },
-                    "timeout_secs": { "type": "integer", "minimum": 10, "maximum": 300 }
+                    "timeout_secs": FETCH_TIMEOUT.schema()
                 },
                 "required": ["url"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                let url = string_arg(&ctx.args, "url")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 url"))?;
-                let timeout_secs = effective_timeout_secs(
-                    "fetch_image",
-                    u64_arg(&ctx.args, "timeout_secs"),
-                    ctx.deps.tool_timeouts.for_tool("fetch_image"),
-                );
-                let fetched = fetch_and_sniff(&url, timeout_secs, None)
-                    .await
-                    .map_err(ToolError::new)?;
-                let byte_len = fetched.bytes.len();
-                let saved = crate::chat_images::save_image(
-                    &ctx.deps.db,
-                    SaveChatImageParams {
-                        workspace_id: &ctx.deps.workspace_id,
-                        bytes: fetched.bytes,
-                        mime_type: fetched.mime,
-                        source: "tool_fetch",
-                        generation_prompt: None,
-                        width: Some(fetched.width),
-                        height: Some(fetched.height),
-                    },
-                    None,
-                )
-                .await
-                .map_err(|e| ToolError::new(format!("错误：保存图片失败：{e}")))?;
-                build_saved_image_output(
-                    &ctx.deps.db,
-                    &saved.image_id,
-                    fetched.width,
-                    fetched.height,
-                    json!({
-                        "downloadedByteLength": byte_len,
-                        "sourceUrl": url,
-                    }),
-                )
-                .await
-            })
+        |ctx| async move {
+            let url = string_arg(&ctx.args, "url").ok_or_else(|| ToolError::new("错误：缺少必填参数 url"))?;
+            let timeout = FETCH_TIMEOUT.resolve(u64_arg(&ctx.args, "timeout_secs"),ctx.deps.tool_timeouts.fetch_image_secs);
+            download_image(&ctx.deps,&url,timeout,None,false).await
         },
     );
 }
 
-async fn image_credentials(
-    db: crate::agent::db::DispatcherDb,
-) -> Result<crate::agent::db::settings::ImageModelCredentials, ToolError> {
-    tokio::task::spawn_blocking(move || {
-        db.get_settings_v2()
-            .map(|settings| settings.shared.image_model_credentials())
-    })
-    .await
-    .map_err(|e| ToolError::new(format!("错误：读取图片模型配置任务失败：{e}")))?
-    .map_err(|e| ToolError::new(format!("错误：读取图片模型配置失败：{e}")))
-}
-
-async fn resolve_image_source_path(
-    raw: String,
-    workspace: PathBuf,
-    extra: Vec<PathBuf>,
-) -> Result<PathBuf, ToolError> {
-    if raw.starts_with("chat-image://") {
-        return crate::chat_images::resolve_chat_image_id_async(raw)
+async fn create_image(ctx: ToolCallContext) -> Result<ToolOutput, ToolError> {
+    let edit = ctx.tool_name == "edit_image";
+    let action = if edit { "编辑" } else { "生成" };
+    let deps = &ctx.deps;
+    let args = &ctx.args;
+    let mut config = deps
+        .image_model
+        .clone()
+        .ok_or_else(|| ToolError::new(format!("请先配置图片{action}模型")))?;
+    let prompt =
+        string_arg(args, "prompt").ok_or_else(|| ToolError::new("错误：缺少必填参数 prompt"))?;
+    let size = image_api::image_size(
+        bounded_dimension_arg(args, "width").map_err(ToolError::new)?,
+        bounded_dimension_arg(args, "height").map_err(ToolError::new)?,
+    );
+    let (content, params, default_timeout) = if edit {
+        let raw = string_arg(args, "image_path")
+            .ok_or_else(|| ToolError::new("错误：缺少必填参数 image_path"))?;
+        let image = tokio::task::spawn_blocking(move || image_api::prepare_edit_data_uri(&raw))
             .await
-            .map_err(|e| ToolError::new(format!("错误：无法解析 chat-image 引用：{e}")));
-    }
-    tokio::task::spawn_blocking(move || resolve_path(&workspace, true, &extra, &raw))
+            .map_err(|e| ToolError::new(format!("准备图片任务失败：{e}")))?
+            .map_err(|e| ToolError::new(format!("准备图片失败：{e:#}")))?;
+        (
+            json!([{"image":image},{"text":prompt}]),
+            json!({"n":1,"size":size}),
+            deps.tool_timeouts.edit_image_secs,
+        )
+    } else {
+        if let Some(model) = string_arg(args, "model") {
+            config.model = model;
+        }
+        let params = image_api::generation_parameters(
+            size,
+            string_arg(args, "style"),
+            string_arg(args, "negative_prompt"),
+            u64_arg(args, "seed"),
+        );
+        (
+            json!([{"text":prompt}]),
+            params,
+            deps.tool_timeouts.generate_image_secs,
+        )
+    };
+    let timeout = IMAGE_TIMEOUT.resolve(u64_arg(args, "timeout_secs"), default_timeout);
+    let response = image_api::request_image(&config, content, params, timeout)
         .await
-        .map_err(|e| ToolError::new(format!("错误：解析图片路径任务失败：{e}")))?
-        .map_err(ToolError::new)
+        .map_err(|e| ToolError::new(format!("图片{action}失败：{e:#}")))?;
+    download_image(deps, &response.url, timeout, Some(&prompt), edit).await
 }
 
-async fn build_saved_image_output(
-    db: &crate::agent::db::DispatcherDb,
-    image_id: &str,
-    width: u32,
-    height: u32,
-    extra: serde_json::Value,
+async fn download_image(
+    deps: &BusinessToolDeps,
+    url: &str,
+    timeout: u64,
+    prompt: Option<&str>,
+    edit: bool,
 ) -> Result<ToolOutput, ToolError> {
-    let db = db.clone();
-    let id = image_id.to_string();
-    let path = tokio::task::spawn_blocking(move || {
-        crate::chat_images::resolve_chat_image_by_id(Some(&db), &id)
-            .map_err(|e| format!("错误：定位已保存图片失败：{e}"))
+    let bytes = fetch_image_bytes(url, timeout)
+        .await
+        .map_err(ToolError::new)?;
+    let downloaded = bytes.len();
+    let source = if prompt.is_some() {
+        "tool_generate"
+    } else {
+        "tool_fetch"
+    };
+    let saved = save_image(&deps.db, &deps.workspace_id, bytes, source, prompt)
+        .await
+        .map_err(|e| ToolError::new(format!("保存图片失败：{e:#}")))?;
+    let image = saved.data;
+    let mime = image.mime;
+    let uri = format!("chat-image://{}", saved.id);
+    let byte_len = image.bytes.len();
+    let mut value = json!({
+        "imageId":saved.id, "uri":uri, "path":saved.path.to_string_lossy(),
+        "mimeType":mime, "byteLength":byte_len, "width":image.width,"height":image.height,
+        "markdown":format!("![图片描述]({uri})"),
+        "message":format!("图片已入库（{mime}，{byte_len} 字节）：{uri}。已作为视觉附件附加到当前回合；在回答中展示请使用上述 markdown。"),
+    });
+    match prompt {
+        None => {
+            value["sourceUrl"] = Value::String(url.to_owned());
+            value["downloadedByteLength"] = json!(downloaded);
+        }
+        Some(text) if !edit => value["generationPrompt"] = json!(text),
+        _ => {}
+    }
+    let base64 = tokio::task::spawn_blocking(move || {
+        base64::engine::general_purpose::STANDARD.encode(image.bytes)
     })
     .await
-    .map_err(|e| ToolError::new(format!("错误：定位图片任务失败：{e}")))??;
-
-    let bytes = tokio::fs::read(&path)
-        .await
-        .map_err(|e| ToolError::new(format!("错误：读取已保存图片失败：{e}")))?;
-    let mime = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .and_then(crate::chat_images::mime_for_ext)
-        .unwrap_or("image/png");
-    let uri = format!("chat-image://{image_id}");
-    let byte_len = bytes.len();
-    let mut value = json!({
-        "imageId": image_id,
-        "uri": uri,
-        "path": path.to_string_lossy(),
-        "mimeType": mime,
-        "byteLength": byte_len,
-        "markdown": format!("![图片描述]({uri})"),
-        "message": format!("图片已入库（{mime}，{byte_len} 字节）：{uri}。已作为视觉附件附加到当前回合；在回答中展示请使用上述 markdown。"),
-    });
-    if let (Some(obj), Some(extra_obj)) = (value.as_object_mut(), extra.as_object()) {
-        if width > 0 && height > 0 {
-            obj.insert("width".to_string(), json!(width));
-            obj.insert("height".to_string(), json!(height));
-        }
-        for (k, v) in extra_obj {
-            obj.insert(k.clone(), v.clone());
-        }
-    }
-    let base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    .map_err(|e| ToolError::new(format!("编码图片失败：{e}")))?;
     Ok(ToolOutput::json_pretty(&value)?.with_image(base64, mime))
 }

@@ -161,12 +161,12 @@ async fn cleanup_closes_process_removes_artifacts_and_holds_slot_until_database_
     let temp = crate::test_util::TempDirGuard::new("browser-cleanup");
     let db = DispatcherDb::new(temp.path().join("db.sqlite3")).unwrap();
     let workspace = temp.path().join("project");
-    db.save_projects_all(&[Project {
+    db.register_project(&Project {
         id: "p".into(),
         name: "project".into(),
         path: workspace.to_string_lossy().into_owned(),
         last_opened_at: 0,
-    }])
+    })
     .unwrap();
     let bind = |id: &str| {
         db.upsert_kernel_thread_binding(&crate::agent::db::KernelThreadBinding {

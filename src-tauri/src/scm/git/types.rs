@@ -26,6 +26,8 @@ pub(crate) struct GitBranchInfo {
     pub name: String,
     pub current: bool,
     pub remote: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
 }
 
 #[derive(serde::Serialize)]
@@ -34,23 +36,4 @@ pub(crate) struct GitCommitFile {
     pub status: String,
     pub additions: i32,
     pub deletions: i32,
-}
-
-#[derive(serde::Serialize)]
-pub(crate) struct GitCommitDetail {
-    pub hash: String,
-    pub short_hash: String,
-    pub author: String,
-    pub date: String,
-    pub message: String,
-    pub files: Vec<GitCommitFile>,
-    pub total_additions: i32,
-    pub total_deletions: i32,
-}
-
-#[derive(serde::Serialize)]
-pub(crate) struct GitRemoteCounts {
-    pub ahead: i32,
-    pub behind: i32,
-    pub branch: String,
 }

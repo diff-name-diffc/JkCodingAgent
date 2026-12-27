@@ -8,7 +8,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 
 **采用 Material Design 3 的自适应布局与间距体系。** [指定短链](https://t.co/5tugKSsRsZ) 指向 [Canonical layout examples](https://m3.material.io/foundations/layout/canonical-examples/overview)。其中的列表与详情、主辅面板、内容流正好覆盖会话、工作台和项目入口。用 [Apple HIG · Layout](https://developer.apple.com/design/human-interface-guidelines/layout) 约束 macOS 窗口、阅读次序、内容层级和空间适配。两份入口全文于 2026-12-27 核对。下文标明项目映射，便于分辨平台建议和本地取值。
 
-视觉语言沿用项目的松绿强调色、纸色表面、系统字体和 Lucide 图标。React 19 + TypeScript + Tailwind v4 负责表现，Radix 与 `src/components/ui/` 提供交互和可访问性。只维护这一套组件、颜色与尺寸，禁止按页面拼接其他组件库、系统拟态材质或另一套主题。布局重排复用既有 Zustand 视图状态和 React Query 服务端缓存。
+界面固定使用纸白底、墨色正文、深松绿导航轨与松绿强调色。系统深浅偏好不改变界面或编辑器配色，应用不存储主题选项。字体使用系统字族，图标用 Lucide。React 19 + TypeScript + Tailwind v4 负责表现，Radix 与 `src/components/ui/` 提供交互和可访问性。只维护这一套组件、颜色与尺寸，禁止按页面拼接其他组件库、系统拟态材质或另一套主题。布局重排复用既有 Zustand 视图状态和 React Query 服务端缓存。
 
 ## 1. 栅格与布局模式
 
@@ -16,7 +16,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 
 | 任务 | 官方模式 | 项目约定 |
 | --- | --- | --- |
-| 找到并进入项目、分类 | [内容流 Feed](https://m3.material.io/foundations/layout/canonical-examples/feed) | 窄窗单列，项目列表从 `md` 起双列。同排卡片共用宽度、内边距和操作基线。超宽时限制内容宽度，空位无需填满。 |
+| 找到并进入项目、分类 | [内容流 Feed](https://m3.material.io/foundations/layout/canonical-examples/feed) | 分类按可用空间排列，项目使用可搜索的单列列表。项目名、路径和操作纵向对齐，超宽窗口限制列表宽度。 |
 | 选择会话、文件或设置分类 | [列表与详情 List-detail](https://m3.material.io/foundations/layout/canonical-examples/list-detail) | 单栏从列表进入详情，保留返回入口。双栏显示选中项，未选时用 `EmptyState`。切回单栏保留当前任务，再展开恢复选择、滚动位置与草稿。 |
 | 编码时查阅对话、终端或日志 | [主辅面板 Supporting pane](https://m3.material.io/foundations/layout/canonical-examples/supporting-pane) | 主任务占优，约 2/3 可作初始构图参考。宽窗可在首侧或尾侧放辅助栏，官方 360dp 为参考。窄窗放下方、抽屉或按需打开。工作台以实际空间预算和用户偏好为准。 |
 
@@ -54,7 +54,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 | 操作与反馈 | `bg-primary text-primary-foreground`、`text-link`、`success/warning/info/destructive` 语义色。焦点始终可见，反馈不能只靠颜色。 |
 | 临时浮层 | `bg-popover`、`bg-overlay`，阴影只用 `shadow-xs/sm/md/lg`。卡片优先使用留白与 `border-border-subtle`，避免多层嵌套阴影。 |
 
-局部层级允许 `z-0` 到 `z-10` 及 `z-auto`，外壳保留 `20/30/40`。跨区用语义层级 `modal / modal-content`（100 / 101）、`sheet / sheet-content`（110 / 111）、`menu`（300）、`popover`（400）、`tooltip`（500）、`toast`（600）。灯箱和模态层不可让背景抢焦点。非必要动画置于 `prefers-reduced-motion: no-preference` 下，保留 `motion-reduce:` 降级。
+局部层级允许 `z-0` 到 `z-10` 及 `z-auto`，外壳保留 `20/30/40`。跨区用语义层级 `sheet / sheet-content`（100 / 101）、`modal / modal-content`（110 / 111）、`menu`（300）、`popover`（400）、`tooltip`（500）、`toast`（600）。灯箱和模态层不可让背景抢焦点。非必要动画置于 `prefers-reduced-motion: no-preference` 下，保留 `motion-reduce:` 降级。
 
 ## 5. 留白与密度
 
@@ -70,7 +70,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 | --- | --- | --- | --- |
 | Compact，< 600 | 无前缀 | 4 / 16 | 单栏优先。导航收为抽屉，操作可换行。保留关闭、返回与输入。 |
 | Medium，600 至 < 840 | `sm:` 37.5rem | 8 / 24 | 普通聊天保留抽屉。单任务优先，空间允许时并排低密度内容。 |
-| Expanded，840 至 < 1200 | `md:` 52.5rem | 12 / 24 | 普通聊天可常驻侧栏，项目卡片双列。工作台按剩余宽度决定是否分屏。 |
+| Expanded，840 至 < 1200 | `md:` 52.5rem | 12 / 24 | 普通聊天可常驻侧栏，项目列表展开附加信息。工作台按剩余宽度决定是否分屏。 |
 | Large，1200 至 < 1600 | `lg:` 75rem | 12 / 40 | 两个工作区可并排，限制长文本行宽，多余空间交给编辑器。 |
 | Extra-large，≥ 1600 | `xl:` 100rem | 12 / 40 | 需要时再显示第三个上下文区。不放大字号或无限拉长表单。 |
 
@@ -80,7 +80,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 
 ## 7. 设计令牌与组件
 
-[App.css](src/App.css) 定义基础值、深浅成对的语义色和组件尺寸。[tailwind.css](src/styles/tailwind.css) 用 `@theme inline` 映射工具类，`--spacing` 直接引用 `--space-1`。业务组件通过 `cn()` 组合完整静态类名，选择原语的 `size` 和 `variant`。Monaco、大文件虚拟行、xterm 和需要像素数值的布局逻辑通过 [design-tokens.ts](src/lib/design-tokens.ts) 读取计算样式。
+[App.css](src/App.css) 定义基础值、单套语义色和组件尺寸。[tailwind.css](src/styles/tailwind.css) 用 `@theme inline` 映射工具类，`--spacing` 直接引用 `--space-1`。业务组件通过 `cn()` 组合完整静态类名，选择原语的 `size` 和 `variant`。Monaco、大文件虚拟行、xterm 和需要像素数值的布局逻辑通过 [design-tokens.ts](src/lib/design-tokens.ts) 读取计算样式。
 
 | 类别 | 可选值与用途 |
 | --- | --- |
@@ -94,23 +94,23 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 
 - 布局宽高、`size`、`basis` 可用间距表中的数字，另允许 `11 28 32 36 40 44 48 52 56 60 64 72 80`。布局允许合法比例、`auto/full/fit/min/max`、视口、内置容器宽度及登记的命名尺寸。`px` 单位类只用于细分隔。优先使用语义控件尺寸。
 - 设置页用 `FieldLabel` 和 `Section`。表单优先 `form`，处理输入法组合态。`Button` 默认 `type="button"`，提交请显式设置。图标按钮必须有可访问名。关键操作不能只在 hover 时出现。使用项目的 Select / Tabs / Tooltip / Dialog / Sheet，禁止原生 select、dialog 和平行组件体系。
-- 禁止任意尺寸类、内联硬编码、用任意 CSS 属性或动态拼接绕过检查。动态拖拽、虚拟列表、用户缩放和真实测量值可走内联样式。禁止新建业务 CSS 类、硬编码主题色或脱离层级的重置。第三方作用域规则留在 `@layer components`，元素重置留在 `@layer base`。
+- 禁止任意尺寸类、内联硬编码、用任意 CSS 属性或动态拼接绕过检查。动态拖拽、虚拟列表、用户缩放和真实测量值可走内联样式。禁止新建业务 CSS 类、硬编码颜色或脱离层级的重置。第三方作用域规则留在 `@layer components`，元素重置留在 `@layer base`。
 - 新增共用尺寸必须有明确用途。依次更新基础值、语义映射、[cn.ts](src/lib/cn.ts) 的 `extendTailwindMerge`、[合并测试](src/lib/cn.test.ts)、[令牌测试](scripts/design-tokens.test.mjs) 和本文。禁止为单个页面放开数字范围。[样式检查](scripts/check-styles.mjs) 和 [刻度校验](scripts/design-tokens.mjs) 检查生产 TS/TSX、CSS 声明、`@apply`、类名与自定义属性，发现违规立即失败。
 
 ## 8. 必须执行的视觉验收
 
 1. 动手前读取本文件和 [Skill](.agents/skills/jk-frontend-design/SKILL.md)，写明本次用户任务、页面入口、布局模式及需要验证的状态。优先复用最近的原语和布局。
 2. 修改后执行 `pnpm format`、`pnpm styles:check`、`pnpm typecheck`、`pnpm lint`、`pnpm format:check`。共享逻辑跑 `pnpm test`。再执行 `pnpm design:visual`，或构建后执行 `pnpm design:visual --preview`。
-3. [截图脚本](.agents/skills/jk-frontend-design/scripts/visual-check.mjs) 启动隔离 Chrome，以示例 IPC 数据运行真实 React 界面。默认覆盖 390×844、600×960、768×1024、1000×680、1280×640、1440×900、1920×1080 的浅色与深色。检查断点时加测边界两侧。默认矩阵没覆盖目标时扩展 [场景](.agents/skills/jk-frontend-design/scripts/scenes.mjs)，或直接在目标应用操作并截图。涉及真实宿主行为需单独验证桌面端。
+3. [截图脚本](.agents/skills/jk-frontend-design/scripts/visual-check.mjs) 启动隔离 Chrome，以示例 IPC 数据运行真实 React 界面。默认覆盖 390×844、600×960、768×1024、1000×680、1280×640、1440×900、1920×1080 ，分别模拟系统浅色和深色偏好，检查同一套固定外观。检查断点时加测边界两侧。默认矩阵没覆盖目标时扩展 [场景](.agents/skills/jk-frontend-design/scripts/scenes.mjs)，或直接在目标应用操作并截图。涉及真实宿主行为需单独验证桌面端。
 4. 打开本次 `.design-visual/run-*/index.html`、PNG 原图和 `report.json`。逐图核对下表，包括弹窗、抽屉、展开态以及受影响的空态、长文本和错误态。加载中、空白或错误边界不算完成。
 
 | 检查项 | 通过条件 |
 | --- | --- |
 | 对齐 | 同级内容起点、操作基线、图标占位、缩进与栏边界一致。 |
 | 留白 | 组内紧凑、组间清楚，表单、卡片、页边距保持节奏，短窗仍能操作。 |
-| 层级 | 首屏能定位主任务和主要操作，深浅主题下均可辨认选中、焦点、错误和辅助信息。 |
+| 层级 | 首屏能定位主任务和主要操作，两种系统偏好下均可辨认选中、焦点、错误和辅助信息。 |
 | 移动宽度与交互 | 无页面横向滚动、文字裁切或控件重叠，抽屉能退出，触控目标足够，键盘可达。切换窗口大小后上下文连续。 |
 
 5. 发现问题立即修改令牌、原语或布局，重跑静态检查与受影响的完整截图矩阵，重新逐图检查直至通过。禁止通过关闭检查、隐藏内容或丢弃失败图解决问题。交付时列出截图路径、结果、修复项和未验证范围。
 
-[CI](.github/workflows/checks.yml) 在构建后执行自动截图并保留 7 天，脚本对渲染、主题、几何和交互目标异常返回非零。阅读顺序、视觉权重、留白质量由执行 Skill 的开发者或智能体看图判断并修正。
+[CI](.github/workflows/checks.yml) 在构建后执行自动截图并保留 7 天，脚本对渲染、固定外观、几何和交互目标异常返回非零。阅读顺序、视觉权重、留白质量由执行 Skill 的开发者或智能体看图判断并修正。

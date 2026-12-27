@@ -1,96 +1,64 @@
-import { useId, useState } from "react";
 import { useAhaSettings } from "../use-aha-settings";
+import { useToolCatalog } from "../../../hooks/use-tool-catalog";
 import { Section } from "../Section";
-import { FieldLabel } from "../FieldLabel";
-import { parseBoundedNumberInput } from "../../../lib/bounded-number-input";
-import { toast } from "../../Toast";
-import {
-  patchToolTimeouts,
-  timeoutFieldValue,
-  TOOL_TIMEOUT_FIELD_DEFS,
-  type ToolTimeoutFieldDef,
-} from "./tool-timeouts";
-import { Input } from "../../ui/input";
+import { NumberField } from "../NumberField";
+import { Button } from "../../ui/button";
+import { patchToolTimeouts, timeoutFields } from "./tool-timeouts";
 
 export function ToolTimeoutsSection() {
-  const store = useAhaSettings();
-  if (store.loading || !store.settings) return null;
+  const { settings, updateSettings, saveError } = useAhaSettings();
+  const catalog = useToolCatalog();
+  if (catalog.error)
+    return (
+      <div role="alert" className="space-y-3 text-sm text-destructive">
+        <p>加载工具目录失败，{String(catalog.error)}</p>
+        <Button size="sm" variant="outline" onClick={() => void catalog.refetch()}>
+          重试
+        </Button>
+      </div>
+    );
+  if (!catalog.data || !settings) return <p role="status">正在加载工具目录…</p>;
+  let fields;
+  try {
+    fields = timeoutFields(catalog.data);
+  } catch (error) {
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        {String(error)}
+      </p>
+    );
+  }
 
   return (
     <Section
       title="图片工具超时"
-      description="为所有会话设置等待时间。留空使用默认值，Agent 可在对应范围内指定单次超时。"
+      description="适用于所有会话。留空时使用默认值，单次工具调用可在范围内另行指定。"
     >
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        {TOOL_TIMEOUT_FIELD_DEFS.map((def) => (
-          <ToolTimeoutField key={def.key} def={def} />
-        ))}
+      <div className="@container">
+        <div className="grid gap-4 @xl:grid-cols-3">
+          {fields.map(({ key, name, label, min, max, defaultSecs }) => {
+            const fieldId = "tool-timeout:" + key;
+            return (
+              <div key={key} className="space-y-1.5">
+                <NumberField
+                  label={label + "（秒）"}
+                  tip={name}
+                  range={{ min, max }}
+                  value={settings.toolTimeouts?.[key]}
+                  placeholder={"默认 " + defaultSecs + " 秒"}
+                  error={saveError?.fieldId === fieldId ? saveError.message : undefined}
+                  onCommit={(value) =>
+                    updateSettings((prev) => patchToolTimeouts(prev, key, value), fieldId)
+                  }
+                />
+                <p className="text-xs text-muted-foreground">
+                  {min}–{max} 秒
+                </p>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </Section>
-  );
-}
-
-function ToolTimeoutField({ def }: { def: ToolTimeoutFieldDef }) {
-  const store = useAhaSettings();
-  const settings = store.settings;
-  const current = settings ? timeoutFieldValue(settings, def.key) : undefined;
-  const [draft, setDraft] = useState(current != null ? String(current) : "");
-  const fieldId = `tool-timeout:${def.key}`;
-  const errorId = useId();
-  const fieldError = store.saveError?.fieldId === fieldId ? store.saveError.message : null;
-
-  function commit(badInput: boolean) {
-    if (!settings) return;
-    const trimmed = draft.trim();
-    if (trimmed === "" && badInput) {
-      toast.error(`${def.label}超时需为 ${def.min}–${def.max} 之间的数值`);
-      setDraft(current != null ? String(current) : "");
-      return;
-    }
-    if (trimmed === "") {
-      setDraft("");
-      if (current !== undefined) {
-        store.updateSettings((prev) => patchToolTimeouts(prev, def.key, undefined), fieldId);
-      }
-      return;
-    }
-    const parsed = parseBoundedNumberInput(trimmed, def.min, def.max);
-    if (parsed === null) {
-      toast.error(`${def.label}超时需为 ${def.min}–${def.max} 之间的数值`);
-      setDraft(current != null ? String(current) : "");
-      return;
-    }
-    const next = Math.floor(parsed);
-    setDraft(String(next));
-    if (next !== current) {
-      store.updateSettings((prev) => patchToolTimeouts(prev, def.key, next), fieldId);
-    }
-  }
-
-  return (
-    <div className="space-y-2 rounded-lg border border-border-subtle bg-card p-3">
-      <FieldLabel label={`${def.label}超时`} tip={def.tip} />
-      <Input
-        aria-label={`${def.label}超时（秒）`}
-        aria-invalid={Boolean(fieldError)}
-        aria-describedby={fieldError ? errorId : undefined}
-        type="number"
-        min={def.min}
-        max={def.max}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={(e) => commit(e.currentTarget.validity.badInput)}
-        placeholder={`默认 ${def.defaultSecs} 秒`}
-        spellCheck={false}
-      />
-      <p className="text-2xs text-muted-foreground">
-        单位：秒 · 范围 {def.min}–{def.max}
-      </p>
-      {fieldError && (
-        <p id={errorId} className="text-2xs leading-4 text-destructive" role="alert">
-          {fieldError}
-        </p>
-      )}
-    </div>
   );
 }

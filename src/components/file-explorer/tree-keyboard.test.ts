@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { resolveTreeKeyTarget, type FlatTreeItem } from "./tree-keyboard";
-import type { TreeNode } from "./tree";
+import { resolveTreeKeyTarget } from "./tree-keyboard";
+import type { TreeNode, FlatTreeItem } from "./tree";
 
 function item(path: string, depth: number, isDir = false, expanded = false): FlatTreeItem {
   const node: TreeNode = {
     name: path.split("/").pop() ?? path,
     path,
     is_dir: isDir,
-    children: null,
     expanded,
   };
   return { node, depth };

@@ -1,14 +1,20 @@
 import { memo, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { X } from "lucide-react";
+import { chatImageId } from "../../lib/chat-images";
 import { cn } from "../../lib/cn";
-import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "../ui/dialog";
 
 const CHAT_IMAGE_PROTOCOL = "chat-image://";
 
-function isLocalImagePath(src: string): boolean {
-  return src.startsWith("/") || src.startsWith("file://");
+function imageSource(src: string) {
+  if (src.startsWith(CHAT_IMAGE_PROTOCOL)) {
+    return convertFileSrc(src.slice(CHAT_IMAGE_PROTOCOL.length), "chat-image");
+  }
+  if (src.startsWith("/") || src.startsWith("file://")) {
+    const id = chatImageId(src.replace(/^file:\/\//, ""));
+    return id ? convertFileSrc(id, "chat-image") : null;
+  }
+  return src;
 }
 
 interface MarkdownImageProps {
@@ -25,28 +31,11 @@ export const MarkdownImage = memo(function MarkdownImage({
   variant = "full",
   fill = false,
 }: MarkdownImageProps) {
-  const [isEnlarged, setIsEnlarged] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string>();
   const description = alt?.trim() || "图片预览";
-
-  let resolvedSrc = "";
-  if (src?.startsWith(CHAT_IMAGE_PROTOCOL)) {
-    resolvedSrc = convertFileSrc(src.slice(CHAT_IMAGE_PROTOCOL.length), "chat-image");
-  } else if (src && isLocalImagePath(src)) {
-    let path = src.startsWith("file://") ? src.slice("file://".length) : src;
-    try {
-      path = decodeURIComponent(path);
-    } catch {
-      // Keep the raw path when it is not percent-encoded.
-    }
-    resolvedSrc = convertFileSrc(path);
-  } else if (src) {
-    resolvedSrc = src;
-  }
-
-  if (!resolvedSrc) return null;
-
-  if (failed) {
+  if (!src) return null;
+  const resolvedSrc = imageSource(src);
+  if (!resolvedSrc || failedSrc === resolvedSrc) {
     return (
       <span
         className={cn(
@@ -61,68 +50,49 @@ export const MarkdownImage = memo(function MarkdownImage({
   }
 
   return (
-    <>
-      <button
-        type="button"
-        className={cn(
-          "group relative my-1 inline-block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border-subtle bg-muted/40 align-middle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-          fill
-            ? "m-0 size-full rounded-none border-0"
-            : variant === "full"
-              ? "block w-full"
-              : "w-auto",
-        )}
-        onClick={() => setIsEnlarged(true)}
-        aria-label={`放大查看图片${alt ? `：${alt}` : ""}`}
-        title="点击放大"
-      >
+    <Dialog>
+      <DialogTrigger asChild>
+        <button
+          type="button"
+          className={cn(
+            "group relative my-1 inline-block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border-subtle bg-muted/40 align-middle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+            fill
+              ? "m-0 size-full rounded-none border-0"
+              : variant === "full"
+                ? "block w-full"
+                : "w-auto",
+          )}
+          aria-label={`放大查看图片${alt ? `：${alt}` : ""}`}
+          title="点击放大"
+        >
+          <img
+            src={resolvedSrc}
+            alt={alt || ""}
+            loading={variant === "full" ? "lazy" : "eager"}
+            decoding="async"
+            onError={() => setFailedSrc(resolvedSrc)}
+            className={cn(
+              "block object-contain motion-safe:transition-opacity group-hover:opacity-95",
+              fill
+                ? "size-full max-h-none max-w-none object-cover"
+                : variant === "full"
+                  ? "max-h-image-inline w-auto max-w-full"
+                  : "max-h-48 w-auto max-w-full",
+            )}
+          />
+        </button>
+      </DialogTrigger>
+      <DialogContent size="preview" showCloseButton aria-describedby={undefined}>
+        <DialogHeader className="min-h-14 shrink-0 justify-center pr-16 pointer-coarse:min-h-16">
+          <DialogTitle className="truncate">{description}</DialogTitle>
+        </DialogHeader>
         <img
           src={resolvedSrc}
           alt={alt || ""}
-          loading={variant === "full" ? "lazy" : "eager"}
           decoding="async"
-          onError={() => setFailed(true)}
-          className={cn(
-            "block object-contain transition-opacity group-hover:opacity-95",
-            fill
-              ? "size-full max-h-none max-w-none object-cover"
-              : variant === "full"
-                ? "max-h-image-inline w-auto max-w-full"
-                : "max-h-48 w-auto max-w-full",
-          )}
+          className="min-h-0 max-h-image-viewport w-full object-contain"
         />
-      </button>
-
-      <Dialog open={isEnlarged} onOpenChange={setIsEnlarged}>
-        <DialogContent
-          overlayClassName="bg-overlay backdrop-blur-sm"
-          size="preview"
-          className="overflow-visible border-0 bg-transparent p-0 shadow-none focus:outline-none"
-          aria-describedby="image-lightbox-hint"
-        >
-          <DialogTitle className="sr-only">{description}</DialogTitle>
-          <DialogDescription id="image-lightbox-hint" className="sr-only">
-            图片大图预览，按 Escape 或点击遮罩关闭
-          </DialogDescription>
-          <div className="relative mx-auto w-fit max-w-full">
-            <img
-              src={resolvedSrc}
-              alt={alt || ""}
-              decoding="async"
-              className="max-h-image-viewport w-auto max-w-full rounded-lg object-contain shadow-lg"
-            />
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="absolute right-3 top-3 bg-popover/95 shadow-xs"
-              aria-label="关闭大图预览"
-              onClick={() => setIsEnlarged(false)}
-            >
-              <X />
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
+      </DialogContent>
+    </Dialog>
   );
 });

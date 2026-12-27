@@ -10,7 +10,7 @@ export interface KeepAlivePaneState {
   visible: boolean;
 }
 
-export type KeepAlivePaneAction = "open" | "hide" | "toggle" | "terminate";
+type KeepAlivePaneAction = "open" | "hide" | "toggle" | "terminate";
 
 export const KEEP_ALIVE_PANE_CLOSED: KeepAlivePaneState = { mounted: false, visible: false };
 

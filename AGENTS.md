@@ -33,35 +33,33 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 - `process.rs` — `tnbs-agent serve --data-root ... --listen 127.0.0.1:<port> --owner-pid ...` 子进程生命周期、空闲端口、`GetServerInfo` 探活与 supervisor 同目录约定。
 - `proto.rs` / `build.rs` — `tnbs.agent.v1` 生成代码入口（`tonic::include_proto!`）。
 - `client.rs` — 64 MiB 解码 gRPC channel；注入 `x-tnbs-app-id`（`jkcodingagent.desktop`）/ `x-tnbs-instance-id` / `x-tnbs-project-id`；模型 RPC（`SubmitTurn` / `ContinueTurn` / `CompactThread`）另注入四元组追踪头、`authorization`（纯 API key，不带 `Bearer ` 前缀）与 `x-tnbs-gateway-url`；`ModelRouteAuth` 构造与 token id 清洗。
-- `turn_config.rs` — 每回合参数拼装：`prepare_thread_cwd`（chat / project / architecture 初始目录与分类/类型）、`build_turn_config`（模型槽位与 `modelLibraryId` 选择、`ToolSurfacePolicy` 业务工具面、用户外部 MCP `Global ∪ Project mcp.json` 合并、MCP 服务器名清洗与 `mcp__` 工具白名单、`mcp_meta` 透传 `session_root`（`plain-chat-browser/<thread_id>`）与 `extra_allowed_dirs`（当前 `thread_cwd`）、`skills` 路径、分类 `system_prompt` 与会话临时目录说明叠加 `extra_prompt`；业务 MCP 过滤直接由 `ToolSurfacePolicy::to_mcp_filter(&catalog)` 计算，不为此构造 `ToolDispatcher`）。内置业务 MCP 名为 `jk-tools`；架构会话不挂业务工具面，普通/项目会话未勾选业务工具时回落默认全量业务工具集（`enabled_tools` 为空在内核 proto 中表示不限制白名单，故全禁用走不挂载而非空数组）。
+- `turn_config.rs`、`turn_config/mcp.rs` 组装模型、路由、分类提示词、临时目录说明、skills、MCP 配置和回合元数据。`workspace.rs` 核对线程目录与项目 ID，`cleanup.rs` 统一线程和项目的清理流程。
 - `types.rs` / `event_mapper.rs` — 与内核协议对应的 camelCase 前端 DTO 与 proto → 前端事件/详情映射；`KernelStreamPacket` = `Event(KernelThreadEvent)` | `End` | `StreamError`。
 - `commands.rs` / `commands_stream.rs` — `kernel_*` Tauri 命令（线程 CRUD/搜索/绑定、模型与 MCP 检查、上下文报告、附件读取、取消/steer/pending input/user-input 解决），以及流式命令 `kernel_submit_turn` / `kernel_continue_turn` / `kernel_compact_thread` / `kernel_watch_thread` / `kernel_check_mcp_servers`（经 `Channel<KernelStreamPacket>` 推流，线程列表变化另发 `kernel-thread-updated` / `kernel-threads-changed` Tauri 事件）。
-- 命令注册集中在 `app/mod.rs` 的 `invoke_handler!`。在用 Tauri 事件：`kernel-thread-updated`、`kernel-threads-changed`、`python-run-event`、PTY/浏览器帧与状态事件。
+- 命令在 `app/mod.rs` 注册。线程更新和列表变化经 Tauri 事件广播，回合与本地终端各用独立 Channel。
 
-### 业务工具面（宿主暴露给内核）
+### 业务工具面（`src-tauri/src/`）
 
-- `agent/tools_core/` — 5 个业务分组（`ToolGroup`）：`Ssh`(9) / `SshTerm`(6) / `LogSnapshot`(6) / `Media`(3) / `Browser`(1)，共 25 个工具（`business_tool_catalog()` 与 `ToolDispatcher::all_specs()` 为目录权威）。
-  - 本地 shell、代码执行、本地文件读写由内核原生提供，**不得**再经业务 MCP 重复暴露（`tools_core/tests.rs` 有守护断言）。
-  - `dispatcher.rs` — `ToolDispatcher` 统一注册与调度；`hooks.rs` — Hook 链（`AllowlistHook` → `PathSandboxHook` → `AuditLogHook`），`before_call` 只有 `Continue` / `Deny`，自定义 Hook 在 `ToolDispatcher` 上经 `register_hook` 注册。
-  - `surface.rs` — `ToolSurfacePolicy`（`enabled_groups` + `explicit_tools` + `disabled_tools`，禁用优先；仅设 `explicit_tools` 时最小权限放行）与 `to_mcp_filter(&catalog)`（与运行期 `AllowlistHook::allows` 同源）。
-  - `tool_policy.rs` — 图片工具超时区间与 `effective_timeout_secs`（`generate_image` / `edit_image` / `fetch_image`；`timeout_secs` 声明参数只在这三个工具的 schema 与 handler 中出现）；用户默认超时存 `AhaSettingsV2.tool_timeouts`（`ToolTimeoutSettings` 归一化剥离越界值）。
-- `mcp_tools_server/` — 宿主进程内 HTTP MCP 服务（`BusinessToolsMcpServer` 实现 `rmcp::ServerHandler` + `BusinessMcpHttpHost` 绑定 `127.0.0.1` 随机端口 `/mcp`）。无状态模式（`legacy_session_mode=false`、`json_response=true`），避免 5 分钟空闲会话回收导致内核后续调用 404。每次 `call_tool` 经 `resolve_call_deps` 从 `params._meta.tnbs`（`thread_id` 与 `extensions.workspace_id` / `session_root` / `extra_allowed_dirs` / `jk_turn_id`）校验回合有效期、工具白名单与线程目录绑定，派生 `BusinessToolDeps`。图片结果通过 MCP `ContentBlock::image` 返回内核。
-- `mcp/` — 外部 MCP 配置与状态注册表（`Global` = SQLite `mcp_servers`；`Project` = 全局 ∪ `<project>/.jkcodingagent/mcp.json` 同名覆盖；项目写命令先经 `validate_project_workspace` 校验路径）。`McpRegistry` 只负责配置合并、状态探活（`mcp_status`）与缓存失效；**外部 MCP 的连接与工具调用由内核自行完成**（经 `turn_config.rs` 注入 `SubmitTurn.mcp_servers`，上限 32 个），宿主不代调外部 MCP 工具。前端勾选的白名单名来自 `McpToolStatus.exposedName`（`mcp__<sanitize_tool_name(server)>__<tool>`，`sanitize_tool_name` 在 `mcp/registry/resolve.rs`，`turn_config.rs` 提取白名单必须用同一函数清洗服务器名）。
-- `ssh_term_*` 屏幕提示词词表与交互检测在 `ssh_tool/`（`prompt_rules.rs` / `prompt_detect.rs` / `exec_drain.rs`）。
+- `agent/tools_core/dispatcher.rs` 的 `ToolDispatcher::shared()` 持有唯一业务注册表。`business_tool_catalog()` 从中读取 SSH 9、交互终端 6、日志快照 6、图片 3 和浏览器 1。不得通过业务 MCP 重复提供内核的本地 shell、代码执行与文件读写。
+- `surface.rs` 的 `ToolSurfacePolicy::for_selection` 同时约束回合工具列表和实际调用。聊天和项目的空选择默认启用全部业务工具，`@business:none` 显式全关。内核将空的 `enabled_tools` 视为不限制，全关时省略 `jk-tools`。架构会话不挂载业务工具。
+- `mcp_tools_server/` 在回环地址提供无状态 HTTP MCP。`resolve_call_deps` 校验回合、线程、工具和目录绑定后传入依赖。调度器按顺序检查白名单、参数与本地路径，再调用处理器，日志只记分组、工具、状态与耗时。SSH 审计单独持久化。`agent/tool_policy.rs` 定义图片超时范围和默认值，`aha_list_agent_tools` 同步给界面。
+- `mcp/` 合并 SQLite 全局注册表与项目 `.jkcodingagent/mcp.json`（同名覆盖）。普通聊天按分类选择 `mcp__<server>__<tool>`，服务器前缀由 `mcp/registry/resolve.rs` 的 `tool_prefix` 生成。项目级按服务启停，开关只写本地 `app_config`（按项目 ID 清理），避免将全局服务凭据复制进仓库。架构会话使用已启用的全局外部服务。每回合最多 32 台，含内置服务。外部连接和调用由内核执行。
+- `ssh_tool/` 的 `prompt_rules.rs`、`prompt_detect.rs`、`exec_drain.rs` 负责交互提示检测。已保存的主机指纹变更须经用户确认，重连时核对旧记录与新指纹后才替换。
 
 ### 宿主其余模块（`src-tauri/src/`）
 
 - `lib.rs` — 只 `pub use app::run`，其余模块私有，便于编译器 `dead_code` 直接暴露不可达内部项；不要为了单测把生产函数提升为 `pub`。
 - `agent/state/mod.rs` — `DispatcherState`（`.manage()` 应用级聚合状态：DB、`McpRegistry`、SSH 管理器、`LogSnapshotManager`、`TermSessionRegistry`、`DispatcherAgentConfig`）。
 - `agent/config.rs` — `~/.jkcodingagent` 路径解析与 `skills` 目录创建、`DEFAULT_PLAIN_CHAT_SYSTEM_PROMPT`（`include_str!` 读取 `config/default-chat-system-prompt.txt`；前端 `use-aha-settings.ts` 的 `DEFAULT_CHAT_CATEGORY_SYSTEM_PROMPT` 以 `?raw` 导入同一文件，单一来源无需镜像测试）。
-- `agent/llm_client.rs` — 轻量 OpenAI 兼容单轮 HTTP 客户端与用途槽位解析（`resolve_purpose_specs`），只供宿主辅助能力：Git 提交信息生成、模型列表拉取/连通性测试、Python 运行结果教学解释；模型对话循环不经过它。
+- `agent/llm_client.rs` 只供单轮辅助请求和拉取模型。`agent/db/settings.rs` 统一模型库引用与用途，图片生成、编辑及测试共享 `agent/tools_core/image_api.rs`。
 - `agent/db/` — SQLite `~/.jkcodingagent/jkbot.sqlite3`（`schema.rs` 当前 `SCHEMA_VERSION = 21`）。基线表：`dispatcher_settings`（整对象 JSON `id='default'`）、`kernel_threads`（桌面侧分类/项目/自定义标题/cwd 绑定，非内核消息历史）、`chat_categories` + `chat_category_agent_configs`（工具白名单、提示词、Python 运行可用的共享目录 `project_directories_json`）、`chat_images`、`python_code_runs`、`projects`、`mcp_servers`、`app_config`，以及 `ssh_tool/db.rs` 的 SSH 表与各领域 `ensure_*_tx`。`kernel_threads.rs` 另管 `kernel.instance_id` 生成。
-- `agent/chat_workspace.rs` / `chat_directories.rs` / `commands/chat_workspace_commands.rs` — 会话临时目录 `plain-chat-browser/<session_id>`（上传附件、日志快照、Python 会话根与 `session_root`）、分类目录配置校验与 `chat_workspace_overview`；`project_directories` 主要供 Python 聊天运行工作目录使用。`turn_config.rs` 的聊天线程 cwd 固定为分类工作目录 `chat-workspaces/<cat>`（项目线程用校验后的项目路径，架构线程用 `architecture-workspaces/<uuid>`）。
+- `agent/chat_workspace.rs`、`agent/commands/chat_files.rs` 管理会话专属 `plain-chat-browser/<thread_id>` 和附件。`chat_session_directory` 只查询有效聊天绑定，`chat_upload_file` 在写租约下独占创建。分类的 `projectDirectories` 供 Python 运行，不能作为通用文件授权。普通会话 cwd 在 `chat-workspaces/<cat>`，项目使用登记路径，画板使用 `architecture-workspaces/<uuid>`。
 - `agent/log_snapshot/` — 日志快照代次目录（存于 `{会话目录}/log-snapshots/{snapshot_id}/`，`current.json` 原子指向当前代次，`generations/<gen>/` 原文+清单+独立 FTS5 `index.sqlite3`）、元数据指纹/证据（`update.json` 指标、来源 `sourceChanged` 与 warnings）、搜索与分页精读。`LogSnapshotManager` 应用级共享。
 - `python_runner.rs` + `python_runner/` — 前端代码块触发的 Python 运行（命令 `python_runner_start` / `stop` / `list_results` / `clear_result` + `python-run-event` 事件）：uv venv、流式 stdout/stderr、超时/停止、基于项目摘要槽位模型的运行结果教学解释；文件清理与目录写租约（`shared/resources.rs` 互斥仲裁）。
-- `browser.rs` + `browser/` — Python browser-use sidecar（`resources/browser-sidecar/driver.py`，纯手动浏览，无探索 Agent / LLM 调用；`browser-use` 版本唯一来源为同目录 `requirements.txt`，已列入 bundle resources，Rust `uv --with-requirements`、测试脚本与 `bootstrap.py` 自检共用）宿主与 `browser_open_url` 打开能力；内置面板经 `browser_*` 命令驱动。会话执行权互斥串行化手动操作（`Session::enter` / `stop`），预览只按 `sessionId + observerId` 租约采集普通浏览画面（无 `runId`/`toolCallId`/`automating` 状态）。
+- `browser.rs` 与 `browser/` 提供 `browser_open_url` 和手动浏览面板。按线程绑定选择工作区，`browser_action` 串行处理导航和点击，预览按 `sessionId + observerId` 租约采集。Python 依赖、协议与测试见 `src-tauri/resources/browser-sidecar/README.md`。
 - `ssh_tool/` — SSH 执行、连接池、TOFU、执行审计、备忘录 `~/.jkcodingagent/ssh-memos/`、交互终端（`term/`：tmux/avt 屏幕模型）与目录同步（`sync/`）。
-- `workspace/fs.rs` / `rope.rs`（文件读写列举与 `copy_fs_entry`、大文件 rope 分页；`read_file_content` ≤ 2 MB 在 Rust 强制）、`task_runtime/pty.rs`（终端 PTY，事件 `shell-output`）、`scm/git/`、`architecture_canvas.rs`（画板文件 `~/.jkcodingagent/architecture-canvases/`，白名单 id 防穿越）、`mcp/`、`platform/`（应用设置、`clipboard_files` NSPasteboard 文件剪贴板）。
+- `project/storage.rs` 以系统目录选择器注册项目，已有项目用 ID 打开。`workspace/` 将文件操作限制在登记项目或聊天临时目录下。可编辑文本上限 2 MiB，超过时由 `rope.rs` 分页读取。`platform/clipboard_files.rs` 负责系统剪贴板。
+- `shell.rs` 用 `open_shell` 和 `shell_command` 管理 PTY，64 KiB 二进制帧按 xterm 消费进度归还额度。`scm/git/` 在登记仓库执行状态、历史、差异和提交。`architecture_canvas.rs` 按受限 ID 存储画板。
 
 ### 数据与持久化
 
@@ -71,19 +69,11 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 
 ### 前端 `src/`
 
-- `App.tsx` — 挂 `WindowToolbar`（顶部拖拽栏与主题切换）/ `AppRail` / WelcomePage / ProjectPage，并作为全局设置弹窗 `AppSettingsDialog` 宿主（经 `stores/ui-store.ts` 的 `openAppSettings({ tab, providersCategory })` 打开并支持页内跳转标签）与命令面板入口；全局主题同步与项目/线程缓存清理。主题权威 = 后端 `dispatcher_settings` JSON 中的 `theme`（`lib/theme.ts`）。
-- `kernel/`（前端内核会话状态层）：
-  - `thread-store.ts` — Zustand store + `kernel_*` invoke 封装与 `Channel<KernelStreamPacket>` 流订阅（`openKernelThread` / `submitKernelTurn` / `continueKernelTurn` / `compactKernelThread` / `cancelKernelTurn` / `steerKernelTurn` / `cancelKernelPendingInput` / `resolveKernelUserInput` 等）。
-  - `chat-types.ts` / `chat-reducer.ts` / `step-projection.ts` / `chat-load.ts` — 线程视图模型、事件 reducer、步骤投影与历史加载。
-- `types/` — 契约类型子模块（`infrastructure` / `chat` / `kernel` 由 `types.ts` 统一再导出，`architecture` 按领域路径直接引用）；改结构先同步 Rust 序列化结构与前端 TS（新字段漏改 TS 会被静默丢弃）。
-- `components/`：
-  - `chat-page-v2.tsx` + `chat-page-v2/`（项目会话工作台与控制器 `useChatSessionController` 等；会话数据走 `hooks/use-session-queries.ts` 查询内核线程并监听 `kernel-thread-updated` / `kernel-threads-changed`）与 `chat/chat-shell.tsx`（普通聊天外壳，内嵌 `KernelMessageList`）。
-  - `kernel-chat/` — 内核消息流组件（`KernelMessageList`、`KernelDraftMessage`、`KernelProcessGroup`、`KernelToolGroup`、`KernelSubagentCard`（内核原生 subagent 块）、`KernelUserInputCard`）。
-  - `chat/` — 输入框 `prompt-input`、Markdown 渲染 `markdown-renderer`（全应用单一 Streamdown 管线，非聊天的文件预览/Python 解释经 `markdown/MarkdownRenderer.tsx` 懒加载复用）、模型选择器、分类选择等共享聊天部件。
-  - `SessionPanel` / `layout/sidebar`（项目/普通聊天会话列表与分类分组）、`project/`（文件/diff/浏览器统一主区标签 `main-tabs.ts` + `hooks/useProjectPanels.ts`、工作台布局与空间预算 `workspace-budget.ts`）、`file-explorer/` + `file-viewer/`、`GitChanges` / `GitHistory`、`ShellTerminalPanel`、`BrowserPanel`（`browser-preview-channel.ts` 按会话共享帧订阅，`useBrowserPreview` 只服务当前会话面板）、`shell/`。
-  - `architecture/` — Excalidraw 画布（`ArchitectureView`、画板文件 `canvas-files.ts` / `use-canvas-document.ts`、快照 `canvas-snapshot.ts`、截图导出 `canvas-export.ts`）+ 架构助手聊天面板（`architecture/chat/`，`kind: "architecture"` 内核线程）。
-  - `chat-files/` — 分类目录与会话临时目录浏览面板（纯逻辑 `chat-files-model.ts`，状态 `stores/chat-files-store.ts`）。
-  - `settings/` — 设置中心：`use-aha-settings.ts`（模块级单例 + debounce 自动保存 `aha_save_settings_v2` 与分类配置）、`providers/`（模型库与模型用途槽位读写 `provider-registry.ts`）、`tools/`（图片工具超时 `tool-timeouts` 与业务工具/分类工具/MCP 勾选 `ToolsTab`）、`mcp/`、`ssh/`；通知走 `components/Toast.tsx` 命令式 API。
+- `App.tsx` 与 `components/shell/navigation.ts` 管理聊天、项目列表、已打开的项目和画板。`WindowToolbar` 提供拖拽区和命令入口，`AppRail` 是唯一全局导航。`stores/ui-store.ts` 控制设置页、命令面板和会话文件弹窗。
+- `kernel/thread-store.ts` 负责内核命令与 Channel 订阅，`chat-reducer.ts`、`step-projection.ts` 和 `chat-load.ts` 归并事件、步骤和分页历史。`types/` 与 Rust 序列化契约同步。`hooks/use-session-queries.ts` 统一分页、搜索和列表事件。
+- `components/HomeChatPage.tsx` 和 `ProjectPage.tsx` 复用 `chat/Conversation.tsx`、`kernel-chat/KernelMessageList.tsx` 和 `layout/SessionRows.tsx`。架构助手与两类会话共用 `chat/MessageComposer.tsx` 及模型选择器。`SessionFilesDialog.tsx` 与项目共用文件树和查看器。Markdown 统一由 Streamdown 渲染。
+- `components/project/ProjectWorkbench.tsx` 根据 `workspace-budget.ts` 布局。`hooks/use-editor-tabs.ts` 管理文件、Git 差异和浏览器标签。`components/shell/terminal-connection.ts` 负责本地终端通道。`components/architecture/` 管理画板快照、截图和助手对话。
+- `components/AppSettingsDialog.tsx` 包含模型、工具、SSH、MCP 和内核。`settings/use-aha-settings.ts` 共享设置快照，`settings/providers/model-library.ts` 定义四类模型、六项用途。`hooks/use-tool-catalog.ts` 和 `use-mcp-status.ts` 提供工具目录与连接状态。设置、画板和文件编辑共用 `lib/auto-save-queue.ts` 的串行保存队列。
 
 ## 行为约束
 
@@ -107,14 +97,14 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 
 - 优先级：一律使用 Tailwind 工具类（`cn()` 合并，`components/ui/` 原语封装变体）；业务组件不新增自定义 CSS class。
 - 仅保留少量领域/第三方作用域钩子类（均在 `@layer components`，分别为 Markdown 排版 `ai-streamdown`、书版表格 `ai-md-table(-scroll)`、公式复制闪烁 `ai-katex-copied`、细滚动条 `chat-scroll`、Radix 弹层进退场 `ui-dialog-overlay` / `ui-dialog-content` / `ui-sheet-content`）。
-- 令牌在 `App.css`（primitive `--p-*` → semantic `--background`/`--primary*`/`--foreground*`/`--border*` 等 → 少量组件令牌，亮/暗成对维护，CSS 不硬编码色值）；Tailwind v4 CSS-first，语义色映射在 `styles/tailwind.css` 的 `@theme inline`（如 `bg-primary`、`text-foreground-secondary`、`border-border-subtle`、`border-control-border`、`bg-bubble`），不用 config js。
+- 令牌在 `App.css`（primitive `--p-*` → semantic `--background`/`--primary*`/`--foreground*`/`--border*` 等 → 少量组件令牌，固定单套配色，CSS 不硬编码色值）；Tailwind v4 CSS-first，语义色映射在 `styles/tailwind.css` 的 `@theme inline`（如 `bg-primary`、`text-foreground-secondary`、`border-border-subtle`、`border-control-border`、`bg-bubble`），不用 config js。
 - preflight 已禁用；所有规则必须放进 `@layer base/components/utilities`，禁止未分层样式压过工具类（元素级 reset 只能进 `@layer base`）。
 - 不新建业务 `.css`、不引入 CSS-in-JS；棋盘格图案或动态几何计算（如分割条宽度表达式）可用 inline `style`，但禁止在 `style={{...}}` 中写硬编码间距/字号/圆角/宽高字面量；动效在 `@media (prefers-reduced-motion: no-preference)` 中开启并保留 `motion-reduce:` 降级。
 - **设计体系与强制流程**：唯一设计权威为根目录 `DESIGN.md`（Material 骨架/刻度/canonical layouts + Apple macOS 层级与窗口适配）。新建或修改任何前端页面、面板、弹窗或共享 UI 原语前，**必须先读取 `DESIGN.md` 并调用项目 Skill `jk-frontend-design`**（定义于 `.agents/skills/jk-frontend-design/SKILL.md`）。
 - **使用有限刻度**。间距、圆角、字号、行高、宽高、布局基准和层级遵循 `DESIGN.md` 和 `scripts/design-tokens.mjs`。禁止任意值、未登记尺寸、硬编码 CSS 和 JSX 尺寸、拼接类名。Dialog 用 `size`（`sm/md/lg/xl/settings/preview`），Sheet 用 `sm/md/lg`，按钮用 `control-*`，图标用 `icon-*`。需要像素数值的编辑器和工作台通过 `src/lib/design-tokens.ts` 读取 CSS。
 - 改动 DOM class 或 CSS 自定义属性后必须跑 `pnpm styles:check`（`scripts/check-styles.mjs`）：两份样式文件（`src/styles/tailwind.css` 与 `src/App.css`）中的所有自定义 class 均不得无引用、不得动态拼接自定义 class、不得引用未定义的 `ai-*` 类，不得留下不可达 CSS 自定义属性，并满足上述 Design Token 规则；检查排除注释与测试文件，基线恒为 0。
 - 新增 `@theme inline` 的命名尺寸、层级、行高时必须同步更新 `DESIGN.md` 和 `src/lib/cn.ts` 的 `extendTailwindMerge`。合并行为由 `cn.test.ts` 和 `scripts/design-tokens.test.mjs` 守护。窄屏卡片头部用 `flex-wrap` + `grow basis-* min-w-*`，裸 `flex-1` 的 basis 为 0，无法按内容触发换行。
-- **截图自检闭环**。每次页面、布局或共享 UI 改动通过 `pnpm styles:check`、`pnpm typecheck`、`pnpm lint` 后，必须用 `pnpm design:visual` 或真实应用截图覆盖桌面宽屏、窄屏、移动宽度与深浅主题。默认场景没有改动目标时须扩展 Skill 的 `scripts/scenes.mjs` 或实际打开目标补截，含弹窗与展开态。逐张查看对齐、留白、视觉层级和移动端适配，发现问题自动按令牌修正并重新截图复验直到通过。仅 CI 通过不算完成。回复中报告截图路径、检查结果和模拟范围。
+- **截图自检闭环**。每次页面、布局或共享 UI 改动通过 `pnpm styles:check`、`pnpm typecheck`、`pnpm lint` 后，必须用 `pnpm design:visual` 或真实应用截图覆盖桌面宽屏、窄屏、移动宽度与系统深浅偏好下的同一套固定外观。默认场景没有改动目标时须扩展 Skill 的 `scripts/scenes.mjs` 或实际打开目标补截，含弹窗与展开态。逐张查看对齐、留白、视觉层级和移动端适配，发现问题自动按令牌修正并重新截图复验直到通过。仅 CI 通过不算完成。回复中报告截图路径、检查结果和模拟范围。
 
 ### 性能与规模
 

@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use crate::agent::tools_core::{business_tool_catalog, ToolSurfacePolicy};
+use crate::agent::tools_core::ToolSurfacePolicy;
 use crate::kernel::proto::v1::{
     mcp_server::Transport, McpHttpTransport, McpServer, McpStdioTransport,
 };
@@ -25,7 +25,7 @@ pub(in crate::kernel) fn assemble_turn_mcp_servers(
         ToolSurfacePolicy::for_selection(kind, allowed_tools.unwrap_or_default())
     };
     if let Some(surface) = surface {
-        let filter = surface.to_mcp_filter(business_tool_catalog());
+        let filter = surface.to_mcp_filter();
         // 内核将空白名单解释为不限制，因此全禁用必须省略整个服务。
         if !filter.enabled_tools.is_empty() {
             if url.is_empty() || token.is_empty() {

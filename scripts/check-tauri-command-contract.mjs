@@ -36,7 +36,7 @@ function parseRegisteredCommands(source) {
     });
 }
 
-/** 通过 AST 提取字面量 invoke / safeInvoke 调用，忽略注释、普通字符串与未导入的同名函数。 */
+/** 通过 AST 提取字面量 invoke 调用，忽略注释、普通字符串与未导入的同名函数。 */
 function collectInvokes(source, fileName) {
   const sourceFile = ts.createSourceFile(
     fileName,
@@ -50,7 +50,7 @@ function collectInvokes(source, fileName) {
     throw new Error(`${path.relative(ROOT, fileName)} 存在 TypeScript 语法错误，无法执行契约检查`);
   }
 
-  const invokeBindings = new Set(["safeInvoke"]);
+  const invokeBindings = new Set();
   for (const statement of sourceFile.statements) {
     if (
       !ts.isImportDeclaration(statement) ||

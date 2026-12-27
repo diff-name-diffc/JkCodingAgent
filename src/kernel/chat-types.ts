@@ -132,20 +132,20 @@ export interface UserInputBlock extends BlockBase {
   requestedAtMs: number;
 }
 
-export interface NoticeBlock extends BlockBase {
+interface NoticeBlock extends BlockBase {
   type: "notice";
   level: "info" | "warning" | "error";
   message: string;
 }
 
-export interface CompactionBlock extends BlockBase {
+interface CompactionBlock extends BlockBase {
   type: "compaction";
   status: "running" | "done" | "failed";
   automatic: boolean;
   message?: string;
 }
 
-export interface TurnSummaryBlock extends BlockBase {
+interface TurnSummaryBlock extends BlockBase {
   type: "turnSummary";
   status: string;
   failedToolCalls: number;
@@ -163,7 +163,7 @@ export type KernelBlock =
   | CompactionBlock
   | TurnSummaryBlock;
 
-export interface KernelRunUsage {
+interface KernelRunUsage {
   usage: KernelTokenUsage | null;
   modelCalls: number | null;
   modelRequestAttempts: number | null;

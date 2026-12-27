@@ -22,20 +22,12 @@ impl BrowserManager {
             .clone()
     }
 
-    pub async fn start(
-        &self,
-        app: AppHandle,
-        session_id: String,
-        project_path: String,
-    ) -> Result<BrowserStatus, String> {
+    pub async fn start(&self, app: AppHandle, session_id: String) -> Result<BrowserStatus, String> {
         let deadline = Instant::now() + Duration::from_secs(180);
         let session = self.session(&session_id).await;
         let mut operation = session.enter(deadline).await?;
         let process = operation
-            .run(
-                deadline,
-                ensure_started(&session, app, session_id, project_path),
-            )
+            .run(deadline, ensure_started(&session, app, session_id))
             .await;
         complete_if_healthy(&session, &mut operation, &process);
         process.map(|process| process.status())
@@ -66,7 +58,6 @@ impl BrowserManager {
         &self,
         app: AppHandle,
         session_id: String,
-        project_path: String,
         method: &str,
         params: Value,
     ) -> Result<Value, String> {
@@ -75,7 +66,7 @@ impl BrowserManager {
         let mut operation = session.enter(deadline).await?;
         let result = operation
             .run(deadline, async {
-                let process = ensure_started(&session, app, session_id, project_path).await?;
+                let process = ensure_started(&session, app, session_id).await?;
                 process.request(method, params).await
             })
             .await;
@@ -87,7 +78,6 @@ impl BrowserManager {
         &self,
         app: AppHandle,
         session_id: String,
-        _project_path: PathBuf,
         chrome_profile_path: PathBuf,
     ) -> Result<BrowserProfileImportResult, String> {
         let deadline = Instant::now() + Duration::from_secs(180);
@@ -130,7 +120,6 @@ async fn ensure_started(
     session: &Arc<Session>,
     app: AppHandle,
     session_id: String,
-    project_path: String,
 ) -> Result<Arc<BrowserProcess>, String> {
     if let Some(process) = session.process() {
         if process.is_alive() {
@@ -144,7 +133,7 @@ async fn ensure_started(
     let options_session = session_id.clone();
     let (options, command) = tokio::task::spawn_blocking(move || {
         Ok::<_, String>((
-            load_launch_options(&options_app, &PathBuf::from(project_path), &options_session)?,
+            load_launch_options(&options_app, &options_session)?,
             sidecar_command(&resolve_driver_path(&options_app)?),
         ))
     })

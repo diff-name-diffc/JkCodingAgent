@@ -1,4 +1,4 @@
-export interface BrowserLogPaneProps {
+interface BrowserLogPaneProps {
   error: string | null;
   logs: string[];
 }

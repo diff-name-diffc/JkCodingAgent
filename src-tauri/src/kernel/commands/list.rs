@@ -8,8 +8,6 @@ pub(super) struct ThreadFilter {
     pub kind: Option<String>,
     pub category_id: Option<String>,
     pub project_id: Option<String>,
-    pub project_path: Option<String>,
-    pub archived: Option<bool>,
     pub needle: Option<String>,
 }
 
@@ -39,21 +37,20 @@ impl ThreadFilter {
         page_size: u32,
         token: String,
     ) -> Result<KernelThreadListPage, String> {
-        let cwd = if self.kind.as_deref() == Some("project") {
-            match self.project_path.as_deref().filter(|s| !s.is_empty()) {
-                Some(path) => state
-                    .validate_project_workspace(path)
-                    .await?
-                    .display()
-                    .to_string(),
-                None => String::new(),
-            }
+        let db = state.db().clone();
+        let cwd = if let Some(id) = &self.project_id {
+            let db = db.clone();
+            let id = id.clone();
+            tokio::task::spawn_blocking(move || crate::project::registered_root(&db, &id))
+                .await
+                .map_err(|e| format!("查询项目会话目录失败：{e}"))?
+                .map_err(|e| format!("{e:#}"))?
+                .display()
+                .to_string()
         } else {
             String::new()
         };
         let (client, _) = kernel.ensure_client().await?;
-        let db = state.db().clone();
-        let archived = self.archived;
         self.collect(page_size, token, |page_size, page_token| {
             let mut client = client.clone();
             let db = db.clone();
@@ -61,7 +58,7 @@ impl ThreadFilter {
                 cwd: cwd.clone(),
                 page_size,
                 page_token,
-                archived,
+                archived: Some(false),
             };
             async move {
                 let req = kernel.grpc().identity_request(request, None)?;
@@ -149,10 +146,8 @@ mod tests {
     fn chats() -> ThreadFilter {
         ThreadFilter {
             kind: Some("chat".to_string()),
-            project_path: None,
             project_id: None,
             category_id: None,
-            archived: Some(false),
             needle: None,
         }
     }

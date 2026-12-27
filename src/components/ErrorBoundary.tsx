@@ -6,7 +6,6 @@ import { Button } from "./ui/button";
 interface Props {
   children: ReactNode;
   label?: string;
-  fallback?: (error: Error, reset: () => void) => ReactNode;
   onClose?: () => void;
   closeLabel?: string;
 }
@@ -76,7 +75,6 @@ export class ErrorBoundary extends Component<Props, State> {
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
-    if (this.props.fallback) return this.props.fallback(error, this.reset);
 
     return (
       <PanelErrorFallback

@@ -1,7 +1,4 @@
 //! 平台环境支持：用户 login shell 的环境变量 / PATH 解析。
-//!
-//! 应用级设置（外观主题等）已并入 `AhaSettingsV2`（见
-//! `agent/db/settings.rs`），统一经 `aha_get/save_settings_v2` 命令存取。
 
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;

@@ -20,7 +20,7 @@ export interface WordDiffSegment {
   hl: boolean;
 }
 
-export interface WordDiffResult {
+interface WordDiffResult {
   oldSegments: WordDiffSegment[];
   newSegments: WordDiffSegment[];
 }

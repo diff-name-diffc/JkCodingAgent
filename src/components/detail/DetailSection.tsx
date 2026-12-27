@@ -2,7 +2,7 @@ import type * as React from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "../../lib/cn";
 
-export interface DetailSectionProps {
+interface DetailSectionProps {
   title: React.ReactNode;
   hint?: React.ReactNode;
   actions?: React.ReactNode;

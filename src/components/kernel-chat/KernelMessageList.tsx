@@ -1,9 +1,9 @@
 import { memo, useCallback, useMemo, useRef } from "react";
 import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { AlertCircle, ChevronUp, Info, Loader2, RefreshCw, RotateCcw } from "lucide-react";
-import type { PythonCodeRunRecord } from "../../types";
+import type { PythonCodeRunRecord, PythonCodeRunTarget } from "../../types";
 import { createKernelChatState, type KernelBlock, type UserBlock } from "../../kernel/chat-types";
-import { groupKernelRenderEntries, type KernelRenderEntry } from "../../kernel/chat-load";
+import { projectKernelRenderEntries, type KernelRenderEntry } from "../../kernel/step-projection";
 import {
   RECOVERABLE_STREAM_CODES,
   continueKernelTurn,
@@ -13,8 +13,7 @@ import {
 import { useAutoScroll } from "../../hooks/use-auto-scroll";
 import { cn } from "../../lib/cn";
 import { ChatAvatar } from "../chat/chat-avatar";
-import { EmptyChatState } from "../chat/empty-chat-state";
-import type { ChatEmptyStateContent } from "../chat/chat-empty-content";
+import { EmptyChatState, type ChatEmptyStateContent } from "../chat/empty-chat-state";
 import { MarkdownImage } from "../markdown/MarkdownImage";
 import { Button } from "../ui/button";
 import { KernelDraftMessage } from "./KernelDraftMessage";
@@ -58,17 +57,12 @@ const KernelUserBubble = memo(function KernelUserBubble({ block }: { block: User
   );
 });
 
-export interface KernelMessageListProps {
+interface KernelMessageListProps {
   threadId: string | null;
   emptyState?: ChatEmptyStateContent;
   onPickPrompt?: (prompt: string) => void;
   pythonRunRecords?: Record<string, PythonCodeRunRecord>;
-  onRunPython?: (target: {
-    messageId: string;
-    codeBlockIndex: number;
-    code: string;
-    codeHash: string;
-  }) => void;
+  onRunPython?: (target: PythonCodeRunTarget) => void;
   modelLibraryId?: string;
   className?: string;
 }
@@ -95,7 +89,7 @@ export function KernelMessageList({
     [threadState, threadId],
   );
   const entries = useMemo(
-    () => groupKernelRenderEntries(state.blocks, state.running),
+    () => projectKernelRenderEntries(state.blocks, state.running),
     [state.blocks, state.running],
   );
   const { containerRef, adjustScrollPosition, stopFollowing } = useAutoScroll(threadId);
@@ -159,7 +153,7 @@ export function KernelMessageList({
           <div key={block.id}>
             <div className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2.5 py-1 text-2xs text-muted-foreground">
               <RefreshCw
-                className={cn("h-3 w-3", block.status === "running" && "animate-spin")}
+                className={cn("h-3 w-3", block.status === "running" && "motion-safe:animate-spin")}
                 aria-hidden
               />
               <span>
@@ -233,7 +227,6 @@ export function KernelMessageList({
         title={emptyState?.title}
         copy={emptyState?.copy}
         prompts={emptyState?.prompts}
-        className={className}
       />
     );
   }
@@ -253,7 +246,7 @@ export function KernelMessageList({
         aria-live="polite"
         aria-busy={state.loadingHistory || (state.running && !pending.length)}
       >
-        <div className="mx-auto flex w-full max-w-chat-column flex-col gap-6 px-1 py-6">
+        <div className="mx-auto flex w-full max-w-chat-column flex-col gap-5 px-3 py-5 sm:px-5">
           {threadId && state.hasPagedHistory && (
             <div className="flex min-h-control-sm flex-col items-center justify-center gap-1 text-xs text-muted-foreground">
               {state.historyError && (
@@ -316,7 +309,7 @@ export function KernelMessageList({
                 role="status"
               >
                 <Loader2
-                  className="h-3.5 w-3.5 animate-spin text-primary motion-reduce:animate-none"
+                  className="h-3.5 w-3.5 motion-safe:animate-spin text-primary motion-reduce:animate-none"
                   aria-hidden
                 />
                 <span>思考与执行中…</span>

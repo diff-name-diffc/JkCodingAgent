@@ -41,7 +41,6 @@ pub async fn kernel_restart(
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 pub async fn kernel_create_thread(
     kernel: tauri::State<'_, KernelManager>,
     state: tauri::State<'_, DispatcherState>,
@@ -49,43 +48,22 @@ pub async fn kernel_create_thread(
     kind: String,
     category_id: Option<String>,
     project_id: Option<String>,
-    project_path: Option<String>,
     title: Option<String>,
 ) -> Result<KernelThreadSummary, String> {
     let db = state.db().clone();
     let app_root = state.agent_config().root_dir;
     let proj_id_raw = project_id.unwrap_or_default();
-    let project_path = match kind.as_str() {
-        "project" => {
-            let raw = project_path
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| "项目会话必须提供项目路径".to_string())?;
-            if proj_id_raw.trim().is_empty() {
-                return Err("项目会话必须提供项目 ID".into());
-            }
-            Some(state.validate_project_workspace(raw).await?)
-        }
-        "chat" | "architecture" if proj_id_raw.is_empty() => None,
-        "chat" | "architecture" => return Err("非项目会话不能绑定项目 ID".into()),
-        _ => return Err(format!("未知线程类型：{kind}")),
-    };
-
     let (cwd_path, resolved_cat, resolved_kind) = tokio::task::spawn_blocking({
         let db = db.clone();
         let project_id = proj_id_raw.clone();
         move || {
-            let prepared = prepare_thread_cwd(
+            prepare_thread_cwd(
                 &db,
                 &app_root,
                 &kind,
                 category_id.as_deref(),
-                project_path.as_deref().and_then(std::path::Path::to_str),
-            )?;
-            if kind == "project" {
-                super::workspace::check_project(&db, &project_id, &prepared.0)?;
-            }
-            Ok::<_, String>(prepared)
+                Some(&project_id),
+            )
         }
     })
     .await
@@ -174,15 +152,12 @@ pub async fn kernel_create_thread(
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 pub async fn kernel_list_threads(
     kernel: tauri::State<'_, KernelManager>,
     state: tauri::State<'_, DispatcherState>,
     kind: Option<String>,
     category_id: Option<String>,
     project_id: Option<String>,
-    project_path: Option<String>,
-    archived: Option<bool>,
     page_size: Option<u32>,
     page_token: Option<String>,
 ) -> Result<KernelThreadListPage, String> {
@@ -190,8 +165,6 @@ pub async fn kernel_list_threads(
         kind,
         category_id,
         project_id,
-        project_path,
-        archived,
         needle: None,
     };
     filter
@@ -211,7 +184,6 @@ pub async fn kernel_search_threads(
     query: String,
     kind: String,
     project_id: Option<String>,
-    project_path: Option<String>,
 ) -> Result<Vec<KernelThreadSummary>, String> {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
@@ -221,8 +193,6 @@ pub async fn kernel_search_threads(
         kind: Some(kind),
         category_id: None,
         project_id,
-        project_path,
-        archived: Some(false),
         needle: Some(needle),
     };
     Ok(filter

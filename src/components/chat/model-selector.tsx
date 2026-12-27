@@ -1,5 +1,7 @@
 import { ChevronDown, Cpu, Settings2 } from "lucide-react";
-import type { ModelLibraryEntry } from "../../types";
+import { useMutation } from "@tanstack/react-query";
+import { useUIStore } from "../../stores/ui-store";
+import { saveAhaSettingsUpdate, useAhaSettings } from "../settings/use-aha-settings";
 import { cn } from "../../lib/cn";
 import { Button } from "../ui/button";
 import {
@@ -12,30 +14,51 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
-import { entryLabel } from "../settings/providers/model-library";
+import {
+  bindPurpose,
+  conversationModels,
+  entryLabel,
+  type ConversationPurpose,
+} from "../settings/providers/model-library";
 
-export interface ModelSelectorProps {
-  models: ModelLibraryEntry[];
-  activeEntryId?: string;
-  activeLabel?: string;
-  onSelect: (entryId: string) => void;
-  menuLabel?: string;
-  className?: string;
-  disabled?: boolean;
-  onConfigureModel: () => void;
+export function useConversationModel(purpose: ConversationPurpose) {
+  const { settings } = useAhaSettings();
+  const selection = conversationModels(settings, purpose);
+  const bind = useMutation({
+    mutationFn: (id: string) =>
+      saveAhaSettingsUpdate((current) => {
+        const entry = current.modelLibrary.find(
+          (item) => item.id === id && item.enabled && item.category === selection.category,
+        );
+        if (!entry) throw new Error("所选模型已停用或不存在");
+        return bindPurpose(current, purpose, entry);
+      }),
+  });
+  return {
+    ...selection,
+    disabled: bind.isPending,
+    onSelect: bind.mutate,
+    onConfigureModel: () =>
+      useUIStore
+        .getState()
+        .openAppSettings({ tab: "providers", providersCategory: selection.category }),
+  };
 }
+export type ConversationModel = ReturnType<typeof useConversationModel>;
 
 export function ModelSelector({
   models,
   activeEntryId,
   activeLabel,
   onSelect,
-  menuLabel = "聊天模型",
-  className,
+  category,
+  ready,
   disabled,
   onConfigureModel,
-}: ModelSelectorProps) {
-  if (models.length === 0) {
+}: ConversationModel) {
+  const className = "min-w-0 max-w-1/2 shrink";
+  const menuLabel = category === "vision" ? "架构助手 · 视觉模型" : "聊天模型";
+  if (models.length === 0 && !ready) {
     return (
       <Button
         variant="outline"
@@ -62,7 +85,7 @@ export function ModelSelector({
           size="sm"
           disabled={disabled}
           className={cn(
-            "group h-7 max-w-56 gap-1.5 rounded-md px-2 text-xs font-medium text-foreground-secondary hover:text-foreground data-[state=open]:bg-muted",
+            "group gap-1.5 rounded-md px-2 text-xs font-medium text-foreground-secondary hover:text-foreground data-[state=open]:bg-muted",
             className,
           )}
           aria-label={`选择模型，当前 ${activeLabel || "未配置模型"}`}
@@ -70,7 +93,7 @@ export function ModelSelector({
           <Cpu className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0 truncate">{activeLabel || "选择模型"}</span>
           <ChevronDown
-            className="size-3 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+            className="size-3 shrink-0 text-muted-foreground motion-safe:transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
             aria-hidden="true"
           />
         </Button>
@@ -78,14 +101,16 @@ export function ModelSelector({
       <DropdownMenuContent align="start" className="min-w-60">
         <DropdownMenuLabel>{menuLabel}</DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup value={activeEntryId} onValueChange={onSelect}>
-          {models.map((entry) => (
-            <DropdownMenuRadioItem key={entry.id} value={entry.id}>
-              <span className="min-w-0 flex-1 truncate">{entryLabel(entry)}</span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
+        {models.length > 0 && (
+          <DropdownMenuRadioGroup value={activeEntryId ?? ""} onValueChange={onSelect}>
+            {models.map((entry) => (
+              <DropdownMenuRadioItem key={entry.id} value={entry.id}>
+                <span className="min-w-0 flex-1 truncate">{entryLabel(entry)}</span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        )}
+        {models.length > 0 && <DropdownMenuSeparator />}
         <DropdownMenuItem onSelect={onConfigureModel}>
           <Settings2 aria-hidden="true" />
           管理模型服务

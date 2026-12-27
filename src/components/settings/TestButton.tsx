@@ -1,93 +1,70 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { ChevronDown, Loader2, Zap } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 
-type TestState =
-  | { status: "idle" }
-  | { status: "testing" }
-  | { status: "success"; message: string; latencyMs: number }
-  | { status: "error"; message: string };
-
-export type TestResult = Extract<TestState, { status: "success" | "error" }> | null;
-
 export function TestButton({
   onTest,
   disabled,
-  label = "测试连接",
-  onResult,
 }: {
   onTest: () => Promise<string>;
   disabled?: boolean;
-  label?: string;
-  onResult?: (result: TestResult) => void;
 }) {
-  const [state, setState] = useState<TestState>({ status: "idle" });
   const [expanded, setExpanded] = useState(false);
-  const runRef = useRef(0);
-
-  async function handleClick() {
-    const run = ++runRef.current;
-    setState({ status: "testing" });
-    setExpanded(false);
-    const startedAt = performance.now();
-    try {
+  const test = useMutation({
+    mutationFn: async () => {
+      const started = performance.now();
       const message = await onTest();
-      if (runRef.current !== run) return;
-      const result: TestState = {
-        status: "success",
-        message,
-        latencyMs: Math.round(performance.now() - startedAt),
-      };
-      setState(result);
-      onResult?.(result);
-    } catch (error) {
-      if (runRef.current !== run) return;
-      const result: TestState = { status: "error", message: String(error) };
-      setState(result);
-      onResult?.(result);
-    }
-  }
-
-  const testing = state.status === "testing";
+      return { message, latencyMs: Math.round(performance.now() - started) };
+    },
+    retry: false,
+  });
+  const failure = test.error?.message ?? String(test.error);
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
       <Button
         type="button"
         variant="outline"
         size="sm"
-        onClick={() => void handleClick()}
-        disabled={disabled || testing}
+        onClick={() => {
+          setExpanded(false);
+          test.mutate();
+        }}
+        disabled={disabled || test.isPending}
       >
-        {testing ? (
-          <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        {test.isPending ? (
+          <Loader2
+            className="motion-safe:animate-spin motion-reduce:animate-none"
+            aria-hidden="true"
+          />
         ) : (
           <Zap aria-hidden="true" />
         )}
-        {testing ? "测试中…" : label}
+        {test.isPending ? "测试中…" : "测试连接"}
       </Button>
 
-      {state.status === "success" && (
-        <Badge variant="success" title={state.message} role="status">
-          {state.latencyMs} ms
+      {test.isSuccess && (
+        <Badge variant="success" title={test.data.message} role="status">
+          {test.data.latencyMs} ms
         </Badge>
       )}
 
-      {state.status === "error" && (
+      {test.isError && (
         <div className="w-full space-y-2 sm:w-auto sm:max-w-full sm:flex-1">
           <button
             type="button"
-            className="flex max-w-full items-center gap-1.5 rounded-md bg-destructive/10 px-2.5 py-1 text-left text-xs text-destructive transition-colors hover:bg-destructive/15 focus-visible:outline-2 focus-visible:outline-ring"
+            className="flex min-h-control-sm max-w-full items-center gap-1.5 rounded-md pointer-coarse:min-h-control-touch bg-destructive/10 px-2.5 py-1 text-left text-xs text-destructive hover:bg-destructive/15 focus-visible:outline-2 focus-visible:outline-ring"
             onClick={() => setExpanded((v) => !v)}
             title="点击展开完整错误"
             aria-expanded={expanded}
           >
-            <span className="min-w-0 truncate">{summarizeError(state.message)}</span>
+            <span className="min-w-0 truncate">{summarizeError(failure)}</span>
             <ChevronDown
               className={cn(
-                "size-3.5 shrink-0 transition-transform motion-reduce:transition-none",
+                "size-3.5 shrink-0 motion-safe:transition-transform motion-reduce:transition-none",
                 expanded && "rotate-180",
               )}
               aria-hidden="true"
@@ -95,7 +72,7 @@ export function TestButton({
           </button>
           {expanded && (
             <pre className="chat-scroll m-0 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-destructive/25 bg-destructive/5 p-2.5 font-mono text-2xs leading-4 text-destructive">
-              {state.message}
+              {failure}
             </pre>
           )}
         </div>

@@ -32,13 +32,8 @@ pub(super) fn prepare_paths(
         })?;
         // 已有目录/文件可能是符号链接；临时运行文件只能解析到会话内。
         let resolve = |path: &Path| {
-            crate::shared::path::resolve_path(
-                &workspace.session_root,
-                true,
-                &[],
-                &path.to_string_lossy(),
-            )
-            .map_err(anyhow::Error::msg)
+            crate::shared::path::resolve_path(&workspace.session_root, &[], &path.to_string_lossy())
+                .map_err(anyhow::Error::msg)
         };
         paths.run_dir = resolve(&paths.run_dir)?;
         paths.main_py = resolve(&paths.main_py)?;

@@ -6,7 +6,7 @@
  * 上下文，让发送前的附带信息可见。
  */
 
-export interface AttachmentContextInput {
+interface AttachmentContextInput {
   attachScreenshot: boolean;
   attachSnapshot: boolean;
   /** 当前页图形数量（0 = 空画布）。 */

@@ -9,10 +9,10 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { cn } from "../../lib/cn";
+import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 
-export interface BrowserPanelHeaderProps {
+interface BrowserPanelHeaderProps {
   statusText: string;
   connected: boolean;
   busy: boolean;
@@ -29,9 +29,6 @@ export interface BrowserPanelHeaderProps {
   onClose?: () => void;
 }
 
-const ICON_BUTTON_CLASS =
-  "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50";
-
 function HeaderIconButton({
   label,
   onClick,
@@ -46,20 +43,18 @@ function HeaderIconButton({
   children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
+      size="icon-sm"
       title={label}
       aria-label={label}
       aria-pressed={pressed}
       onClick={onClick}
       disabled={disabled}
-      className={cn(
-        ICON_BUTTON_CLASS,
-        pressed && "bg-primary-soft text-primary hover:bg-primary-soft hover:text-primary",
-      )}
+      className="aria-pressed:bg-primary-soft aria-pressed:text-primary"
     >
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -82,7 +77,7 @@ export function BrowserPanelHeader({
   const manualControlDisabled = !hasSession || busy || stopping;
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-sidebar px-3 py-2">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 grow basis-32 items-center gap-2">
         <span className="shrink-0 text-xs font-semibold text-foreground">浏览器</span>
         <Badge
           variant={connected ? "success" : "neutral"}
@@ -92,7 +87,7 @@ export function BrowserPanelHeader({
           <span className="truncate">{statusText}</span>
         </Badge>
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-0.5">
+      <div className="flex max-w-full flex-wrap items-center gap-0.5">
         <HeaderIconButton
           label="返回上一页"
           onClick={onGoBack}

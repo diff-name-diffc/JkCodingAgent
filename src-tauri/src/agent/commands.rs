@@ -1,5 +1,4 @@
 use anyhow::Result;
-use serde_json::Value;
 
 use super::db::{
     AhaSettingsV2, ChatCategory, ChatCategoryAgentConfig, DispatcherDb, DispatcherModelConfig,
@@ -19,7 +18,6 @@ where
 }
 
 pub(crate) mod category_commands;
-pub(crate) mod chat_uploads;
-pub(crate) mod chat_workspace_commands;
+pub(crate) mod chat_files;
 pub(crate) mod model_commands;
 pub(crate) mod settings_commands;

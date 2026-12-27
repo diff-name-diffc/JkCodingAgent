@@ -105,7 +105,7 @@ export function nextServerName(entries: McpEntry[]): string {
 
 export type EditorMode = "form" | "json";
 
-export interface ParsedConfigText {
+interface ParsedConfigText {
   config: McpConfig | null;
   error: string | null;
 }

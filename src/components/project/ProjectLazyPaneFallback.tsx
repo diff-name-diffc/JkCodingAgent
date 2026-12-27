@@ -7,7 +7,7 @@ export function ProjectLazyPaneFallback({ label = "加载中..." }: { label?: st
       role="status"
     >
       <Loader2
-        className="size-3.5 animate-spin text-primary motion-reduce:animate-none"
+        className="size-3.5 motion-safe:animate-spin text-primary motion-reduce:animate-none"
         aria-hidden="true"
       />
       <span>{label}</span>

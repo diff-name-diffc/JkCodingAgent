@@ -16,11 +16,20 @@ fn make_env(
     let root = dir.path().to_path_buf();
     let db_path = root.join("test.sqlite3");
     let db = DispatcherDb::new(db_path.clone()).unwrap();
+    let mut settings = db.get_settings_v2().unwrap();
+    settings
+        .chat
+        .chat_model_configs
+        .push(DispatcherModelConfig {
+            model: "chat-default".into(),
+            active: true,
+            ..Default::default()
+        });
+    db.save_settings_v2(&settings).unwrap();
     let registry = McpRegistry::new(db.clone());
     let agent_cfg = DispatcherAgentConfig {
         root_dir: root,
         db_path,
-        temperature: 0.1,
     };
     (dir, db, registry, agent_cfg)
 }
@@ -77,8 +86,17 @@ fn prepare_thread_cwd_validates_project_and_uses_category_cwd() {
 
     let proj_dir = dir.path().join("proj");
     std::fs::create_dir(&proj_dir).unwrap();
-    let (cwd, cat, kind) =
-        prepare_thread_cwd(&db, dir.path(), "project", None, proj_dir.to_str()).unwrap();
+    assert!(prepare_thread_cwd(&db, dir.path(), "project", None, proj_dir.to_str()).is_err());
+    db.register_project(&crate::project::storage::Project {
+        id: "p".into(),
+        name: "proj".into(),
+        path: proj_dir.display().to_string(),
+        last_opened_at: 0,
+    })
+    .unwrap();
+    assert!(prepare_thread_cwd(&db, dir.path(), "chat", None, Some("p")).is_err());
+    assert!(prepare_thread_cwd(&db, dir.path(), "architecture", None, Some("p")).is_err());
+    let (cwd, cat, kind) = prepare_thread_cwd(&db, dir.path(), "project", None, Some("p")).unwrap();
     assert_eq!(cwd, proj_dir.canonicalize().unwrap());
     assert_eq!(cat, "");
     assert_eq!(kind, "project");
@@ -117,7 +135,6 @@ fn retired_only_tool_list_falls_back_to_full_business_surface() {
         &reg,
         ("http://127.0.0.1:12345/mcp", "test-token"),
         &b,
-        None,
         None,
     )
     .unwrap();
@@ -178,7 +195,6 @@ fn explicit_whitelist_and_sanitized_mcp_server_prefix_work_together() {
         ("http://127.0.0.1:12345/mcp", "test-token"),
         &b,
         Some("lib-kernel-1"),
-        Some("附加规则"),
     )
     .unwrap();
 
@@ -189,7 +205,7 @@ fn explicit_whitelist_and_sanitized_mcp_server_prefix_work_together() {
         .additional_instructions
         .as_deref()
         .unwrap_or("")
-        .contains("附加规则"));
+        .contains("会话专属临时与上传目录："));
 
     let jk = prepared
         .mcp_servers
@@ -214,9 +230,10 @@ fn explicit_whitelist_and_sanitized_mcp_server_prefix_work_together() {
         ("http://127.0.0.1:12345/mcp", "test-token"),
         &arch_b,
         None,
-        None,
     )
     .unwrap();
+    assert_eq!(arch_prepared.model, "chat-default");
+    assert!(arch_prepared.additional_instructions.is_none());
     assert!(arch_prepared
         .mcp_servers
         .iter()
@@ -280,15 +297,36 @@ fn reject_ambiguous_mcp_names_instead_of_sharing_permissions() {
 
 #[test]
 fn unknown_category_and_explicit_missing_model_fail_before_submission() {
-    let (dir, db, _, cfg) = make_env("invalid-chat");
+    let (dir, db, _, _) = make_env("invalid-chat");
     for category in ["../outside", "missing", "/absolute"] {
         assert!(prepare_thread_cwd(&db, dir.path(), "chat", Some(category), None).is_err());
     }
-    assert!(resolve_turn_model_spec(
-        &db.get_settings_v2().unwrap(),
-        &cfg,
-        "chat",
-        Some("removed")
+    assert!(
+        resolve_turn_model_spec(&db.get_settings_v2().unwrap(), "chat", Some("removed")).is_err()
+    );
+}
+
+#[test]
+fn model_selection_validates_the_slot_and_explicit_overrides() {
+    let mut settings = AhaSettingsV2::default();
+    assert!(resolve_turn_model_spec(&settings, "chat", None).is_err());
+    let vision: crate::agent::db::settings::ModelLibraryEntry = serde_json::from_value(
+        serde_json::json!({"id":"vision","category":"vision","model":"vision-1"}),
     )
-    .is_err());
+    .unwrap();
+    settings
+        .shared
+        .vision_model_configs
+        .push(DispatcherModelConfig::from(&vision));
+    settings.model_library.push(vision);
+    assert_eq!(
+        resolve_turn_model_spec(&settings, "architecture", None)
+            .unwrap()
+            .model,
+        "vision-1"
+    );
+    assert!(resolve_turn_model_spec(&settings, "project", Some("vision")).is_err());
+    assert!(resolve_turn_model_spec(&settings, "unknown", Some("vision")).is_err());
+    settings.model_library[0].enabled = false;
+    assert!(resolve_turn_model_spec(&settings, "architecture", None).is_err());
 }

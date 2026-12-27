@@ -1,16 +1,14 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 
 export function CanvasNameDialog({
-  open,
   title,
   initialName,
   onSubmit,
   onCancel,
 }: {
-  open: boolean;
   title: string;
   initialName: string;
   onSubmit: (name: string) => void;
@@ -20,13 +18,9 @@ export function CanvasNameDialog({
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (open) setName(initialName);
-  }, [open, initialName]);
-
   return (
     <Dialog
-      open={open}
+      open
       onOpenChange={(next) => {
         if (!next) onCancel();
       }}

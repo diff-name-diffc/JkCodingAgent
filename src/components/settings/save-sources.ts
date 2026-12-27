@@ -20,7 +20,7 @@ import type { SaveSourceMode } from "./save-status";
  * flushAllSaveSources。
  */
 
-export interface SaveSourceStatus {
+interface SaveSourceStatus {
   mode: SaveSourceMode;
   /** auto：有等待中的 debounce 或正在保存；manual：有未保存的修改。 */
   dirty: boolean;
@@ -28,7 +28,7 @@ export interface SaveSourceStatus {
   hasError: boolean;
 }
 
-export interface RegisteredSaveSource extends SaveSourceStatus {
+interface RegisteredSaveSource extends SaveSourceStatus {
   /** 立即落盘（清 debounce timer 后保存）；错误由源自身 toast/内联呈现。 */
   flush: () => Promise<boolean>;
 }

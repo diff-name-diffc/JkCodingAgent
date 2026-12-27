@@ -5,8 +5,8 @@
 use serde_json::json;
 
 use crate::agent::tool_error::ToolError;
+use crate::agent::tools_core::dispatcher::ToolCallContext;
 use crate::agent::tools_core::dispatcher::ToolDispatcher;
-use crate::agent::tools_core::hooks::ToolCallContext;
 use crate::agent::tools_core::{BusinessToolSpec, ToolGroup, ToolOutput};
 use crate::shared::path::{boolish_arg, string_arg, u64_arg, usize_arg};
 use crate::ssh_tool::term::{
@@ -88,8 +88,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["server_id"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
+        |ctx| async move {
                 let server_id = string_arg(&ctx.args, "server_id")
                     .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
                 let cols = usize_arg(&ctx.args, "cols").unwrap_or(DEFAULT_COLS);
@@ -124,7 +123,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 };
                 append_warning(&mut payload.note, record_activity(&ctx, server_id, activity).await);
                 ToolOutput::json_pretty(&payload)
-            })
         },
     );
 
@@ -146,8 +144,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["term_id"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
+        |ctx| async move {
                 let (term_id, _) = terminal(&ctx)?;
                 let history = match (usize_arg(&ctx.args, "history_offset"), usize_arg(&ctx.args, "history_lines")) {
                     (offset, Some(lines)) => Some((offset.unwrap_or(0), lines)),
@@ -167,7 +164,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .await
                     .map_err(map_term_err)?;
                 ToolOutput::json_pretty(&payload)
-            })
         },
     );
 
@@ -187,8 +183,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["term_id", "text"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
+        |ctx| async move {
                 let (term_id, server_id) = terminal(&ctx)?;
                 let mut text = string_arg(&ctx.args, "text")
                     .ok_or_else(|| ToolError::new("错误：缺少必填参数 text"))?;
@@ -206,7 +201,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .map_err(map_term_err)?;
                 let warning = record_activity(&ctx, server_id, format!("ssh_term_send {term_id} ({} 字符)", text.chars().count())).await;
                 ToolOutput::json_pretty(&json!({ "ok": true, "term_id": term_id, "audit_error": warning }))
-            })
         },
     );
 
@@ -225,22 +219,20 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["term_id", "cols", "rows"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                let (term_id, _) = terminal(&ctx)?;
-                let cols = usize_arg(&ctx.args, "cols")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 cols"))?;
-                let rows = usize_arg(&ctx.args, "rows")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 rows"))?;
-                ctx.deps
-                    .term_registry
-                    .resize(&term_id, cols, rows)
-                    .await
-                    .map_err(map_term_err)?;
-                ToolOutput::json_pretty(
-                    &json!({ "ok": true, "term_id": term_id, "cols": cols, "rows": rows }),
-                )
-            })
+        |ctx| async move {
+            let (term_id, _) = terminal(&ctx)?;
+            let cols = usize_arg(&ctx.args, "cols")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 cols"))?;
+            let rows = usize_arg(&ctx.args, "rows")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 rows"))?;
+            ctx.deps
+                .term_registry
+                .resize(&term_id, cols, rows)
+                .await
+                .map_err(map_term_err)?;
+            ToolOutput::json_pretty(
+                &json!({ "ok": true, "term_id": term_id, "cols": cols, "rows": rows }),
+            )
         },
     );
 
@@ -258,26 +250,24 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["term_id"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                let (term_id, server_id) = terminal(&ctx)?;
-                let kill_tmux = boolish_arg(&ctx.args, "kill_tmux").unwrap_or(false);
-                let mut payload = ctx
-                    .deps
-                    .term_registry
-                    .close(&term_id, kill_tmux)
-                    .await
-                    .map_err(map_term_err)?;
-                let activity = match (kill_tmux, payload.tmux_session.as_deref()) {
-                    (true, Some(name)) => format!("ssh_term_close tmux kill-session -t ={name}"),
-                    _ => format!("ssh_term_close {term_id}"),
-                };
-                append_warning(
-                    &mut payload.note,
-                    record_activity(&ctx, server_id, activity).await,
-                );
-                ToolOutput::json_pretty(&payload)
-            })
+        |ctx| async move {
+            let (term_id, server_id) = terminal(&ctx)?;
+            let kill_tmux = boolish_arg(&ctx.args, "kill_tmux").unwrap_or(false);
+            let mut payload = ctx
+                .deps
+                .term_registry
+                .close(&term_id, kill_tmux)
+                .await
+                .map_err(map_term_err)?;
+            let activity = match (kill_tmux, payload.tmux_session.as_deref()) {
+                (true, Some(name)) => format!("ssh_term_close tmux kill-session -t ={name}"),
+                _ => format!("ssh_term_close {term_id}"),
+            };
+            append_warning(
+                &mut payload.note,
+                record_activity(&ctx, server_id, activity).await,
+            );
+            ToolOutput::json_pretty(&payload)
         },
     );
 
@@ -293,13 +283,11 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 }
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                let server_id = string_arg(&ctx.args, "server_id");
-                let mut list = ctx.deps.term_registry.list(server_id.as_deref());
-                list.retain(|term| term.session_id == ctx.deps.workspace_id);
-                ToolOutput::json_pretty(&list)
-            })
+        |ctx| async move {
+            let server_id = string_arg(&ctx.args, "server_id");
+            let mut list = ctx.deps.term_registry.list(server_id.as_deref());
+            list.retain(|term| term.session_id == ctx.deps.workspace_id);
+            ToolOutput::json_pretty(&list)
         },
     );
 }

@@ -11,102 +11,9 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::agent::config::DispatcherAgentConfig;
-use crate::agent::db::{AgentContext, AhaSettingsV2};
+use crate::agent::db::DispatcherModelConfig;
 
 const LLM_HTTP_TIMEOUT: Duration = Duration::from_secs(300);
-
-#[derive(Debug, Clone)]
-pub struct PurposeModelSpec {
-    pub api_key: String,
-    pub api_base: String,
-    pub model: String,
-    pub max_tokens: Option<u64>,
-    pub context_window: Option<u64>,
-    pub temperature: f64,
-    pub enable_thinking: bool,
-}
-
-impl PurposeModelSpec {
-    pub fn is_configured(&self) -> bool {
-        !self.api_key.trim().is_empty()
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct PurposeModelSpecs {
-    pub chat: PurposeModelSpec,
-    pub vision: Option<PurposeModelSpec>,
-}
-
-pub fn resolve_purpose_specs(
-    settings: &AhaSettingsV2,
-    context: AgentContext,
-    config: &DispatcherAgentConfig,
-) -> PurposeModelSpecs {
-    let ctx_config = match context {
-        AgentContext::Project => &settings.project,
-        AgentContext::Chat => &settings.chat,
-    };
-    let active_chat = ctx_config
-        .chat_model_configs
-        .iter()
-        .find(|c| c.active)
-        .or_else(|| ctx_config.chat_model_configs.first());
-    let active_vision = settings
-        .shared
-        .vision_model_configs
-        .iter()
-        .find(|c| c.active)
-        .or_else(|| settings.shared.vision_model_configs.first());
-
-    let temperature = f64::from(config.temperature);
-    let chat = match active_chat {
-        Some(entry) => PurposeModelSpec {
-            api_key: entry.api_key.clone(),
-            api_base: entry.url.clone(),
-            model: entry.model.clone(),
-            max_tokens: entry.max_tokens.map(u64::from),
-            context_window: entry.context_window.map(u64::from),
-            temperature,
-            enable_thinking: true,
-        },
-        None => PurposeModelSpec {
-            api_key: String::new(),
-            api_base: String::new(),
-            model: String::new(),
-            max_tokens: None,
-            context_window: None,
-            temperature,
-            enable_thinking: true,
-        },
-    };
-
-    let vision = active_vision.and_then(|entry| {
-        if entry.model.trim().is_empty() {
-            return None;
-        }
-        Some(PurposeModelSpec {
-            api_key: if entry.api_key.is_empty() {
-                chat.api_key.clone()
-            } else {
-                entry.api_key.clone()
-            },
-            api_base: if entry.url.is_empty() {
-                chat.api_base.clone()
-            } else {
-                entry.url.clone()
-            },
-            model: entry.model.clone(),
-            max_tokens: entry.max_tokens.map(u64::from),
-            context_window: entry.context_window.map(u64::from),
-            temperature,
-            enable_thinking: true,
-        })
-    });
-
-    PurposeModelSpecs { chat, vision }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
@@ -137,11 +44,6 @@ impl ChatMessage {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct CompletionResult {
-    pub text: String,
-}
-
 fn normalized_base(api_base: &str) -> String {
     api_base.trim().trim_end_matches('/').to_string()
 }
@@ -155,15 +57,15 @@ pub fn http_client(timeout: Duration) -> Result<reqwest::Client> {
 
 /// 单轮 OpenAI 兼容 `/chat/completions` 调用。
 pub async fn chat_completion(
-    spec: &PurposeModelSpec,
+    spec: &DispatcherModelConfig,
     system: Option<&str>,
     messages: Vec<ChatMessage>,
-    max_tokens_override: Option<u64>,
-) -> Result<CompletionResult> {
-    if !spec.is_configured() {
+    temperature: f64,
+) -> Result<String> {
+    if spec.api_key.trim().is_empty() {
         anyhow::bail!("模型 API Key 未配置");
     }
-    let endpoint = format!("{}/chat/completions", normalized_base(&spec.api_base));
+    let endpoint = format!("{}/chat/completions", normalized_base(&spec.url));
     let mut all_messages = Vec::with_capacity(messages.len() + 1);
     if let Some(sys) = system.map(str::trim).filter(|s| !s.is_empty()) {
         all_messages.push(ChatMessage::system(sys));
@@ -173,16 +75,13 @@ pub async fn chat_completion(
     let mut body = json!({
         "model": spec.model,
         "messages": all_messages,
-        "temperature": spec.temperature,
+        "temperature": temperature,
+        "enable_thinking":false,
         "stream": false,
     });
-    if let Some(max_tokens) = max_tokens_override.or(spec.max_tokens) {
+    if let Some(max_tokens) = spec.max_tokens {
         body["max_tokens"] = json!(max_tokens);
     }
-    if !spec.enable_thinking {
-        body["enable_thinking"] = json!(false);
-    }
-
     let client = http_client(LLM_HTTP_TIMEOUT)?;
     let resp = client
         .post(&endpoint)
@@ -215,9 +114,9 @@ pub async fn chat_completion(
             }
             _ => None,
         })
-        .unwrap_or_default();
+        .context("模型响应缺少消息内容")?;
 
-    Ok(CompletionResult { text: content })
+    Ok(content)
 }
 
 /// 从 OpenAI 兼容 `/models` 拉取模型 ID 列表。

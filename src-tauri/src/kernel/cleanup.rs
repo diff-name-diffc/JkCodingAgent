@@ -4,14 +4,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
-use tokio::sync::watch;
 
 use crate::agent::chat_workspace::ChatWorkspace;
-use crate::agent::db::{projects::cleanup_project_files, DispatcherDb};
+use crate::agent::db::DispatcherDb;
 use crate::agent::DispatcherState;
 use crate::browser::BrowserManager;
 use crate::shared::path::canonicalize_existing_prefix;
-use crate::shared::resources::{Claim, Resource, ResourceArbiter};
+use crate::shared::resources::acquire_directories;
 
 use super::client::format_grpc_status;
 use super::proto::v1::DeleteThreadRequest;
@@ -23,22 +22,40 @@ pub(crate) enum Target {
 }
 
 impl Target {
-    fn bound_thread_ids(&self, db: &DispatcherDb) -> anyhow::Result<Vec<String>> {
-        match self {
-            Self::Thread(id) => Ok(db
+    fn plan(&self, db: &DispatcherDb, root: &Path) -> anyhow::Result<(Vec<String>, Vec<PathBuf>)> {
+        let mut dirs = Vec::new();
+        let ids = match self {
+            Self::Thread(id) => db
                 .get_kernel_thread_binding(id)?
                 .into_iter()
                 .map(|binding| binding.thread_id)
-                .collect()),
+                .collect(),
             Self::Project(id) => {
-                if id.is_empty() {
-                    anyhow::bail!("项目 ID 不能为空");
+                let project = db.find_project(id)?.context("项目不存在或已删除")?;
+                // 只删除宿主管理的运行目录。配置文件和项目源码原地保留。
+                let base = Path::new(&project.path).join(".jkcodingagent");
+                if !base.is_absolute() {
+                    anyhow::bail!("无效的项目路径：{}", project.path);
                 }
-                db.find_project(id)?.context("项目不存在或已删除")?;
-                db.project_session_ids(id)
+                dirs.extend([base.join("browser-profile"), base.join("local_env")]);
+                db.project_session_ids(id)?
             }
+        };
+        for id in &ids {
+            dirs.extend(owned_dirs(root, id).map_err(anyhow::Error::msg)?);
         }
+        for dir in &dirs {
+            ensure_owned(dir)?;
+        }
+        Ok((ids, dirs))
     }
+}
+
+fn ensure_owned(dir: &Path) -> anyhow::Result<()> {
+    if canonicalize_existing_prefix(dir).map_err(anyhow::Error::msg)? != dir {
+        anyhow::bail!("目录被重定向，拒绝清理：{}", dir.display());
+    }
+    Ok(())
 }
 
 /// 只清理应用管理的会话目录，永不删除线程 cwd 或分类共享目录。
@@ -49,16 +66,10 @@ fn owned_dirs(root: &Path, id: &str) -> Result<[PathBuf; 2], String> {
     let root = root
         .canonicalize()
         .map_err(|e| format!("解析应用目录失败：{e}"))?;
-    let dirs = [
+    Ok([
         ChatWorkspace::session_directory(&root, id),
         root.join("chat-images").join(id),
-    ];
-    for dir in &dirs {
-        if canonicalize_existing_prefix(dir)? != *dir {
-            return Err(format!("会话目录被重定向，拒绝清理：{}", dir.display()));
-        }
-    }
-    Ok(dirs)
+    ])
 }
 
 pub(crate) async fn delete(
@@ -70,18 +81,9 @@ pub(crate) async fn delete(
     let db = state.db().clone();
     let root = state.agent_config().root_dir;
     let (target, ids, dirs) = tokio::task::spawn_blocking(move || {
-        let ids = target
-            .bound_thread_ids(&db)
-            .map_err(|e| format!("查询待删除会话失败：{e:#}"))?;
-        let mut dirs = Vec::new();
-        for id in &ids {
-            let [session, images] = owned_dirs(&root, id)?;
-            dirs.push(session);
-            // 项目删除计划已包含全部会话图片目录。
-            if matches!(target, Target::Thread(_)) {
-                dirs.push(images);
-            }
-        }
+        let (ids, dirs) = target
+            .plan(&db, &root)
+            .map_err(|e| format!("准备删除失败：{e:#}"))?;
         Ok::<_, String>((target, ids, dirs))
     })
     .await
@@ -111,22 +113,7 @@ pub(crate) async fn delete(
         .iter()
         .map(|id| state.log_snapshots().block_workspace(id))
         .collect::<Result<Vec<_>, _>>()?;
-    let claims = dirs
-        .iter()
-        .map(|path| Claim {
-            resource: Resource::LocalFilesystem(path.clone()),
-            write: true,
-        })
-        .collect();
-    let (_cancel, rx) = watch::channel(false);
-    let lease = ResourceArbiter::shared()
-        .acquire(
-            claims,
-            rx,
-            tokio::time::Instant::now() + Duration::from_secs(3),
-        )
-        .await
-        .map_err(|e| e.timeout_message())?;
+    let lease = acquire_directories(dirs.clone(), Duration::from_secs(3)).await?;
 
     let mut browser_guards = Vec::with_capacity(ids.len());
     if !ids.is_empty() {
@@ -158,21 +145,15 @@ pub(crate) async fn delete(
     tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         // 即使调用方中途退出，清理任务仍持有全部租约直至事务完成。
         let _guards = (lease, browser_guards);
-        let deleted = match target {
-            Target::Thread(id) => {
-                db.delete_kernel_thread_binding(&id)?;
-                vec![id]
-            }
-            Target::Project(id) => {
-                let plan = db.delete_project(&id, &ids)?;
-                cleanup_project_files(&plan);
-                plan.deleted_session_ids
-            }
-        };
+        match target {
+            Target::Thread(id) => db.delete_kernel_thread_binding(&id)?,
+            Target::Project(id) => db.delete_project(&id, &ids)?,
+        }
         for block in log_blocks {
             block.finish(true);
         }
         for dir in dirs {
+            ensure_owned(&dir)?;
             match std::fs::remove_dir_all(&dir) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -181,7 +162,7 @@ pub(crate) async fn delete(
                 }
             }
         }
-        Ok(deleted)
+        Ok(ids)
     })
     .await
     .map_err(|e| format!("清理本地会话任务失败：{e}"))?
@@ -198,7 +179,10 @@ mod tests {
         let root = TempDirGuard::new("kernel-cleanup-unbound");
         let db = DispatcherDb::new(root.path().join("db.sqlite3")).unwrap();
         let target = Target::Thread("unbound".into());
-        assert!(target.bound_thread_ids(&db).unwrap().is_empty());
+        assert_eq!(
+            target.plan(&db, root.path()).unwrap(),
+            (Vec::new(), Vec::new())
+        );
     }
 
     #[test]
@@ -216,6 +200,36 @@ mod tests {
         assert!(owned_dirs(&app, "").is_err());
     }
 
+    #[test]
+    fn project_plan_reserves_only_runtime_directories() {
+        let dir = TempDirGuard::new("cleanup-project");
+        let root = dir.path().canonicalize().unwrap();
+        let db = DispatcherDb::new(root.join("db.sqlite3")).unwrap();
+        let repo = root.join("project");
+        std::fs::create_dir(&repo).unwrap();
+        let project = crate::project::storage::Project {
+            id: "p".into(),
+            name: "test".into(),
+            path: repo.to_string_lossy().into_owned(),
+            last_opened_at: 0,
+        };
+        db.register_project(&project).unwrap();
+        let target = Target::Project(project.id);
+        let (_, dirs) = target.plan(&db, &root).unwrap();
+        assert_eq!(
+            dirs,
+            [
+                repo.join(".jkcodingagent/browser-profile"),
+                repo.join(".jkcodingagent/local_env")
+            ]
+        );
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&root, repo.join(".jkcodingagent")).unwrap();
+            assert!(target.plan(&db, &root).is_err());
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn cleanup_rejects_redirected_parent_directory() {
@@ -223,6 +237,7 @@ mod tests {
         let shared = root.path().join("chat-workspaces");
         std::fs::create_dir(&shared).unwrap();
         std::os::unix::fs::symlink(&shared, root.path().join("plain-chat-browser")).unwrap();
-        assert!(owned_dirs(root.path(), "session-1").is_err());
+        let [dir, _] = owned_dirs(root.path(), "session-1").unwrap();
+        assert!(ensure_owned(&dir).is_err());
     }
 }

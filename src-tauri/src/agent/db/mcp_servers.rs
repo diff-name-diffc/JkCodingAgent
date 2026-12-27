@@ -4,7 +4,9 @@
 //! `<repo>/.jkcodingagent/mcp.json`（随仓库走）。同名时项目级覆盖全局。
 
 use anyhow::{Context, Result};
-use rusqlite::{params, Transaction};
+use rusqlite::{params, OptionalExtension, Transaction};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::DispatcherDb;
 use crate::mcp::{McpConfig, McpServerConfig};
@@ -23,13 +25,43 @@ pub(crate) fn ensure_mcp_servers_table_tx(tx: &Transaction<'_>) -> Result<()> {
 }
 
 impl DispatcherDb {
+    /// 项目开关按登记 ID 隔离。只存服务名和布尔值，绝不复制服务配置或凭据。
+    pub(crate) fn project_mcp_flags(&self, path: &Path) -> Result<BTreeMap<String, bool>> {
+        let raw: Option<String> = self.conn()?.query_row(
+            "SELECT value_json FROM app_config JOIN projects ON key = 'mcp.enabled.' || projects.id
+             WHERE projects.path = ?1",
+            [path.to_str().context("项目路径不是 UTF-8")?],
+            |row| row.get(0),
+        ).optional()?;
+        match raw {
+            Some(raw) => serde_json::from_str(&raw).context("项目 MCP 开关配置无效"),
+            None => Ok(BTreeMap::new()),
+        }
+    }
+
+    pub(crate) fn set_project_mcp_flag(
+        &self,
+        path: &Path,
+        name: &str,
+        enabled: bool,
+    ) -> Result<()> {
+        let changed = self.conn()?.execute(
+            "INSERT INTO app_config (key, value_json)
+             SELECT 'mcp.enabled.' || id, ?2 FROM projects WHERE path = ?1
+             ON CONFLICT(key) DO UPDATE SET value_json = json_patch(app_config.value_json, excluded.value_json)",
+            params![path.to_str().context("项目路径不是 UTF-8")?, serde_json::json!({(name): enabled}).to_string()],
+        )?;
+        anyhow::ensure!(changed == 1, "项目不存在或已移除");
+        Ok(())
+    }
+
     /// 全局 MCP 配置（与项目级 mcp.json 同构，enabled 落到每个 server 上）。
     pub fn get_global_mcp_config(&self) -> Result<McpConfig> {
         let conn = self.conn()?;
         let mut stmt = conn
             .prepare("SELECT name, enabled, config_json FROM mcp_servers ORDER BY sort_order, name")
             .context("prepare list mcp servers")?;
-        let mut servers = std::collections::BTreeMap::new();
+        let mut servers = BTreeMap::new();
         let rows = stmt
             .query_map([], |row| {
                 Ok((

@@ -23,7 +23,7 @@ const ARCH_KIND_KEY = "archKind";
 export const MAX_SNAPSHOT_SHAPES = 150;
 const MAX_SNAPSHOT_TEXT_CHARS = 60;
 
-export interface SnapshotShapeInput {
+interface SnapshotShapeInput {
   id: string;
   type: string;
   text?: string;

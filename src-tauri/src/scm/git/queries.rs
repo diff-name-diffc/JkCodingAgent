@@ -1,470 +1,250 @@
-//! 只读 Git 查询命令：状态、分支、日志、提交详情、远端计数。
-//!
-//! 本模块只做读取与解析投影，不改变仓库状态；写操作见 `mutations`，
-//! diff 文本读取见 `diffs`，投影 DTO 见 `types`。
-
-use std::collections::HashMap;
-use std::time::Duration;
-
-use anyhow::Context;
-
-use super::exec::{run_git, run_git_with_timeout, validate_git_ref_name};
-use super::types::{
-    GitBranchInfo, GitCommit, GitCommitDetail, GitCommitFile, GitFileChange, GitRemoteCounts,
-};
-use super::GitResult;
-use crate::shared::error::{CommandResult, IntoCommandResult};
+//! Git 输出使用 NUL 分隔，保留文件名中的空格、换行、引号与箭头。
+use super::types::{GitBranchInfo, GitCommit, GitCommitFile, GitFileChange};
+use super::{check_hash, check_ref, Repository};
+use crate::agent::DispatcherState;
+use crate::shared::error::CommandResult;
+use tauri::State;
 
 #[tauri::command]
-pub async fn git_status(project_path: String) -> CommandResult<Vec<GitFileChange>> {
-    git_status_impl(project_path.clone())
-        .await
-        .with_context(|| format!("读取 Git 状态失败（{}）", project_path))
-        .into_command_result()
+pub async fn git_status(
+    state: State<'_, DispatcherState>,
+    project_path: String,
+) -> CommandResult<Vec<GitFileChange>> {
+    let repo = Repository::open(&state, &project_path).await?;
+    status(&repo).await
 }
 
-async fn git_status_impl(project_path: String) -> GitResult<Vec<GitFileChange>> {
-    let args = vec![
-        "-c".to_string(),
-        "core.quotePath=false".to_string(),
-        "status".to_string(),
-        "--porcelain=v1".to_string(),
-    ];
-    let output = run_git_with_timeout(project_path, args, Duration::from_secs(5)).await?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+pub(super) async fn status(repo: &Repository) -> CommandResult<Vec<GitFileChange>> {
+    let raw = repo
+        .text(&["status", "--porcelain=v1", "--untracked-files=all", "-z"])
+        .await?;
+    let mut fields = raw.split_terminator('\0');
     let mut changes = Vec::new();
-
-    for line in stdout.lines() {
-        let Some((x, y, origin_path, display_path)) = parse_porcelain_fields(line) else {
-            continue;
-        };
-
-        if x == "?" && y == "?" {
-            changes.push(GitFileChange {
-                path: display_path,
-                status: "?".to_string(),
-                staged: false,
-                origin_path: None,
-            });
+    while let Some(entry) = fields.next() {
+        let xy = entry
+            .get(..2)
+            .filter(|s| s.is_ascii())
+            .ok_or("无效的 Git 状态列")?;
+        let path = entry
+            .get(3..)
+            .filter(|s| !s.is_empty())
+            .ok_or("Git 状态缺少文件名")?;
+        let origin = if xy.contains(['R', 'C']) {
+            Some(fields.next().ok_or("重命名缺少原路径")?)
         } else {
-            if x != " " && x != "?" {
-                changes.push(GitFileChange {
-                    path: display_path.clone(),
-                    status: x.to_string(),
-                    staged: true,
-                    origin_path: origin_path.clone(),
-                });
+            None
+        };
+        for (i, code) in xy.chars().enumerate() {
+            if code == ' ' || (code == '?' && i == 0) {
+                continue;
             }
-            if y != " " && y != "?" {
-                changes.push(GitFileChange {
-                    path: display_path,
-                    status: y.to_string(),
-                    staged: false,
-                    origin_path,
-                });
-            }
+            changes.push(GitFileChange {
+                path: path.into(),
+                status: code.to_string(),
+                staged: i == 0,
+                origin_path: origin.map(str::to_string),
+            });
         }
     }
     Ok(changes)
 }
 
-/// porcelain v1 单行解析：返回 (暂存列, 工作区列, 重命名原路径, 现路径)。
-/// 状态列与分隔空格均为 ASCII，字节切片不会落在多字节字符中间。
-fn parse_porcelain_fields(line: &str) -> Option<(&str, &str, Option<String>, String)> {
-    if line.len() < 3 {
-        return None;
-    }
-    let x = &line[0..1];
-    let y = &line[1..2];
-    let raw_path = &line[3..];
-    let (origin_path, display_path) = match raw_path.split_once(" -> ") {
-        Some((origin, next)) => (Some(origin.to_string()), next.to_string()),
-        None => (None, raw_path.to_string()),
-    };
-    Some((x, y, origin_path, display_path))
-}
-
 #[tauri::command]
-pub async fn git_list_branches(project_path: String) -> CommandResult<Vec<GitBranchInfo>> {
-    git_list_branches_impl(project_path.clone())
-        .await
-        .with_context(|| format!("读取 Git 分支失败（{}）", project_path))
-        .into_command_result()
+pub async fn git_list_branches(
+    state: State<'_, DispatcherState>,
+    project_path: String,
+) -> CommandResult<Vec<GitBranchInfo>> {
+    let repo = Repository::open(&state, &project_path).await?;
+    branches(&repo).await
 }
 
-async fn git_list_branches_impl(project_path: String) -> GitResult<Vec<GitBranchInfo>> {
-    let output = run_git(&project_path, &["branch", "-a"]).await?;
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let mut branches = Vec::new();
-    for line in stdout.lines() {
-        if line.len() < 2 {
+pub(super) async fn branches(repo: &Repository) -> CommandResult<Vec<GitBranchInfo>> {
+    // 每个本地分支都与自己的跟踪分支比较。符号引用（例如 origin/HEAD）不列为分支。
+    let raw = repo
+        .text(&[
+            "for-each-ref",
+            "--format=%(HEAD)%00%(refname)%00%(symref)%00%(upstream:track,nobracket)",
+            "refs/heads",
+            "refs/remotes",
+        ])
+        .await?;
+    let mut result = Vec::new();
+    for line in raw.lines() {
+        let mut fields = line.split('\0');
+        let current = fields.next() == Some("*");
+        let reference = fields.next().ok_or("Git 缺少分支名称")?;
+        if !fields.next().ok_or("Git 缺少符号引用列")?.is_empty() {
             continue;
         }
-        let current = line.starts_with("* ");
-        let raw = line[2..].trim();
-        // Skip HEAD pointer lines like "remotes/origin/HEAD -> origin/main"
-        if raw.contains(" -> ") {
-            continue;
-        }
-        if let Some(without_remotes) = raw.strip_prefix("remotes/") {
-            // "origin/main" -> remote = "origin", name = "origin/main"
-            let name = without_remotes.to_string();
-            let remote = name.split('/').next().map(|s| s.to_string());
-            branches.push(GitBranchInfo {
+        let (name, remote) = if let Some(name) = reference.strip_prefix("refs/remotes/") {
+            (
                 name,
-                current,
-                remote,
-            });
-        } else if !raw.is_empty() {
-            branches.push(GitBranchInfo {
-                name: raw.to_string(),
-                current,
-                remote: None,
-            });
+                Some(name.split_once('/').ok_or("Git 远端名称缺失")?.0.to_owned()),
+            )
+        } else {
+            (
+                reference
+                    .strip_prefix("refs/heads/")
+                    .ok_or("无效的 Git 分支引用")?,
+                None,
+            )
+        };
+        let mut item = GitBranchInfo {
+            name: name.to_owned(),
+            current,
+            remote,
+            ahead: 0,
+            behind: 0,
+        };
+        for token in fields.next().ok_or("缺少 Git 跟踪状态")?.split(", ") {
+            match token {
+                "" | "gone" => {}
+                _ if token.starts_with("ahead ") => {
+                    item.ahead = token[6..].parse().map_err(|_| "无效的领先提交数")?
+                }
+                _ if token.starts_with("behind ") => {
+                    item.behind = token[7..].parse().map_err(|_| "无效的落后提交数")?
+                }
+                _ => return Err(format!("无效的 Git 跟踪状态：{token}")),
+            }
         }
+        result.push(item);
     }
-    Ok(branches)
+    Ok(result)
 }
 
 #[tauri::command]
 pub async fn git_log(
+    state: State<'_, DispatcherState>,
     project_path: String,
     limit: u32,
-    search: Option<String>,
+    search: String,
     branch: Option<String>,
-    skip: Option<u32>,
+    skip: u32,
 ) -> CommandResult<Vec<GitCommit>> {
-    git_log_impl(
-        project_path.clone(),
-        limit,
-        search.clone(),
-        branch.clone(),
-        skip,
-    )
-    .await
-    .with_context(|| format!("读取 Git 日志失败（{}）", project_path))
-    .into_command_result()
+    let repo = Repository::open(&state, &project_path).await?;
+    log(&repo, limit, skip, branch.as_deref(), &search).await
 }
 
-/// 构建 `git log` 的分页数值参数（`-n <limit>` + 可选 `--skip <n>`）。
-/// 抽为纯函数供单测：skip 为 None 或 0 时不产生 `--skip`（首页语义）。
-fn git_log_paging_args(limit: u32, skip: Option<u32>) -> Vec<String> {
-    let mut args: Vec<String> = vec!["-n".into(), limit.to_string()];
-    if let Some(s) = skip {
-        if s > 0 {
-            args.push("--skip".into());
-            args.push(s.to_string());
-        }
-    }
-    args
-}
-
-async fn git_log_impl(
-    project_path: String,
+pub(super) async fn log(
+    repo: &Repository,
     limit: u32,
-    search: Option<String>,
-    branch: Option<String>,
-    skip: Option<u32>,
-) -> GitResult<Vec<GitCommit>> {
-    let format = "COMMIT:%H%nSHORT:%h%nAUTHOR:%an%nDATE:%ar%nSUBJECT:%s%nREFS:%D%nEND_RECORD";
-    let mut args: Vec<String> = vec!["log".into(), format!("--format={}", format)];
-    args.extend(git_log_paging_args(limit, skip));
-    if let Some(ref s) = search {
-        if !s.is_empty() {
-            args.push("--grep".into());
-            args.push(s.clone());
-        }
+    skip: u32,
+    branch: Option<&str>,
+    search: &str,
+) -> CommandResult<Vec<GitCommit>> {
+    if !(1..=100).contains(&limit) {
+        return Err("每页提交数量应在 1 到 100 之间".into());
     }
-    if let Some(ref b) = branch {
-        if !b.is_empty() {
-            validate_git_ref_name(b)?;
-            args.push(b.clone());
-        }
+    let limit = limit.to_string();
+    let skip = skip.to_string();
+    let mut args = vec![
+        "log",
+        "-z",
+        "--format=%H%x00%h%x00%an%x00%aI%x00%s%x00%D",
+        "-n",
+        &limit,
+        "--skip",
+        &skip,
+    ];
+    if !search.is_empty() {
+        args.extend(["-i", "--fixed-strings", "--grep", search]);
     }
-
-    let output = run_git_with_timeout(project_path, args, Duration::from_secs(10)).await?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if let Some(name) = branch {
+        check_ref(name)?;
+        args.push(name);
+    }
+    args.push("--");
+    let raw = match repo.text(&args).await {
+        Err(error) if branch.is_none() && error.contains("does not have any commits yet") => {
+            return Ok(Vec::new())
+        }
+        result => result?,
+    };
+    let mut fields = raw.split_terminator('\0');
     let mut commits = Vec::new();
-    let mut hash = String::new();
-    let mut short_hash = String::new();
-    let mut author = String::new();
-    let mut date = String::new();
-    let mut message = String::new();
-    let mut refs: Vec<String> = Vec::new();
-
-    for line in stdout.lines() {
-        if let Some(v) = line.strip_prefix("COMMIT:") {
-            hash = v.to_string();
-        } else if let Some(v) = line.strip_prefix("SHORT:") {
-            short_hash = v.to_string();
-        } else if let Some(v) = line.strip_prefix("AUTHOR:") {
-            author = v.to_string();
-        } else if let Some(v) = line.strip_prefix("DATE:") {
-            date = v.to_string();
-        } else if let Some(v) = line.strip_prefix("SUBJECT:") {
-            message = v.to_string();
-        } else if let Some(v) = line.strip_prefix("REFS:") {
-            refs = v
+    while let Some(hash) = fields.next() {
+        let mut next = || fields.next().ok_or("Git 提交记录不完整");
+        commits.push(GitCommit {
+            hash: hash.to_owned(),
+            short_hash: next()?.into(),
+            author: next()?.into(),
+            date: next()?.into(),
+            message: next()?.into(),
+            refs: next()?
                 .split(", ")
                 .filter(|s| !s.is_empty())
-                .map(|s| s.trim().to_string())
-                .collect();
-        } else if line == "END_RECORD" && !hash.is_empty() {
-            commits.push(GitCommit {
-                hash: hash.clone(),
-                short_hash: short_hash.clone(),
-                author: author.clone(),
-                date: date.clone(),
-                message: message.clone(),
-                refs: refs.clone(),
-            });
-            hash.clear();
-            short_hash.clear();
-            author.clear();
-            date.clear();
-            message.clear();
-            refs.clear();
-        }
+                .map(str::to_string)
+                .collect(),
+        });
     }
     Ok(commits)
 }
 
 #[tauri::command]
-pub async fn git_commit_detail(
+pub async fn git_commit_files(
+    state: State<'_, DispatcherState>,
     project_path: String,
     commit_hash: String,
-) -> CommandResult<GitCommitDetail> {
-    git_commit_detail_impl(project_path.clone(), commit_hash.clone())
-        .await
-        .with_context(|| format!("读取 Git 提交详情失败（{}: {}）", project_path, commit_hash))
-        .into_command_result()
+) -> CommandResult<Vec<GitCommitFile>> {
+    let repo = Repository::open(&state, &project_path).await?;
+    files(&repo, &commit_hash).await
 }
 
-async fn git_commit_detail_impl(
-    project_path: String,
-    commit_hash: String,
-) -> GitResult<GitCommitDetail> {
-    // Run all 3 git commands in parallel instead of sequentially
-    let info_args: Vec<&str> = vec![
-        "show",
-        "--no-patch",
-        "--format=HASH:%H%nSHORT:%h%nAUTHOR:%an%nDATE:%ar%nSUBJECT:%s",
-        &commit_hash,
-    ];
-    let ns_args: Vec<&str> = vec![
-        "diff-tree",
-        "--no-commit-id",
-        "-r",
-        "--name-status",
-        &commit_hash,
-    ];
-    let num_args: Vec<&str> = vec![
-        "diff-tree",
-        "--no-commit-id",
-        "-r",
-        "--numstat",
-        &commit_hash,
-    ];
-    let (info_out, ns_out, num_out) = tokio::try_join!(
-        run_git(&project_path, &info_args),
-        run_git(&project_path, &ns_args),
-        run_git(&project_path, &num_args),
-    )?;
-
-    let info_str = String::from_utf8_lossy(&info_out.stdout);
-    let mut hash = String::new();
-    let mut short_hash = String::new();
-    let mut author = String::new();
-    let mut date = String::new();
-    let mut message = String::new();
-    for line in info_str.lines() {
-        if let Some(v) = line.strip_prefix("HASH:") {
-            hash = v.to_string();
-        } else if let Some(v) = line.strip_prefix("SHORT:") {
-            short_hash = v.to_string();
-        } else if let Some(v) = line.strip_prefix("AUTHOR:") {
-            author = v.to_string();
-        } else if let Some(v) = line.strip_prefix("DATE:") {
-            date = v.to_string();
-        } else if let Some(v) = line.strip_prefix("SUBJECT:") {
-            message = v.to_string();
-        }
-    }
-
-    let mut file_statuses: HashMap<String, String> = HashMap::new();
-    for line in String::from_utf8_lossy(&ns_out.stdout).lines() {
-        let parts: Vec<&str> = line.splitn(3, '\t').collect();
-        match parts.as_slice() {
-            [st, path] => {
-                file_statuses.insert(
-                    path.to_string(),
-                    if st.starts_with('R') {
-                        "R".to_string()
-                    } else {
-                        st.to_string()
-                    },
-                );
-            }
-            [st, _old, new_path] => {
-                file_statuses.insert(
-                    new_path.to_string(),
-                    if st.starts_with('R') {
-                        "R".to_string()
-                    } else {
-                        st.to_string()
-                    },
-                );
-            }
-            _ => {}
-        }
-    }
-
+pub(super) async fn files(repo: &Repository, hash: &str) -> CommandResult<Vec<GitCommitFile>> {
+    check_hash(hash)?;
+    // Git 先输出 raw 状态，再按相同顺序输出 numstat，重命名包含两段路径。
+    let raw = repo
+        .text(&[
+            "show",
+            "--format=",
+            "--first-parent",
+            "--raw",
+            "--numstat",
+            "-z",
+            "-M",
+            hash,
+            "--",
+        ])
+        .await?;
+    let mut fields = raw.split_terminator('\0').peekable();
     let mut files = Vec::new();
-    let mut total_additions = 0i32;
-    let mut total_deletions = 0i32;
-
-    for line in String::from_utf8_lossy(&num_out.stdout).lines() {
-        if line.is_empty() {
-            continue;
+    while fields.peek().is_some_and(|entry| entry.starts_with(':')) {
+        let status = fields
+            .next()
+            .and_then(|s| s.split_whitespace().last())
+            .and_then(|s| s.chars().next())
+            .ok_or("Git 文件状态缺失")?;
+        if matches!(status, 'R' | 'C') {
+            fields.next().ok_or("Git 重命名原路径缺失")?;
         }
-        let parts: Vec<&str> = line.splitn(3, '\t').collect();
-        if parts.len() == 3 {
-            let additions: i32 = parts[0].parse().unwrap_or(0);
-            let deletions: i32 = parts[1].parse().unwrap_or(0);
-            let path = parts[2].to_string();
-            total_additions += additions;
-            total_deletions += deletions;
-            let status = file_statuses
-                .get(&path)
-                .cloned()
-                .unwrap_or_else(|| "M".to_string());
-            files.push(GitCommitFile {
-                path,
-                status,
-                additions,
-                deletions,
-            });
+        let path = fields.next().ok_or("Git 文件路径缺失")?;
+        files.push(GitCommitFile {
+            path: path.to_owned(),
+            status: status.to_string(),
+            additions: 0,
+            deletions: 0,
+        });
+    }
+    for file in &mut files {
+        let mut stats = fields.next().ok_or("提交缺少行数统计")?.splitn(3, '\t');
+        let mut count = || match stats.next() {
+            Some("-") => Ok(0), // 二进制文件没有行数。
+            Some(n) => n.parse::<i32>().map_err(|_| "提交行数无效"),
+            None => Err("提交缺少行数"),
+        };
+        file.additions = count()?;
+        file.deletions = count()?;
+        let path = match stats.next() {
+            Some("") => fields.nth(1),
+            other => other,
+        };
+        if path != Some(&file.path) {
+            return Err("提交中的文件状态与行数统计不匹配".into());
         }
     }
-
-    Ok(GitCommitDetail {
-        hash,
-        short_hash,
-        author,
-        date,
-        message,
-        files,
-        total_additions,
-        total_deletions,
-    })
-}
-
-#[tauri::command]
-pub async fn git_remote_counts(
-    project_path: String,
-    branch: Option<String>,
-) -> CommandResult<GitRemoteCounts> {
-    git_remote_counts_impl(project_path.clone(), branch.clone())
-        .await
-        .with_context(|| format!("读取 Git 远端计数失败（{}）", project_path))
-        .into_command_result()
-}
-
-async fn git_remote_counts_impl(
-    project_path: String,
-    branch: Option<String>,
-) -> GitResult<GitRemoteCounts> {
-    let branch = if let Some(b) = branch.filter(|s| !s.is_empty()) {
-        b
-    } else {
-        let branch_out = run_git(&project_path, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
-        String::from_utf8_lossy(&branch_out.stdout)
-            .trim()
-            .to_string()
-    };
-
-    let rev_str = format!("{}...@{{u}}", branch);
-    let rev_out = run_git(
-        &project_path,
-        &["rev-list", "--count", "--left-right", &rev_str],
-    )
-    .await;
-
-    let (ahead, behind) = match rev_out {
-        Ok(o) if o.status.success() => {
-            let s = String::from_utf8_lossy(&o.stdout);
-            let trimmed = s.trim();
-            let parts: Vec<&str> = trimmed.split_whitespace().collect();
-            if parts.len() == 2 {
-                (parts[0].parse().unwrap_or(0), parts[1].parse().unwrap_or(0))
-            } else {
-                (0, 0)
-            }
-        }
-        _ => (0, 0),
-    };
-
-    Ok(GitRemoteCounts {
-        ahead,
-        behind,
-        branch,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{git_log_paging_args, parse_porcelain_fields};
-
-    #[test]
-    fn parses_plain_status_line() {
-        let (x, y, origin, path) = parse_porcelain_fields("M  src/a.ts").expect("valid line");
-        assert_eq!((x, y), ("M", " "));
-        assert_eq!(origin, None);
-        assert_eq!(path, "src/a.ts");
+    if fields.next().is_some() {
+        return Err("提交包含多余的行数统计".into());
     }
-
-    #[test]
-    fn keeps_rename_origin_path() {
-        let (x, y, origin, path) =
-            parse_porcelain_fields("R  old-name.ts -> new-name.ts").expect("valid line");
-        assert_eq!((x, y), ("R", " "));
-        assert_eq!(origin.as_deref(), Some("old-name.ts"));
-        assert_eq!(path, "new-name.ts");
-    }
-
-    #[test]
-    fn parses_untracked_and_worktree_columns() {
-        let (x, y, origin, path) = parse_porcelain_fields("?? draft.txt").expect("valid line");
-        assert_eq!((x, y), ("?", "?"));
-        assert_eq!(origin, None);
-        assert_eq!(path, "draft.txt");
-
-        let (x, y, _, path) = parse_porcelain_fields(" M b.ts").expect("valid line");
-        assert_eq!((x, y), (" ", "M"));
-        assert_eq!(path, "b.ts");
-    }
-
-    #[test]
-    fn skips_short_and_empty_lines() {
-        assert!(parse_porcelain_fields("").is_none());
-        assert!(parse_porcelain_fields("M").is_none());
-    }
-
-    #[test]
-    fn paging_args_omit_skip_on_first_page() {
-        // skip 为 None：仅 -n limit（首页）。
-        assert_eq!(git_log_paging_args(50, None), vec!["-n", "50"]);
-        // skip 为 0：等同首页，不产生 --skip。
-        assert_eq!(git_log_paging_args(50, Some(0)), vec!["-n", "50"]);
-    }
-
-    #[test]
-    fn paging_args_emit_skip_for_later_pages() {
-        assert_eq!(
-            git_log_paging_args(50, Some(100)),
-            vec!["-n", "50", "--skip", "100"]
-        );
-    }
+    Ok(files)
 }

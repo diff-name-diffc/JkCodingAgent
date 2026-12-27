@@ -23,16 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost chat-image: http://chat-image.localhost data: blob:; font-src 'self' data:;",
-      "assetProtocol": {
-        "enable": true,
-        "scope": {
-          "requireLiteralLeadingDot": false,
-          "allow": [
-            "$HOME/.jkcodingagent/chat-images/**"
-          ]
-        }
-      }
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' chat-image: http://chat-image.localhost data: blob:; font-src 'self' data:;"
     }
   },
   "bundle": {

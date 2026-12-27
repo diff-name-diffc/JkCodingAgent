@@ -1,10 +1,10 @@
 //! 按需工具面控制策略（对应内核 `McpServer` 的 `enabled_tools` / `disabled_tools`）。
 //!
-//! 运行期 `AllowlistHook` 与 `SubmitTurn` 的工具过滤快照共用 `allows` 判定。
+//! 运行时授权 与 `SubmitTurn` 的工具过滤快照共用 `allows` 判定。
 
 use std::collections::BTreeSet;
 
-use super::{business_tool_catalog, BusinessToolSpec, ToolGroup};
+use super::{business_tool_catalog, ToolDispatcher, ToolGroup};
 
 /// 与设置页共用的保留值。历史空列表表示默认全量，显式清空不能重新开放工具。
 pub(crate) const BUSINESS_TOOLS_OFF: &str = "@business:none";
@@ -46,11 +46,7 @@ impl ToolSurfacePolicy {
         Some(Self::from_tools(
             names
                 .iter()
-                .filter(|name| {
-                    business_tool_catalog()
-                        .iter()
-                        .any(|spec| spec.name == name.as_str())
-                })
+                .filter(|name| ToolDispatcher::shared().spec(name).is_some())
                 .cloned(),
         ))
     }
@@ -79,10 +75,10 @@ impl ToolSurfacePolicy {
         self.enabled_groups.contains(&group)
     }
 
-    pub fn to_mcp_filter(&self, catalog: &[BusinessToolSpec]) -> McpTurnToolFilter {
+    pub fn to_mcp_filter(&self) -> McpTurnToolFilter {
         let mut enabled_tools = Vec::new();
         let mut disabled_tools = Vec::new();
-        for spec in catalog {
+        for spec in business_tool_catalog() {
             if self.allows(spec.group, spec.name) {
                 enabled_tools.push(spec.name.to_string());
             } else {

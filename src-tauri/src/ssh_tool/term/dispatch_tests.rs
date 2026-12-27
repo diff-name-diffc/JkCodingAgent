@@ -17,6 +17,7 @@ fn deps(fx: &Fixture, dir: &TempDirGuard, workspace_id: &str) -> Arc<BusinessToo
         log_snapshots: crate::agent::log_snapshot::LogSnapshotManager::new(),
         term_registry: fx.registry.clone(),
         tool_timeouts: Default::default(),
+        image_model: None,
         app_handle: None,
     })
 }

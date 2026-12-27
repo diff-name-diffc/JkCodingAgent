@@ -16,7 +16,7 @@ const DropdownMenuContent = React.forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        "z-popover min-w-44 overflow-hidden rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md animate-fade-in",
+        "z-popover min-w-44 overflow-hidden rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md motion-safe:animate-fade-in",
         className,
       )}
       {...props}
@@ -26,7 +26,7 @@ const DropdownMenuContent = React.forwardRef<
 DropdownMenuContent.displayName = DropdownMenuPrimitive.Content.displayName;
 
 const dropdownItemClass =
-  "relative flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-1.5 text-xs leading-5 outline-none transition-colors focus:bg-muted focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-3.5 [&_svg]:shrink-0";
+  "relative flex cursor-pointer select-none pointer-coarse:min-h-control-touch items-center gap-2 rounded-md px-2.5 py-1.5 text-xs leading-5 outline-none motion-safe:transition-colors focus:bg-muted focus:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-3.5 [&_svg]:shrink-0";
 
 const DropdownMenuItem = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Item>,

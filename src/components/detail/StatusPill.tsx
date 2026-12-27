@@ -21,7 +21,7 @@ const TONE_VARIANT: Record<StatusTone, NonNullable<BadgeProps["variant"]>> = {
   pending: "outline",
 };
 
-export interface StatusPillProps {
+interface StatusPillProps {
   domain: StatusDomain;
   status: string;
   label?: string;
@@ -35,7 +35,11 @@ export function StatusPill({ domain, status, label, className }: StatusPillProps
     <Badge variant={TONE_VARIANT[meta.tone]} className={cn("font-normal", className)}>
       <Icon
         strokeWidth={2.2}
-        className={meta.tone === "running" ? "animate-spin motion-reduce:animate-none" : undefined}
+        className={
+          meta.tone === "running"
+            ? "motion-safe:animate-spin motion-reduce:animate-none"
+            : undefined
+        }
         aria-hidden="true"
       />
       {label ?? meta.label}

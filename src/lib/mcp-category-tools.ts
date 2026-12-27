@@ -16,18 +16,20 @@ export function extractMcpToolNames(allowedTools: readonly string[]): Set<string
   return new Set(allowedTools.filter(isMcpToolName));
 }
 
-/**
- * 按已配置的工具名裁剪 MCP 状态：只保留至少含一个已配置工具的服务器，
- * 服务器内只保留已配置的工具，并重算计数与总体健康度。
- * 供聊天页把全局状态收敛成「当前分类视图」，使指示器与弹层只反映
- * 该分类显式配置的 MCP 工具。
- *
- * 输入为空、名单为空或裁剪后无任何服务器/工具时返回 null。
- */
+export function missingMcpTools(servers: McpStatus["servers"], selected: Set<string>): string[] {
+  const missing = new Set(selected);
+  for (const server of servers) {
+    if (!server.enabled || server.state !== "healthy") continue;
+    for (const tool of server.tools) missing.delete(tool.exposedName);
+  }
+  return [...missing];
+}
+
+/** 只展示当前分类选中的工具。服务器下线或移除工具后仍要指出未满足的配置。 */
 export function trimMcpStatusToTools(
   status: McpStatus | null,
   names: Set<string>,
-): McpStatus | null {
+): (McpStatus & { unavailable: string[] }) | null {
   if (!status || names.size === 0) return null;
 
   const servers = status.servers
@@ -37,16 +39,20 @@ export function trimMcpStatusToTools(
     }))
     .filter((server) => server.tools.length > 0)
     .map((server) => ({ ...server, toolCount: server.tools.length }));
-  if (servers.length === 0) return null;
+  const unavailable = missingMcpTools(servers, names);
 
   const enabledServerCount = servers.filter((server) => server.enabled).length;
   const healthyServerCount = servers.filter((server) => server.state === "healthy").length;
-  const aggregate: McpAggregateStatus =
-    healthyServerCount === servers.length ? "healthy" : "degraded";
+  const aggregate: McpAggregateStatus = status.configError
+    ? "invalid_config"
+    : unavailable.length
+      ? "degraded"
+      : "healthy";
 
   return {
     ...status,
     aggregate,
+    unavailable,
     serverCount: servers.length,
     enabledServerCount,
     healthyServerCount,

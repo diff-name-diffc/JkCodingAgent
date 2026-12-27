@@ -45,16 +45,14 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
             description: "列出当前全局配置中可用的 SSH 服务器清单（不含凭据）。",
             input_schema: json!({ "type": "object", "properties": {} }),
         },
-        |ctx| {
-            Box::pin(async move {
-                let servers = ctx
-                    .deps
-                    .ssh_manager
-                    .list_servers_async()
-                    .await
-                    .map_err(|e| ToolError::new(format!("错误：{e}")))?;
-                ToolOutput::json_pretty(&servers)
-            })
+        |ctx| async move {
+            let servers = ctx
+                .deps
+                .ssh_manager
+                .list_servers_async()
+                .await
+                .map_err(|e| ToolError::new(format!("错误：{e}")))?;
+            ToolOutput::json_pretty(&servers)
         },
     );
 
@@ -75,8 +73,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["server_id", "command"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
+        |ctx| async move {
                 let server_id = string_arg(&ctx.args, "server_id")
                     .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
                 let command = string_arg(&ctx.args, "command")
@@ -104,7 +101,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .await
                     .map_err(map_ssh_failure)?;
                 ToolOutput::json_pretty(&output)
-            })
         },
     );
 
@@ -124,8 +120,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["server_id"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
+        |ctx| async move {
                 let server_id = string_arg(&ctx.args, "server_id")
                     .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
                 let elevate = boolish_arg(&ctx.args, "sudo").unwrap_or(false);
@@ -179,7 +174,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .await
                     .map_err(map_ssh_failure)?;
                 ToolOutput::json_pretty(&output)
-            })
         },
     );
 
@@ -201,10 +195,8 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["ssh_profile", "source", "destination"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                crate::agent::tools_core::sync_tool::run(&ctx.deps, &ctx.args).await
-            })
+        |ctx| async move {
+                crate::agent::tools_core::sync_tool::run(&ctx.deps, ctx.args).await
         },
     );
 
@@ -219,18 +211,15 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["server_id"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                let server_id = string_arg(&ctx.args, "server_id")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
-                let memo = tokio::task::spawn_blocking(move || {
-                    crate::ssh_tool::memo::read_memo(&server_id)
-                })
-                .await
-                .map_err(|e| ToolError::new(format!("错误：读取备忘录任务失败：{e}")))?
-                .map_err(|e| ToolError::new(format!("错误：{e}")))?;
-                ToolOutput::json_pretty(&memo)
-            })
+        |ctx| async move {
+            let server_id = string_arg(&ctx.args, "server_id")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
+            let memo =
+                tokio::task::spawn_blocking(move || crate::ssh_tool::memo::read_memo(&server_id))
+                    .await
+                    .map_err(|e| ToolError::new(format!("错误：读取备忘录任务失败：{e}")))?
+                    .map_err(|e| ToolError::new(format!("错误：{e}")))?;
+            ToolOutput::json_pretty(&memo)
         },
     );
 
@@ -248,20 +237,18 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["server_id", "content"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                let server_id = string_arg(&ctx.args, "server_id")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
-                let content = string_arg(&ctx.args, "content")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 content"))?;
-                let saved = tokio::task::spawn_blocking(move || {
-                    crate::ssh_tool::memo::save_memo_full(&server_id, &content)
-                })
-                .await
-                .map_err(|e| ToolError::new(format!("错误：写入备忘录任务失败：{e}")))?
-                .map_err(|e| ToolError::new(format!("错误：{e}")))?;
-                ToolOutput::json_pretty(&saved)
+        |ctx| async move {
+            let server_id = string_arg(&ctx.args, "server_id")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
+            let content = string_arg(&ctx.args, "content")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 content"))?;
+            let saved = tokio::task::spawn_blocking(move || {
+                crate::ssh_tool::memo::save_memo_full(&server_id, &content)
             })
+            .await
+            .map_err(|e| ToolError::new(format!("错误：写入备忘录任务失败：{e}")))?
+            .map_err(|e| ToolError::new(format!("错误：{e}")))?;
+            ToolOutput::json_pretty(&saved)
         },
     );
 
@@ -280,26 +267,24 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["server_id", "title", "body"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                let server_id = string_arg(&ctx.args, "server_id")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
-                let title = string_arg(&ctx.args, "title")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 title"))?;
-                let body = string_arg(&ctx.args, "body")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 body"))?;
-                let result = tokio::task::spawn_blocking(move || {
-                    crate::ssh_tool::memo::upsert_section(&server_id, &title, &body)
-                })
-                .await
-                .map_err(|e| ToolError::new(format!("错误：更新备忘录章节任务失败：{e}")))?
-                .map_err(|e| ToolError::new(format!("错误：{e}")))?;
-                ToolOutput::json_pretty(&json!({
-                    "replaced": result.replaced,
-                    "total_chars": result.total_chars,
-                    "sections": result.sections,
-                }))
+        |ctx| async move {
+            let server_id = string_arg(&ctx.args, "server_id")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
+            let title = string_arg(&ctx.args, "title")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 title"))?;
+            let body = string_arg(&ctx.args, "body")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 body"))?;
+            let result = tokio::task::spawn_blocking(move || {
+                crate::ssh_tool::memo::upsert_section(&server_id, &title, &body)
             })
+            .await
+            .map_err(|e| ToolError::new(format!("错误：更新备忘录章节任务失败：{e}")))?
+            .map_err(|e| ToolError::new(format!("错误：{e}")))?;
+            ToolOutput::json_pretty(&json!({
+                "replaced": result.replaced,
+                "total_chars": result.total_chars,
+                "sections": result.sections,
+            }))
         },
     );
 
@@ -319,30 +304,26 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["server_id", "title", "old_text", "new_text"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                let server_id = string_arg(&ctx.args, "server_id")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
-                let title = string_arg(&ctx.args, "title")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 title"))?;
-                let old_text = string_arg(&ctx.args, "old_text")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 old_text"))?;
-                let new_text = string_arg(&ctx.args, "new_text")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 new_text"))?;
-                let result = tokio::task::spawn_blocking(move || {
-                    crate::ssh_tool::memo::replace_in_section(
-                        &server_id, &title, &old_text, &new_text,
-                    )
-                })
-                .await
-                .map_err(|e| ToolError::new(format!("错误：替换备忘录内容任务失败：{e}")))?
-                .map_err(|e| ToolError::new(format!("错误：{e}")))?;
-                ToolOutput::json_pretty(&json!({
-                    "replaced": result.replaced,
-                    "total_chars": result.total_chars,
-                    "sections": result.sections,
-                }))
+        |ctx| async move {
+            let server_id = string_arg(&ctx.args, "server_id")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
+            let title = string_arg(&ctx.args, "title")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 title"))?;
+            let old_text = string_arg(&ctx.args, "old_text")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 old_text"))?;
+            let new_text = string_arg(&ctx.args, "new_text")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 new_text"))?;
+            let result = tokio::task::spawn_blocking(move || {
+                crate::ssh_tool::memo::replace_in_section(&server_id, &title, &old_text, &new_text)
             })
+            .await
+            .map_err(|e| ToolError::new(format!("错误：替换备忘录内容任务失败：{e}")))?
+            .map_err(|e| ToolError::new(format!("错误：{e}")))?;
+            ToolOutput::json_pretty(&json!({
+                "replaced": result.replaced,
+                "total_chars": result.total_chars,
+                "sections": result.sections,
+            }))
         },
     );
 
@@ -360,20 +341,18 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["server_id", "title"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                let server_id = string_arg(&ctx.args, "server_id")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
-                let title = string_arg(&ctx.args, "title")
-                    .ok_or_else(|| ToolError::new("错误：缺少必填参数 title"))?;
-                let removed = tokio::task::spawn_blocking(move || {
-                    crate::ssh_tool::memo::remove_section(&server_id, &title)
-                })
-                .await
-                .map_err(|e| ToolError::new(format!("错误：删除备忘录章节任务失败：{e}")))?
-                .map_err(|e| ToolError::new(format!("错误：{e}")))?;
-                ToolOutput::json_pretty(&json!({ "removed": removed }))
+        |ctx| async move {
+            let server_id = string_arg(&ctx.args, "server_id")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 server_id"))?;
+            let title = string_arg(&ctx.args, "title")
+                .ok_or_else(|| ToolError::new("错误：缺少必填参数 title"))?;
+            let removed = tokio::task::spawn_blocking(move || {
+                crate::ssh_tool::memo::remove_section(&server_id, &title)
             })
+            .await
+            .map_err(|e| ToolError::new(format!("错误：删除备忘录章节任务失败：{e}")))?
+            .map_err(|e| ToolError::new(format!("错误：{e}")))?;
+            ToolOutput::json_pretty(&json!({ "removed": removed }))
         },
     );
 }

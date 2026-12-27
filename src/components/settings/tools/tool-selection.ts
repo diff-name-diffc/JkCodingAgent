@@ -4,7 +4,7 @@ import { isMcpToolName } from "../../../lib/mcp-category-tools";
 // 与 Rust ToolSurfacePolicy::for_selection 同源。历史空数组和仅含下线工具的记录表示默认全量。
 export const BUSINESS_TOOLS_OFF = "@business:none";
 
-export const TOOL_GROUPS = {
+const TOOL_GROUPS = {
   ssh: { title: "SSH 运维", hint: "服务器、远程命令、目录同步与备忘录" },
   ssh_term: { title: "交互终端", hint: "打开会话、收发按键与读取屏幕" },
   log_snapshot: { title: "日志快照", hint: "发现日志、同步快照与检索原文" },

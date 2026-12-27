@@ -18,8 +18,10 @@ use uuid::Uuid;
 
 use crate::agent::chat_workspace::ChatWorkspace;
 use crate::agent::config::resolve_home_dir;
-use crate::agent::db::{DispatcherDb, PythonCodeRunRecord};
-use crate::agent::llm_client::{chat_completion, ChatMessage, PurposeModelSpec};
+use crate::agent::db::{
+    settings::active_model, DispatcherDb, DispatcherModelConfig, PythonCodeRunRecord,
+};
+use crate::agent::llm_client::{chat_completion, ChatMessage};
 use crate::agent::DispatcherState;
 use crate::shared::truncate_for_display;
 
@@ -69,14 +71,9 @@ mod workspace;
 use agent::run_python_agent;
 /// 项目摘要模型槽位规格（Python 运行结果教学解释专用）。
 /// url/key/model 任一缺失即报错，不回退到主聊天模型。
-fn resolve_summary_spec(db: &DispatcherDb) -> Result<PurposeModelSpec> {
+fn resolve_summary_spec(db: &DispatcherDb) -> Result<DispatcherModelConfig> {
     let settings = db.get_settings_v2()?;
-    let model_config = settings
-        .project
-        .summary_model_configs
-        .iter()
-        .find(|config| config.active)
-        .or_else(|| settings.project.summary_model_configs.first())
+    let model_config = active_model(&settings.project.summary_model_configs)
         .cloned()
         .ok_or_else(|| anyhow!("摘要模型未配置。请先在 Aha 设置中配置项目摘要模型。"))?;
     if model_config.url.trim().is_empty()
@@ -85,19 +82,14 @@ fn resolve_summary_spec(db: &DispatcherDb) -> Result<PurposeModelSpec> {
     {
         anyhow::bail!("摘要模型未完整配置。Python 执行解释不会回退到主聊天模型。");
     }
-    Ok(PurposeModelSpec {
-        api_key: model_config.api_key,
-        api_base: model_config.url,
-        model: model_config.model,
+    Ok(DispatcherModelConfig {
         max_tokens: Some(4096),
-        context_window: model_config.context_window.map(u64::from),
-        temperature: 0.1,
-        enable_thinking: false,
+        ..model_config
     })
 }
 
 async fn explain_result(
-    spec: &PurposeModelSpec,
+    spec: &DispatcherModelConfig,
     record: &PythonCodeRunRecord,
     extra_instruction: Option<&str>,
 ) -> Result<String> {
@@ -117,13 +109,13 @@ async fn explain_result(
             spec,
             Some(&prompt),
             vec![ChatMessage::user("请按以上要求给出解释。")],
-            spec.max_tokens,
+            0.1,
         ),
     )
     .await
     .map_err(|_| anyhow!("生成 Python 教学解释超时"))?
     .context("生成 Python 教学解释失败")?;
-    Ok(response.text.trim().to_string())
+    Ok(response.trim().to_string())
 }
 
 fn apply_python_output(record: &mut PythonCodeRunRecord, output: &CommandOutput) {

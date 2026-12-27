@@ -3,9 +3,9 @@
  * `proto/tnbs/agent/v1/agent.proto` 一一对应）。字段命名遵循内核 camelCase 序列化。
  */
 
-export type KernelThreadKind = "chat" | "project" | "architecture";
+type KernelThreadKind = "chat" | "project" | "architecture";
 
-export interface KernelServerInfo {
+interface KernelServerInfo {
   serverVersion: string;
   protocolVersion: string;
   capabilities: string[];
@@ -46,7 +46,7 @@ export interface KernelThreadListPage {
   archived: boolean | null;
 }
 
-export interface KernelInputOrigin {
+interface KernelInputOrigin {
   turnId: string;
   requestId: string;
   /** `"user"` | `"steer"` | ... */
@@ -73,7 +73,7 @@ export interface KernelUserInputOption {
   recommended: boolean;
 }
 
-export type KernelUserInputKind = "clarification" | "approval";
+type KernelUserInputKind = "clarification" | "approval";
 
 export interface KernelUserInputRequested {
   callId: string;
@@ -109,7 +109,7 @@ export interface KernelContextReport {
   autoCompactionExhausted: boolean;
 }
 
-export interface KernelContentItem {
+interface KernelContentItem {
   inputText?: string;
   outputText?: string;
   inputImageUrl?: string;
@@ -173,7 +173,7 @@ export interface KernelTurnItem {
   reviewUpdated?: { summaryJson: string };
 }
 
-export interface KernelThreadOrigin {
+interface KernelThreadOrigin {
   rootThreadId: string;
   createdAt: string;
   cwd: string;
@@ -210,7 +210,7 @@ export type KernelStreamPacket =
   | { packet: "end" }
   | { packet: "streamError"; payload: { code: number; codeName: string; message: string } };
 
-export interface KernelMcpToolInfo {
+interface KernelMcpToolInfo {
   name: string;
   description: string;
   inputSchemaJson: string;

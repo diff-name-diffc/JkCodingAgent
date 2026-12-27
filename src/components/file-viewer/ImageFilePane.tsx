@@ -69,7 +69,7 @@ export function ImageFilePane({
             className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground"
             role="status"
           >
-            <Loader2 className="size-4 animate-spin text-primary" aria-hidden="true" />
+            <Loader2 className="size-4 motion-safe:animate-spin text-primary" aria-hidden="true" />
             正在读取图片…
           </div>
         )}

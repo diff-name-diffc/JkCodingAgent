@@ -1,11 +1,6 @@
-import type { TreeNode } from "./tree";
+import type { FlatTreeItem } from "./tree";
 
-export interface FlatTreeItem {
-  node: TreeNode;
-  depth: number;
-}
-
-export interface TreeKeyTarget {
+interface TreeKeyTarget {
   index: number;
   toggle?: boolean;
 }

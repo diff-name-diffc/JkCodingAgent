@@ -19,7 +19,8 @@ pub(crate) fn make_server(dir: &TempDirGuard) -> BusinessToolsMcpServer {
         ssh_manager: SshSessionManager::new(db.pool()),
         log_snapshots: LogSnapshotManager::new(),
         term_registry: TermSessionRegistry::new(),
-        tool_timeouts: ToolTimeoutDefaults::default(),
+        tool_timeouts: Default::default(),
+        image_model: None,
         app_handle: None,
     });
     BusinessToolsMcpServer::new(deps, dir.path().to_path_buf())

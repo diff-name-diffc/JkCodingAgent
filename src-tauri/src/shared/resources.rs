@@ -1,186 +1,120 @@
-//! 全资源集合原子仲裁（供会话目录写租约与 Python 运行目录互斥使用）。
+//! 会话上传、Python 执行与删除共用目录写租约。父子目录互斥，无关目录可并行。
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::time::Duration;
 
 use parking_lot::Mutex;
-use tokio::sync::{watch, Notify};
-use tokio::time::Instant;
+use tokio::sync::Notify;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Resource {
-    LocalFilesystem(PathBuf),
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Claim {
-    pub resource: Resource,
-    pub write: bool,
-}
-
-fn paths_overlap(a: &std::path::Path, b: &std::path::Path) -> bool {
-    a.starts_with(b) || b.starts_with(a)
-}
-
-impl Claim {
-    fn conflicts(&self, other: &Self) -> bool {
-        if !self.write && !other.write {
-            return false;
-        }
-        let (Resource::LocalFilesystem(a), Resource::LocalFilesystem(b)) =
-            (&self.resource, &other.resource);
-        paths_overlap(a, b)
-    }
-}
-
-#[derive(Default)]
-struct State {
+struct Queue {
     next_id: u64,
-    waiting: BTreeMap<u64, Vec<Claim>>,
-    active: BTreeMap<u64, Vec<Claim>>,
+    paths: BTreeMap<u64, Vec<PathBuf>>,
 }
 
-#[derive(Default)]
-pub(crate) struct ResourceArbiter {
-    state: Mutex<State>,
-    changed: Notify,
-}
+static QUEUE: Mutex<Queue> = Mutex::new(Queue {
+    next_id: 0,
+    paths: BTreeMap::new(),
+});
+static CHANGED: Notify = Notify::const_new();
 
-pub(crate) struct ResourceLease {
-    arbiter: Arc<ResourceArbiter>,
-    id: u64,
-}
+pub(crate) struct DirectoryLease(u64);
 
-impl Drop for ResourceLease {
+impl Drop for DirectoryLease {
     fn drop(&mut self) {
-        {
-            let mut state = self.arbiter.state.lock();
-            state.waiting.remove(&self.id);
-            state.active.remove(&self.id);
-        }
-        self.arbiter.changed.notify_waiters();
+        QUEUE.lock().paths.remove(&self.0);
+        CHANGED.notify_waiters();
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum AcquireError {
-    Cancelled,
-    QueueTimeout { blocked_by: Option<Resource> },
-}
-
-impl AcquireError {
-    pub(crate) fn timeout_message(&self) -> String {
-        match self {
-            AcquireError::QueueTimeout {
-                blocked_by: Some(resource),
-            } => format!(
-                "错误：工具资源排队超时：{} 被其它运行独占，请稍后重试",
-                resource.describe()
-            ),
-            _ => "错误：工具资源排队超时：所需资源被其它运行独占，请稍后重试".into(),
-        }
-    }
-}
-
-impl Resource {
-    fn describe(&self) -> String {
-        let Resource::LocalFilesystem(scope) = self;
-        format!("工作区 {}", scope.display())
-    }
-}
-
-pub(crate) struct ResourceReservation {
-    lease: ResourceLease,
-    claims: Vec<Claim>,
-}
-
-impl ResourceReservation {
-    pub(crate) async fn wait(
-        self,
-        mut cancel: watch::Receiver<bool>,
-        deadline: Instant,
-    ) -> Result<ResourceLease, AcquireError> {
-        loop {
-            if *cancel.borrow() || cancel.has_changed().is_err() {
-                return Err(AcquireError::Cancelled);
-            }
-            let acquired = {
-                let mut state = self.lease.arbiter.state.lock();
-                if find_blocker(&state, &self.claims, self.lease.id).is_none() {
-                    state.waiting.remove(&self.lease.id);
-                    state.active.insert(self.lease.id, self.claims.clone());
-                    true
-                } else {
-                    false
-                }
-            };
-            if acquired {
-                return Ok(self.lease);
-            }
-            let notified = self.lease.arbiter.changed.notified();
-            tokio::select! {
-                _ = notified => {}
-                _ = tokio::time::sleep_until(deadline) => {
-                    let blocked_by = {
-                        let state = self.lease.arbiter.state.lock();
-                        find_blocker(&state, &self.claims, self.lease.id)
-                    };
-                    return Err(AcquireError::QueueTimeout { blocked_by });
-                }
-                _ = cancel.changed() => {
-                    if *cancel.borrow() || cancel.has_changed().is_err() {
-                        return Err(AcquireError::Cancelled);
-                    }
-                }
-            }
-        }
-    }
-}
-
-impl ResourceArbiter {
-    pub(crate) fn shared() -> Arc<Self> {
-        static ARBITER: std::sync::OnceLock<Arc<ResourceArbiter>> = std::sync::OnceLock::new();
-        ARBITER.get_or_init(|| Arc::new(Self::default())).clone()
+impl DirectoryLease {
+    fn reserve(paths: Vec<PathBuf>) -> Self {
+        let mut queue = QUEUE.lock();
+        let id = queue.next_id;
+        queue.next_id = id.checked_add(1).expect("目录租约编号溢出");
+        queue.paths.insert(id, paths);
+        Self(id)
     }
 
-    pub(crate) fn reserve(self: &Arc<Self>, claims: Vec<Claim>) -> ResourceReservation {
-        let lease = {
-            let mut state = self.state.lock();
-            let id = state.next_id;
-            state.next_id = state
-                .next_id
-                .checked_add(1)
-                .expect("resource ticket overflow");
-            state.waiting.insert(id, claims.clone());
-            ResourceLease {
-                arbiter: self.clone(),
-                id,
-            }
-        };
-        ResourceReservation { lease, claims }
-    }
-
-    pub(crate) async fn acquire(
-        self: &Arc<Self>,
-        claims: Vec<Claim>,
-        cancel: watch::Receiver<bool>,
-        deadline: Instant,
-    ) -> Result<ResourceLease, AcquireError> {
-        self.reserve(claims).wait(cancel, deadline).await
-    }
-}
-
-fn find_blocker(state: &State, claims: &[Claim], id: u64) -> Option<Resource> {
-    state
-        .active
-        .values()
-        .chain(state.waiting.range(..id).map(|(_, other)| other))
-        .find_map(|others| {
-            claims.iter().find_map(|claim| {
-                others
+    // 同时检查已持有和排在前面的请求。重叠请求不会越过前面的写者。
+    fn blocker(&self) -> Option<PathBuf> {
+        let queue = QUEUE.lock();
+        let paths = &queue.paths[&self.0];
+        queue
+            .paths
+            .range(..self.0)
+            .flat_map(|(_, earlier)| earlier)
+            .find(|other| {
+                paths
                     .iter()
-                    .find(|other| claim.conflicts(other))
-                    .map(|other| other.resource.clone())
+                    .any(|own| own.starts_with(other) || other.starts_with(own))
             })
-        })
+            .cloned()
+    }
+}
+
+/// 整批申请。等待中的 future 被取消时也由 Drop 撤销排队。
+pub(crate) async fn acquire_directories(
+    paths: Vec<PathBuf>,
+    wait: Duration,
+) -> Result<DirectoryLease, String> {
+    let lease = DirectoryLease::reserve(paths);
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        // 必须先订阅再检查，防止恰好在检查结束时错过释放通知。
+        let notified = CHANGED.notified();
+        let Some(blocker) = lease.blocker() else {
+            return Ok(lease);
+        };
+        if tokio::time::timeout_at(deadline, notified).await.is_err() {
+            return Err(format!(
+                "等待目录写入权限超时：{} 正被其他操作使用",
+                blocker.display()
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::TempDirGuard;
+
+    #[tokio::test(start_paused = true)]
+    async fn conflicting_sets_queue_in_order_and_drop_unblocks_the_next_request() {
+        let root = TempDirGuard::new("directory-leases");
+        let a = root.path().join("a");
+        let b = root.path().join("b");
+        let wait = Duration::from_secs(2);
+        let first = acquire_directories(vec![a.join("child")], wait)
+            .await
+            .unwrap();
+        let queued = DirectoryLease::reserve(vec![a.clone(), b.clone()]);
+        assert!(queued.blocker().is_some());
+        let later = DirectoryLease::reserve(vec![b.clone()]);
+        assert_eq!(later.blocker(), Some(b));
+        let independent = acquire_directories(vec![root.path().join("a1")], wait)
+            .await
+            .unwrap();
+        drop(first);
+        assert!(queued.blocker().is_none());
+        drop(queued);
+        assert!(later.blocker().is_none());
+        drop(independent);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timeout_and_cancellation_release_the_whole_reservation() {
+        let root = TempDirGuard::new("directory-lease-cancel");
+        let a = root.path().join("a");
+        let b = root.path().join("b");
+        let wait = Duration::from_secs(1);
+        let _first = acquire_directories(vec![a.clone()], wait).await.unwrap();
+        let blocked = vec![a.join("child"), b.clone()];
+        assert!(acquire_directories(blocked.clone(), wait).await.is_err());
+        let task = tokio::spawn(acquire_directories(blocked, wait));
+        tokio::task::yield_now().await;
+        task.abort();
+        assert!(task.await.is_err());
+        assert!(acquire_directories(vec![b], wait).await.is_ok());
+    }
 }

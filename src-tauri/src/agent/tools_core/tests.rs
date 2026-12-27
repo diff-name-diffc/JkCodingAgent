@@ -1,17 +1,12 @@
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use serde_json::json;
 
 use super::dispatcher::ToolDispatcher;
-use super::hooks::{HookDecision, PathSandboxHook, ToolCallContext, ToolHook};
 use super::surface::ToolSurfacePolicy;
-use super::{business_tool_catalog, BusinessToolDeps, BusinessToolSpec, ToolGroup, ToolOutput};
+use super::{business_tool_catalog, BusinessToolDeps, ToolGroup};
 use crate::agent::db::DispatcherDb;
 use crate::agent::log_snapshot::LogSnapshotManager;
-use crate::agent::tool_error::ToolError;
-use crate::agent::tool_policy::ToolTimeoutDefaults;
 use crate::mcp_tools_server::BusinessToolsMcpServer;
 use crate::ssh_tool::term::TermSessionRegistry;
 use crate::ssh_tool::SshSessionManager;
@@ -28,14 +23,15 @@ fn make_deps(dir: &TempDirGuard) -> Arc<BusinessToolDeps> {
         ssh_manager,
         log_snapshots: LogSnapshotManager::new(),
         term_registry: TermSessionRegistry::new(),
-        tool_timeouts: ToolTimeoutDefaults::default(),
+        tool_timeouts: Default::default(),
+        image_model: None,
         app_handle: None,
     })
 }
 
 #[test]
 fn catalog_groups_are_complete_and_exclude_kernel_builtin_tools() {
-    let catalog = business_tool_catalog();
+    let catalog: Vec<_> = business_tool_catalog().collect();
     let names: Vec<&str> = catalog.iter().map(|s| s.name).collect();
 
     assert_eq!(catalog.len(), 25);
@@ -106,8 +102,8 @@ fn surface_policy_filters_groups_and_builds_submit_turn_mcp_filter() {
     };
 
     let dispatcher = ToolDispatcher::with_default_groups(policy.clone());
-    let visible: Vec<&str> = dispatcher.visible_specs().iter().map(|s| s.name).collect();
-    let filter = policy.to_mcp_filter(business_tool_catalog());
+    let visible: Vec<&str> = dispatcher.visible_specs().map(|s| s.name).collect();
+    let filter = policy.to_mcp_filter();
 
     assert_eq!(visible.len(), 15);
     assert!(!visible.contains(&"ssh_exec"));
@@ -128,114 +124,45 @@ fn surface_policy_filters_groups_and_builds_submit_turn_mcp_filter() {
 fn surface_policy_explicit_tools_uses_least_privilege() {
     let policy = ToolSurfacePolicy::from_tools(["ssh_list_servers", "ssh_term_list"]);
     let dispatcher = ToolDispatcher::with_default_groups(policy);
-    let visible: Vec<&str> = dispatcher.visible_specs().iter().map(|s| s.name).collect();
+    let visible: Vec<&str> = dispatcher.visible_specs().map(|s| s.name).collect();
     assert_eq!(visible, vec!["ssh_list_servers", "ssh_term_list"]);
 }
 
-struct RecordingHook {
-    deny: bool,
-    on_error_calls: AtomicUsize,
-    after_calls: AtomicUsize,
-}
-
-#[async_trait]
-impl ToolHook for RecordingHook {
-    async fn before_call(&self, _ctx: &mut ToolCallContext) -> HookDecision {
-        if self.deny {
-            return HookDecision::Deny(ToolError::new("错误：被 hook 拦截").with_code("hook_deny"));
-        }
-        HookDecision::Continue
-    }
-
-    async fn after_call(
-        &self,
-        _ctx: &ToolCallContext,
-        _result: &mut Result<ToolOutput, ToolError>,
-    ) {
-        self.after_calls.fetch_add(1, Ordering::SeqCst);
-    }
-
-    async fn on_error(&self, _ctx: &ToolCallContext, _error: &ToolError) {
-        self.on_error_calls.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
 #[tokio::test]
-async fn dispatcher_runs_hooks_and_short_circuits_denied_calls() {
-    let dir = TempDirGuard::new("tools-core-hooks");
+async fn dispatcher_rejects_invalid_arguments_before_the_handler_runs() {
+    let dir = TempDirGuard::new("tool-dispatch");
     let deps = make_deps(&dir);
-    let mut dispatcher = ToolDispatcher::new(ToolSurfacePolicy::all());
-    let hook = Arc::new(RecordingHook {
-        deny: false,
-        on_error_calls: AtomicUsize::new(0),
-        after_calls: AtomicUsize::new(0),
-    });
-    dispatcher.register_hook(hook.clone());
-    dispatcher.register_tool(
-        BusinessToolSpec {
-            name: "echo",
-            group: ToolGroup::Browser,
-            description: "echo test",
-            input_schema: json!({ "type": "object" }),
-        },
-        |ctx| {
-            let text = ctx.args["value"].as_str().unwrap_or("").to_string();
-            Box::pin(async move {
-                Ok(ToolOutput {
-                    text,
-                    images: Vec::new(),
-                })
-            })
-        },
-    );
-
-    let out = dispatcher
-        .dispatch(deps.clone(), "echo", json!({ "value": "original" }))
-        .await
-        .expect("allowed call should succeed");
-    assert_eq!(out.text, "original");
-    assert_eq!(hook.after_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(hook.on_error_calls.load(Ordering::SeqCst), 0);
-
-    let ran2 = Arc::new(AtomicBool::new(false));
-    let mut deny_dispatcher = ToolDispatcher::new(ToolSurfacePolicy::all());
-    let deny_hook = Arc::new(RecordingHook {
-        deny: true,
-        on_error_calls: AtomicUsize::new(0),
-        after_calls: AtomicUsize::new(0),
-    });
-    deny_dispatcher.register_hook(deny_hook.clone());
-    let ran2_flag = ran2.clone();
-    deny_dispatcher.register_tool(
-        BusinessToolSpec {
-            name: "echo",
-            group: ToolGroup::Browser,
-            description: "echo test",
-            input_schema: json!({ "type": "object" }),
-        },
-        move |_| {
-            ran2_flag.store(true, Ordering::SeqCst);
-            Box::pin(async {
-                Ok(ToolOutput {
-                    text: "should not run".to_string(),
-                    images: Vec::new(),
-                })
-            })
-        },
-    );
-
-    let err = deny_dispatcher
-        .dispatch(deps, "echo", json!({}))
-        .await
-        .expect_err("denied call should return error");
-    assert_eq!(err.code.as_deref(), Some("hook_deny"));
-    assert!(!ran2.load(Ordering::SeqCst));
-    assert_eq!(deny_hook.on_error_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(deny_hook.after_calls.load(Ordering::SeqCst), 1);
+    let dispatcher = ToolDispatcher::shared();
+    for (name, args, code) in [
+        ("unregistered", json!({}), "unknown_tool"),
+        ("ssh_exec", json!({}), "invalid_args"),
+        ("browser_open_url", json!({"url":32}), "invalid_args"),
+        (
+            "edit_image",
+            json!({"image_path":"../../outside.jpg","prompt":"test"}),
+            "path_sandbox_denied",
+        ),
+        (
+            "edit_image",
+            json!({"image_path":"chat-image://12345678","prompt":"test"}),
+            "path_sandbox_denied",
+        ),
+        (
+            "sync_directory",
+            json!({"ssh_profile":"a","source":"file:///etc/passwd","destination":"/tmp/sub"}),
+            "path_sandbox_denied",
+        ),
+    ] {
+        let error = dispatcher
+            .dispatch(deps.clone(), name, args)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code.as_deref(), Some(code), "{name}: {error}");
+    }
 }
 
 #[tokio::test]
-async fn allowlist_and_path_sandbox_hooks_enforce_boundaries() {
+async fn allowlist_and_path_sandbox_enforce_boundaries() {
     let dir = TempDirGuard::new("tools-core-sandbox");
     let deps = make_deps(&dir);
     let dispatcher = ToolDispatcher::with_default_groups(group_policy(ToolGroup::Browser));
@@ -243,7 +170,7 @@ async fn allowlist_and_path_sandbox_hooks_enforce_boundaries() {
     let disabled_err = dispatcher
         .dispatch(deps.clone(), "ssh_list_servers", json!({}))
         .await
-        .expect_err("ssh tool should be blocked by allowlist hook");
+        .expect_err("ssh tool should be blocked by allowlist");
     assert_eq!(disabled_err.code.as_deref(), Some("tool_disabled"));
 
     let traversal_err = dispatcher
@@ -253,7 +180,7 @@ async fn allowlist_and_path_sandbox_hooks_enforce_boundaries() {
             json!({ "url": "../../etc/passwd" }),
         )
         .await
-        .expect_err("path traversal should be blocked by path sandbox hook");
+        .expect_err("path traversal should be blocked by path sandbox");
     assert_eq!(traversal_err.code.as_deref(), Some("path_sandbox_denied"));
 }
 
@@ -261,10 +188,12 @@ async fn allowlist_and_path_sandbox_hooks_enforce_boundaries() {
 fn mcp_server_for_surface_exposes_only_selected_tools() {
     let dir = TempDirGuard::new("tools-core-mcp-surface");
     let deps = make_deps(&dir);
-    let server = BusinessToolsMcpServer::for_surface(
+    let server = BusinessToolsMcpServer::with_dispatcher(
         deps,
         dir.path().to_path_buf(),
-        group_policy(ToolGroup::SshTerm),
+        Arc::new(ToolDispatcher::with_default_groups(group_policy(
+            ToolGroup::SshTerm,
+        ))),
     );
     let tools = server.tools_list();
     assert_eq!(tools.len(), 6);
@@ -290,10 +219,12 @@ async fn mcp_http_host_is_stateless_and_returns_no_session_id() {
 
     let dir = TempDirGuard::new("tools-core-mcp-http-stateless");
     let deps = make_deps(&dir);
-    let server = BusinessToolsMcpServer::for_surface(
+    let server = BusinessToolsMcpServer::with_dispatcher(
         deps,
         dir.path().to_path_buf(),
-        group_policy(ToolGroup::SshTerm),
+        Arc::new(ToolDispatcher::with_default_groups(group_policy(
+            ToolGroup::SshTerm,
+        ))),
     );
     let host = BusinessMcpHttpHost::start(server)
         .await
@@ -393,16 +324,4 @@ async fn handlers_validate_terminal_ownership_and_sync_destination() {
         .await
         .unwrap_err();
     assert!(err.message.contains("非根目录"), "{err}");
-
-    // edit_image 的 chat-image:// 引用交给 handler 解析，不被本地路径沙箱误伤。
-    let mut edit_ctx = ToolCallContext::new(
-        "edit_image".to_string(),
-        ToolGroup::Media,
-        deps,
-        json!({ "image_path": "chat-image://00000000-0000-0000-0000-000000000000", "prompt": "x" }),
-    );
-    assert!(matches!(
-        PathSandboxHook.before_call(&mut edit_ctx).await,
-        HookDecision::Continue
-    ));
 }

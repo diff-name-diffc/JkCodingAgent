@@ -6,9 +6,9 @@
  * DOM 焦点移动在 lib/list-focus 薄层；本模块 node 可测。
  */
 
-export type RovingOrientation = "horizontal" | "vertical" | "both";
+type RovingOrientation = "horizontal" | "vertical" | "both";
 
-export interface NextRovingIndexOptions {
+interface NextRovingIndexOptions {
   /** 项目总数；<=0 时恒返回 0。 */
   count: number;
   /** 当前索引；越界（含 -1 = 焦点在列表外）先钳制到 [0, count-1]。 */

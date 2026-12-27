@@ -45,7 +45,7 @@
     },
     {
       "path": "src-tauri/src/**/*.rs",
-      "rule": "Rust/Tauri 后端评审：重 I/O、子进程、网络、Git、rusqlite 放 spawn_blocking；parking_lot::Mutex 持锁期间禁止 I/O 且获取锁禁止裸 unwrap；路径参数必须经工作区/授权目录校验；可执行远程命令的业务工具必须接入 fail-closed 审查门禁（authorize_ssh_command）；大体积或流式数据用 Channel/Emitter；新增命令同步注册 invoke_handler! 并更新前端契约类型；schema 变更遵循迁移四件套，绝不改写 migration_v17..v20 或 v16_prompts 冻结内容；非测试代码临时目录用 test_util::TempDirGuard；生产文件 ≤500 行。"
+      "rule": "Rust/Tauri 后端评审：重 I/O、子进程、网络、Git、rusqlite 放 spawn_blocking；parking_lot::Mutex 持锁期间禁止 I/O 且获取锁禁止裸 unwrap；路径参数必须经工作区/授权目录校验；远程业务 MCP 工具须校验白名单、回合绑定与参数并保留 SSH 审计，本地命令确认由内核发起，宿主禁止代答；大体积或流式数据用 Channel/Emitter；新增命令同步注册 invoke_handler! 并更新前端契约类型；schema 变更遵循迁移四件套，绝不改写 migration_v17..v21 或 v16_prompts 冻结内容；测试临时目录用 test_util::TempDirGuard；生产文件 ≤500 行。"
     },
     {
       "path": "src/**/*.{ts,tsx}",

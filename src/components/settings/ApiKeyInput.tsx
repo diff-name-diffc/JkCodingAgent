@@ -5,12 +5,14 @@ import { Button } from "../ui/button";
 
 export function ApiKeyInput({
   value,
+  label = "API Key",
   onChange,
   onBlur,
   placeholder = "sk-...",
   disabled,
 }: {
   value: string;
+  label?: string;
   onChange: (value: string) => void;
   onBlur?: () => void;
   placeholder?: string;
@@ -20,6 +22,7 @@ export function ApiKeyInput({
   return (
     <div className="relative flex items-center">
       <Input
+        aria-label={label}
         className="pr-10 font-mono text-xs"
         type={visible ? "text" : "password"}
         value={value}
@@ -36,8 +39,8 @@ export function ApiKeyInput({
         size="icon-sm"
         className="absolute right-1 text-muted-foreground hover:text-foreground"
         onClick={() => setVisible((v) => !v)}
-        aria-label={visible ? "隐藏 API Key" : "显示 API Key"}
-        title={visible ? "隐藏 API Key" : "显示 API Key"}
+        aria-label={(visible ? "隐藏" : "显示") + label}
+        title={(visible ? "隐藏" : "显示") + label}
         disabled={disabled}
       >
         {visible ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}

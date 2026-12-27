@@ -1,14 +1,21 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
-import { useDockedBrowserPanel } from "../hooks/useDockedBrowserPanel";
-import { useSplitterKeyboard } from "../hooks/use-splitter-keyboard";
-import { useBrowserSessionLinkNav } from "../hooks/useBrowserSessionDock";
-import { useChatSessionsQuery } from "../hooks/use-chat-queries";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
+import { useDockedPanel } from "../hooks/use-docked-panel";
+import { useOpenBrowserLink } from "../hooks/use-open-browser-link";
+import { useSessions } from "../hooks/use-session-queries";
+import { PanelLeftOpen } from "lucide-react";
+import { ChatCommands } from "./chat/command-palette";
+import { CategoryPickerState } from "./chat/category-picker-state";
+import { ChatSidebar, useChatSidebar } from "./layout/ChatSidebar";
+import { Button } from "./ui/button";
+import { cn } from "../lib/cn";
 import { extractMcpToolNames, trimMcpStatusToTools } from "../lib/mcp-category-tools";
-import { useAhaSettingsStore } from "./settings/use-aha-settings";
+import { useAhaSettings } from "./settings/use-aha-settings";
 import { MarkdownLinkProvider } from "./markdown/MarkdownLinkContext";
-import { ChatPageV2 } from "./chat-page-v2";
-import { useGlobalMcpStatus } from "../hooks/use-mcp-status";
+import { Conversation } from "./chat/Conversation";
+import { useUIStore } from "../stores/ui-store";
+import { useMcpStatus } from "../hooks/use-mcp-status";
 
+const SessionFilesDialog = lazy(() => import("./SessionFilesDialog"));
 const McpStatusDialog = lazy(() =>
   import("./McpStatusDialog").then((module) => ({ default: module.McpStatusDialog })),
 );
@@ -27,105 +34,127 @@ function ChatPaneFallback({ label = "加载中..." }: { label?: string }) {
 }
 
 export function HomeChatPage() {
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const filesId = useUIStore((s) => s.sessionFilesId);
+  const container = useRef<HTMLDivElement>(null);
+  const sidebar = useChatSidebar();
   const [showMcpStatus, setShowMcpStatus] = useState(false);
-  // 全局 MCP 状态快照：所有聊天会话共享；聊天界面实际只展示当前会话
-  // 所属分类显式配置的子集（见下方 chatMcpStatus 派生）。
-  const {
-    status: mcpStatus,
-    checking: mcpChecking,
-    refresh: refreshMcpStatus,
-  } = useGlobalMcpStatus(true);
-  // 分类级 MCP 可见性（与 turn_config 的分类工具白名单口径一致）：
-  // 会话挂分类 → 用分类配置的 allowedTools；无分类 → 回退设置级
-  // settings.chat.allowedTools。仅其中的 mcp__ 名字决定 MCP 可见性。
-  const { settings, chatCategoryConfigs } = useAhaSettingsStore();
-  const sessionsQuery = useChatSessionsQuery(undefined, true);
-  const activeSessionCategory = useMemo(() => {
-    const sessions = sessionsQuery.data ?? [];
-    return sessions.find((session) => session.id === activeSessionId)?.category ?? "";
-  }, [sessionsQuery.data, activeSessionId]);
-  const { configuredMcpNames, activeCategoryName } = useMemo(() => {
-    let allowedTools: string[] = settings?.chat.allowedTools ?? [];
-    let categoryName: string | null = null;
-    if (activeSessionCategory) {
-      const config = chatCategoryConfigs.find((item) => item.categoryId === activeSessionCategory);
-      if (config) {
-        allowedTools = config.allowedTools;
-        categoryName = config.categoryName;
-      }
-    }
-    return {
-      configuredMcpNames: extractMcpToolNames(allowedTools),
-      activeCategoryName: categoryName,
-    };
-  }, [settings, chatCategoryConfigs, activeSessionCategory]);
-  const mcpConfigured = configuredMcpNames.size > 0;
-  const chatMcpStatus = useMemo(
-    () => trimMcpStatusToTools(mcpStatus, configuredMcpNames),
-    [mcpStatus, configuredMcpNames],
-  );
   const [showBrowserPanel, setShowBrowserPanel] = useState(false);
-  const browserPanel = useDockedBrowserPanel("nezha.chat.browserPanelWidth");
-  // 浏览器面板宽度把手键盘化：右停靠面板，ArrowLeft 加宽（invert）。
-  const browserResizerKeyboard = useSplitterKeyboard({
-    orientation: "vertical",
-    mode: "px",
-    invert: true,
-    ariaLabel: "方向键调整浏览器面板宽度，双击恢复默认",
-    getValue: () => browserPanel.width,
-    getBounds: browserPanel.getWidthBounds,
-    getDefaultValue: browserPanel.getDefaultWidth,
-    onCommit: browserPanel.commitWidth,
-  });
-  // 无头化后浏览器面板不再由 Agent 执行自动弹出；仅用户点击链接时打开。
-  const { navigateToUrl: handleOpenMarkdownLink } = useBrowserSessionLinkNav({
+  const [expanded, setExpanded] = useState(false);
+  const { setOpen } = sidebar;
+  const navigate = useCallback(() => {
+    setOpen(false);
+    setShowBrowserPanel(false);
+    setShowMcpStatus(false);
+  }, [setOpen]);
+  const controller = useSessions(undefined, navigate);
+  const { active, creating, start } = controller;
+  const activeSessionId = active?.id ?? null;
+  const { settings, chatCategoryConfigs } = useAhaSettings();
+  const category = chatCategoryConfigs.find((item) => item.categoryId === active?.category);
+  const allowed = category?.allowedTools ?? settings?.chat.allowedTools;
+  const names = useMemo(() => extractMcpToolNames(allowed ?? []), [allowed]);
+  const configured = !!active && names.size > 0;
+  const mcp = useMcpStatus(configured);
+  const status = useMemo(() => trimMcpStatusToTools(mcp.status, names), [mcp.status, names]);
+  const expand = sidebar.hidden && (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label="展开侧边栏"
+      title="展开侧边栏"
+      onClick={sidebar.toggle}
+    >
+      <PanelLeftOpen />
+    </Button>
+  );
+  const content = useRef<HTMLDivElement>(null);
+  const browser = useDockedPanel("browser", content);
+  const fullBrowser = showBrowserPanel && !!activeSessionId && (browser.compact || expanded);
+  const handleOpenMarkdownLink = useOpenBrowserLink(
     activeSessionId,
-    projectPath: null,
-    onOpen: useCallback(() => setShowBrowserPanel(true), []),
-  });
+    useCallback(() => setShowBrowserPanel(true), []),
+  );
   return (
-    <div className="relative flex h-full w-full min-w-0 flex-1 overflow-hidden bg-background">
-      <MarkdownLinkProvider onOpenUrl={handleOpenMarkdownLink}>
-        <ChatPageV2
-          sessionId={activeSessionId}
-          onSessionChange={setActiveSessionId}
-          mcpStatus={mcpConfigured ? chatMcpStatus : null}
-          mcpChecking={mcpChecking}
-          onOpenMcpStatus={mcpConfigured ? () => setShowMcpStatus(true) : undefined}
-        />
-      </MarkdownLinkProvider>
-
-      {showBrowserPanel && (
-        <div className="relative flex shrink-0 overflow-hidden border-l border-border-subtle bg-card">
+    <div
+      ref={container}
+      className="relative flex h-full w-full min-w-0 flex-1 overflow-hidden bg-background"
+    >
+      <ChatCommands
+        controller={controller}
+        container={container}
+        onToggleSidebar={sidebar.toggle}
+        onShowConversation={navigate}
+      />
+      <ChatSidebar sidebar={sidebar} controller={controller} />
+      <div ref={content} className="relative flex min-w-0 grow">
+        <main
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+            fullBrowser && "hidden",
+          )}
+        >
+          {active ? (
+            <MarkdownLinkProvider onOpenUrl={handleOpenMarkdownLink}>
+              <Conversation
+                key={active.id}
+                leading={expand}
+                session={active}
+                categoryName={category?.categoryName}
+                mcp={
+                  configured ? { ...mcp, status, onOpen: () => setShowMcpStatus(true) } : undefined
+                }
+              />
+            </MarkdownLinkProvider>
+          ) : (
+            <>
+              {expand && <div className="px-3 pt-2">{expand}</div>}
+              <CategoryPickerState onPick={start} creating={creating} />
+            </>
+          )}
+        </main>
+        {showBrowserPanel && activeSessionId && (
           <div
-            {...browserResizerKeyboard}
-            className="absolute bottom-0 left-0 top-0 z-10 w-1.5 cursor-col-resize transition-colors hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-none"
-            onMouseDown={browserPanel.handleResizeStart}
+            className={cn(
+              "relative flex min-w-0 shrink-0 overflow-hidden bg-card",
+              fullBrowser ? "w-full" : "border-l border-border-subtle",
+            )}
+            style={fullBrowser ? undefined : { width: browser.width }}
+          >
+            {!fullBrowser && (
+              <div
+                {...browser.separator}
+                className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none select-none hover:bg-primary/30 focus-visible:outline-2 focus-visible:outline-ring active:bg-primary/40"
+              />
+            )}
+            <Suspense fallback={<ChatPaneFallback label="浏览器加载中..." />}>
+              <BrowserPanel
+                key={activeSessionId}
+                sessionId={activeSessionId}
+                active
+                expanded={expanded}
+                onToggleExpanded={
+                  browser.compact ? undefined : () => setExpanded((value) => !value)
+                }
+                onClose={() => setShowBrowserPanel(false)}
+              />
+            </Suspense>
+          </div>
+        )}
+      </div>
+      {filesId && (
+        <Suspense fallback={null}>
+          <SessionFilesDialog
+            key={filesId}
+            sessionId={filesId}
+            title={controller.sessions.find((s) => s.id === filesId)?.title}
           />
-          <Suspense fallback={<ChatPaneFallback label="浏览器加载中..." />}>
-            <BrowserPanel
-              sessionId={activeSessionId}
-              width={browserPanel.effectiveWidth}
-              active={showBrowserPanel}
-              expanded={browserPanel.expanded}
-              onToggleExpanded={browserPanel.toggleExpanded}
-              onClose={() => setShowBrowserPanel(false)}
-            />
-          </Suspense>
-        </div>
+        </Suspense>
       )}
-
-      {showMcpStatus && mcpConfigured && (
+      {showMcpStatus && configured && (
         <Suspense fallback={null}>
           <McpStatusDialog
-            scope="global"
-            status={chatMcpStatus}
-            checking={mcpChecking}
-            categoryName={activeCategoryName}
-            onRefresh={() => {
-              refreshMcpStatus().catch(console.error);
-            }}
+            connection={{ ...mcp, status }}
+            categoryName={category?.categoryName}
             onClose={() => setShowMcpStatus(false)}
           />
         </Suspense>

@@ -8,7 +8,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import { restore, restoreElements, serializeAsJSON } from "@excalidraw/excalidraw";
+import { restore, serializeAsJSON } from "@excalidraw/excalidraw";
 import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { ArchitectureCanvasFile, ArchitectureCanvasMeta } from "../../types/architecture";
@@ -51,7 +51,7 @@ export function saveCanvasFile(
   return invoke<ArchitectureCanvasMeta>("architecture_canvas_save", {
     canvasId,
     name,
-    dataJson: serializeCanvasScene(scene),
+    dataJson: serializeAsJSON(scene.elements, scene.appState, scene.files, "local"),
   });
 }
 
@@ -59,45 +59,23 @@ export function deleteCanvasFile(canvasId: string): Promise<boolean> {
   return invoke<boolean>("architecture_canvas_delete", { canvasId });
 }
 
-export function renameCanvasFile(canvasId: string, name: string): Promise<ArchitectureCanvasMeta> {
-  return invoke<ArchitectureCanvasMeta>("architecture_canvas_rename", { canvasId, name });
-}
-
 /** 画板文件绝对路径（「在文件夹中显示」用）。 */
 export function revealCanvasFilePath(canvasId: string): Promise<string> {
   return invoke<string>("architecture_canvas_reveal_path", { canvasId });
 }
 
-/**
- * 序列化为标准 `.excalidraw` 场景 JSON：内联图片 files，清理瞬态
- * appState（选中态/编辑态等），剔除已删除元素。
- */
-function serializeCanvasScene(scene: CanvasScene): string {
-  return serializeAsJSON(scene.elements, scene.appState, scene.files, "local");
-}
-
-/** 解析 `.excalidraw` JSON 并经 restore 修复；损坏时按空画布打开（不阻断启动）。 */
+/** 损坏的文件必须停止加载，避免新画板的首次自动保存覆盖原始内容。 */
 function parseCanvasData(dataJson: string): CanvasScene {
-  try {
-    const parsed = JSON.parse(dataJson) as {
-      elements?: readonly ExcalidrawElement[] | null;
-      appState?: Partial<AppState> | null;
-      files?: BinaryFiles | null;
-    };
-    const restored = restore(
-      {
-        elements: parsed?.elements ?? [],
-        appState: parsed?.appState ?? null,
-        files: parsed?.files ?? undefined,
-      },
-      null,
-      null,
-    );
-    return { elements: restored.elements, appState: restored.appState, files: restored.files };
-  } catch (error) {
-    console.error("画板文件解析失败，按空画布打开:", error);
-    return EMPTY_CANVAS_SCENE;
-  }
+  const parsed: unknown = JSON.parse(dataJson);
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    !("elements" in parsed) ||
+    !Array.isArray(parsed.elements)
+  )
+    throw new Error("画板文件缺少有效的 elements 数组");
+  const { elements, appState, files } = restore(parsed as CanvasScene, null, null);
+  return { elements, appState, files };
 }
 
 /** 场景是否含可见元素（已删除元素不算；空新画板不落盘建文件）。 */
@@ -123,18 +101,9 @@ export function writeLastCanvasId(canvasId: string | null): void {
 }
 
 /** 旧版 localStorage 单文档场景（v1），仅用于一次性迁移到画板文件。 */
-export function loadLegacySceneElements(): ExcalidrawElement[] {
-  try {
-    const raw = localStorage.getItem(LEGACY_SCENE_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as { elements?: unknown };
-    if (!Array.isArray(parsed.elements)) return [];
-    // restoreElements 修复缺字段/悬挂绑定，兼容旧版本写入的数据。
-    return restoreElements(parsed.elements as ExcalidrawElement[], null) as ExcalidrawElement[];
-  } catch (error) {
-    console.error("旧画布场景读取失败:", error);
-    return [];
-  }
+export function loadLegacyScene(): CanvasScene | null {
+  const raw = localStorage.getItem(LEGACY_SCENE_STORAGE_KEY);
+  return raw ? parseCanvasData(raw) : null;
 }
 
 /** 迁移成功后清除旧版场景，避免下次启动重复迁移。 */
@@ -142,7 +111,7 @@ export function clearLegacyScene(): void {
   try {
     localStorage.removeItem(LEGACY_SCENE_STORAGE_KEY);
   } catch {
-    // 同上：清理失败仅意味着下次启动重试迁移。
+    // 文件已写入。后续优先加载文件，不再读取本地草稿。
   }
 }
 

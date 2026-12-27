@@ -6,7 +6,7 @@ export type StatusTone = "success" | "error" | "running" | "warn" | "neutral" | 
 
 export type StatusDomain = "python" | "connection" | "mcp-server";
 
-export interface StatusMeta {
+interface StatusMeta {
   tone: StatusTone;
   label: string;
 }

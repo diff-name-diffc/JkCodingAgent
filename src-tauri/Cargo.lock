@@ -2102,12 +2102,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "http-range"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "094497de5e699d605388519b2b6f00ee17bd079043eb6de017d17e62ebcb701b"
-
-[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2524,7 +2518,6 @@ name = "jkcodingagent"
 version = "0.2.1"
 dependencies = [
  "anyhow",
- "async-trait",
  "avt",
  "base64 0.23.1",
  "chrono",
@@ -2539,7 +2532,6 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "parking_lot 0.13.0",
- "percent-encoding",
  "portable-pty",
  "prost",
  "protox",
@@ -5568,7 +5560,6 @@ dependencies = [
  "gtk",
  "heck",
  "http",
- "http-range",
  "jni 0.21.1",
  "libc",
  "log",

@@ -1,68 +1,59 @@
-import { MonitorDot, Terminal } from "lucide-react";
+import { MessageSquare, MonitorDot, PanelRight, Terminal } from "lucide-react";
 import { cn } from "../../lib/cn";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-
-interface StatusDockBarProps {
-  terminalActive: boolean;
-  onToggleTerminal: () => void;
-  browserActive: boolean;
-  onToggleBrowser: () => void;
-  statusText?: string;
-}
+import { Button } from "../ui/button";
 
 export function StatusDockBar({
-  terminalActive,
-  onToggleTerminal,
-  browserActive,
-  onToggleBrowser,
-  statusText,
-}: StatusDockBarProps) {
+  chat,
+  editor,
+  terminal,
+  browser,
+  hasEditor,
+  onChat,
+  onEditor,
+  onTerminal,
+  onBrowser,
+}: {
+  chat: boolean;
+  editor: boolean;
+  terminal: boolean;
+  browser: boolean;
+  hasEditor: boolean;
+  onChat: () => void;
+  onEditor: () => void;
+  onTerminal: () => void;
+  onBrowser: () => void;
+}) {
+  const items = [
+    { label: "会话", icon: MessageSquare, pressed: chat, action: onChat },
+    ...(hasEditor
+      ? [{ label: "编辑区", icon: PanelRight, pressed: editor, action: onEditor }]
+      : []),
+    { label: "终端", icon: Terminal, pressed: terminal, action: onTerminal },
+    { label: "浏览器", icon: MonitorDot, pressed: browser, action: onBrowser },
+  ];
   return (
-    <footer className="flex h-control-md pointer-coarse:h-12 shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-sidebar px-2.5 text-2xs text-muted-foreground">
-      <span className="min-w-0 flex-1 truncate px-1" title={statusText}>
-        {statusText}
-      </span>
-      <div className="flex shrink-0 items-center gap-1">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              className={cn(
-                "inline-flex h-control-sm pointer-coarse:min-h-control-touch items-center gap-1.5 rounded-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                terminalActive
-                  ? "bg-primary-soft font-medium text-primary"
-                  : "text-foreground-secondary hover:bg-muted hover:text-foreground",
-              )}
-              onClick={onToggleTerminal}
-              aria-pressed={terminalActive}
-            >
-              <Terminal className="size-icon-sm" strokeWidth={1.8} aria-hidden="true" />
-              终端
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="top">显示 / 隐藏终端（⌘J）</TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              className={cn(
-                "inline-flex h-control-sm pointer-coarse:min-h-control-touch items-center gap-1.5 rounded-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                browserActive
-                  ? "bg-primary-soft font-medium text-primary"
-                  : "text-foreground-secondary hover:bg-muted hover:text-foreground",
-              )}
-              onClick={onToggleBrowser}
-              aria-pressed={browserActive}
-            >
-              <MonitorDot className="size-icon-sm" strokeWidth={1.8} aria-hidden="true" />
-              浏览器
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="top">打开 / 关闭浏览器标签</TooltipContent>
-        </Tooltip>
-      </div>
+    <footer
+      aria-label="工作区面板"
+      className="@container flex shrink-0 items-center gap-1 border-t border-border-subtle bg-sidebar px-2 py-1"
+    >
+      {items.map(({ label, icon: Icon, pressed, action }) => (
+        <Button
+          key={label}
+          aria-label={label}
+          title={label}
+          variant="ghost"
+          size="sm"
+          aria-pressed={pressed}
+          onClick={action}
+          className={cn(
+            "gap-1.5 px-2 aria-pressed:bg-primary-soft aria-pressed:text-primary",
+            label === "终端" && "ms-auto",
+          )}
+        >
+          <Icon aria-hidden />
+          <span className="hidden @sm:inline">{label}</span>
+        </Button>
+      ))}
     </footer>
   );
 }

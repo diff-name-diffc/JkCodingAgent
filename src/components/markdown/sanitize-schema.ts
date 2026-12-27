@@ -2,7 +2,7 @@ import { defaultSchema } from "rehype-sanitize";
 
 /**
  * Markdown 渲染共享的 rehype-sanitize schema（聊天气泡与懒加载文档预览共用）。
- * 放行 `chat-image://`、`data:image/` 与 Tauri `asset://`，避免默认 src 白名单剥掉图片。
+ * 放行 `chat-image://` 与 `data:image/`，避免默认 src 白名单剥掉图片。
  */
 export const markdownSafeSchema = {
   ...defaultSchema,
@@ -30,11 +30,6 @@ export const markdownSafeSchema = {
       ...((defaultSchema.protocols && defaultSchema.protocols.src) || ["http", "https"]),
       "chat-image",
       "data",
-      "asset",
-    ],
-    href: [
-      ...((defaultSchema.protocols && defaultSchema.protocols.href) || ["http", "https"]),
-      "asset",
     ],
   },
 };
@@ -43,13 +38,7 @@ const SAFE_PROTOCOL = /^(?:https?:|irc?:|ircs?:|mailto:|xmpp:)$/i;
 
 /** URL 白名单：内部资源协议与相对/锚点地址放行，其余仅保留 SAFE_PROTOCOL。 */
 export function markdownUrlTransform(url: string) {
-  if (
-    url.startsWith("data:image/") ||
-    url.startsWith("asset://") ||
-    url.startsWith("http://asset.localhost/") ||
-    url.startsWith("chat-image://") ||
-    url.startsWith("/")
-  ) {
+  if (url.startsWith("data:image/") || url.startsWith("chat-image://") || url.startsWith("/")) {
     return url;
   }
   const colon = url.indexOf(":");

@@ -16,7 +16,7 @@
 import type { DiffHunk, DiffLineInfo } from "./git-diff";
 import { diffWords, type WordDiffSegment } from "./word-diff";
 
-export type SplitSideType = "add" | "del" | "ctx" | "empty";
+type SplitSideType = "add" | "del" | "ctx" | "empty";
 
 export interface SplitSide {
   /** 该侧行号（左=oldLn，右=newLn）；empty 侧为 null。 */

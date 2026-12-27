@@ -8,10 +8,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::agent::chat_workspace::ChatWorkspace;
+use crate::agent::chat_workspace::{ensure_workspace, ChatWorkspace};
 use crate::agent::config::DispatcherAgentConfig;
-use crate::agent::db::{AgentContext, AhaSettingsV2, DispatcherDb, KernelThreadBinding};
-use crate::agent::llm_client::{resolve_purpose_specs, PurposeModelSpec};
+use crate::agent::db::settings::active_model;
+use crate::agent::db::{AhaSettingsV2, DispatcherDb, DispatcherModelConfig, KernelThreadBinding};
 use crate::mcp::McpRegistry;
 
 use super::client::{sanitize_tnbs_token_id, ModelRouteAuth};
@@ -35,21 +35,18 @@ pub fn prepare_thread_cwd(
     app_root: &Path,
     kind: &str,
     category_id: Option<&str>,
-    project_path: Option<&str>,
+    project_id: Option<&str>,
 ) -> Result<(PathBuf, String, String), String> {
+    let id = project_id.filter(|s| !s.is_empty());
+    if kind != "project" && id.is_some() {
+        return Err("非项目会话不能绑定项目 ID".into());
+    }
     match kind {
         "project" => {
-            let raw = project_path
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| "项目会话必须提供有效的项目目录路径".to_string())?;
-            let canonical = Path::new(raw)
-                .canonicalize()
-                .map_err(|e| format!("项目目录不存在或无法访问（{raw}）：{e}"))?;
-            if !canonical.is_dir() {
-                return Err(format!("项目路径不是目录：{}", canonical.display()));
-            }
-            Ok((canonical, String::new(), "project".to_string()))
+            let project = id.ok_or("项目会话必须提供项目 ID")?;
+            let root =
+                crate::project::registered_root(db, project).map_err(|e| format!("{e:#}"))?;
+            Ok((root, String::new(), kind.to_owned()))
         }
         "architecture" => {
             let dir = app_root
@@ -84,21 +81,6 @@ pub fn prepare_thread_cwd(
     }
 }
 
-pub(crate) fn ensure_workspace(app_root: &Path, dir: &Path) -> Result<PathBuf, String> {
-    let root = app_root
-        .canonicalize()
-        .map_err(|e| format!("解析应用目录失败：{e}"))?;
-    let expected = root.join(
-        dir.strip_prefix(app_root)
-            .map_err(|_| "会话目录不在应用目录内")?,
-    );
-    if crate::shared::path::canonicalize_existing_prefix(dir)? != expected {
-        return Err(format!("会话目录不能重定向到其他位置：{}", dir.display()));
-    }
-    std::fs::create_dir_all(dir).map_err(|e| format!("创建会话目录失败：{e}"))?;
-    Ok(expected)
-}
-
 pub fn build_turn_config(
     db: &DispatcherDb,
     agent_config: &DispatcherAgentConfig,
@@ -106,7 +88,6 @@ pub fn build_turn_config(
     business_mcp: (&str, &str),
     binding: &KernelThreadBinding,
     model_library_id: Option<&str>,
-    extra_prompt: Option<&str>,
 ) -> Result<PreparedTurnConfig, String> {
     let settings = db
         .get_settings_v2()
@@ -124,10 +105,10 @@ pub fn build_turn_config(
         _ => category_id,
     };
 
-    let spec = resolve_turn_model_spec(&settings, agent_config, kind, model_library_id)?;
+    let spec = resolve_turn_model_spec(&settings, kind, model_library_id)?;
     let auth = ModelRouteAuth {
-        api_key: spec.api_key.clone(),
-        gateway_url: spec.api_base.clone(),
+        api_key: spec.api_key,
+        gateway_url: spec.url,
         project_id: sanitize_tnbs_token_id(project_id_for_trace),
     };
 
@@ -170,30 +151,21 @@ pub fn build_turn_config(
         skill_paths.push(canonical.to_string_lossy().into_owned());
     }
 
-    // 追加系统提示词（保留内核内置规则，仅叠加分类人设 / 会话临时目录约定 / 架构画板指令）
-    let mut prompt_sections = Vec::new();
-    if kind == "chat" {
-        if !system_prompt.trim().is_empty() {
-            prompt_sections.push(system_prompt.trim().to_string());
+    // 快照、附件等用户内容只放在消息里。系统提示仅叠加分类指令与会话目录。
+    let additional_instructions = (kind == "chat").then(|| {
+        let prompt = system_prompt.trim();
+        let directory = format!("会话专属临时与上传目录：{}", session_temp_dir.display());
+        if prompt.is_empty() {
+            directory
+        } else {
+            format!("{prompt}\n\n{directory}")
         }
-        prompt_sections.push(format!(
-            "会话专属临时与上传目录：{}",
-            session_temp_dir.display()
-        ));
-    }
-    if let Some(extra) = extra_prompt.map(str::trim).filter(|s| !s.is_empty()) {
-        prompt_sections.push(extra.to_string());
-    }
-    let additional_instructions = if prompt_sections.is_empty() {
-        None
-    } else {
-        Some(prompt_sections.join("\n\n"))
-    };
+    });
 
     Ok(PreparedTurnConfig {
         auth,
         model: spec.model,
-        context_window_tokens: spec.context_window.filter(|&v| v > 0),
+        context_window_tokens: spec.context_window.filter(|&v| v > 0).map(u64::from),
         mcp_servers,
         mcp_meta,
         skill_paths,
@@ -220,43 +192,43 @@ pub(crate) fn turn_tools_and_prompt(
 
 fn resolve_turn_model_spec(
     settings: &AhaSettingsV2,
-    agent_config: &DispatcherAgentConfig,
     kind: &str,
     model_library_id: Option<&str>,
-) -> Result<PurposeModelSpec, String> {
-    if let Some(lib_id) = model_library_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(entry) = settings
+) -> Result<DispatcherModelConfig, String> {
+    let defaults = match kind {
+        "project" => active_model(&settings.project.chat_model_configs),
+        "architecture" => active_model(&settings.shared.vision_model_configs)
+            .or_else(|| active_model(&settings.chat.chat_model_configs)),
+        "chat" => active_model(&settings.chat.chat_model_configs),
+        _ => return Err(format!("未知会话类型：{kind}")),
+    };
+    let selected = model_library_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .or_else(|| {
+            defaults
+                .map(|config| config.library_id.as_str())
+                .filter(|id| !id.is_empty())
+        });
+    let config = if let Some(id) = selected {
+        let entry = settings
             .model_library
             .iter()
-            .find(|e| e.id == lib_id && e.enabled)
-        {
-            return Ok(PurposeModelSpec {
-                api_key: entry.api_key.clone(),
-                api_base: entry.url.clone(),
-                model: entry.model.clone(),
-                max_tokens: entry.max_tokens.map(u64::from),
-                context_window: entry.context_window.map(u64::from),
-                temperature: f64::from(agent_config.temperature),
-                enable_thinking: true,
-            });
+            .find(|e| e.id == id && e.enabled)
+            .ok_or_else(|| format!("所选模型已停用或不存在，请重新选择：{id}"))?;
+        if entry.category != "text" && !(kind == "architecture" && entry.category == "vision") {
+            return Err("模型类型不适用于当前会话".into());
         }
-        return Err(format!("所选模型已停用或不存在，请重新选择：{lib_id}"));
-    }
-
-    if kind == "architecture" {
-        let specs = resolve_purpose_specs(settings, AgentContext::Chat, agent_config);
-        if let Some(vision) = specs.vision {
-            return Ok(vision);
-        }
-        return Ok(specs.chat);
-    }
-
-    let ctx = if kind == "project" {
-        AgentContext::Project
+        DispatcherModelConfig::from(entry)
     } else {
-        AgentContext::Chat
+        defaults
+            .cloned()
+            .ok_or_else(|| "请先在设置中为当前会话配置模型".to_string())?
     };
-    Ok(resolve_purpose_specs(settings, ctx, agent_config).chat)
+    if config.model.trim().is_empty() {
+        return Err("模型名称不能为空，请在设置中补全模型配置".into());
+    }
+    Ok(config)
 }
 
 mod mcp;

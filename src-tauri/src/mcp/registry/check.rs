@@ -11,7 +11,6 @@ use rmcp::transport::IntoTransport;
 use rmcp::{RoleClient, ServiceExt};
 
 use super::resolve::{resolve_mcp_tool, resolve_server_config, resolve_transport_kind};
-use crate::mcp::project_file::server_enabled;
 use crate::mcp::transport::{
     build_stdio_timeout_error, build_streamable_http_transport, build_timeout_error,
     build_unix_socket_transport, collect_captured_stderr, enrich_stdio_error,
@@ -32,7 +31,7 @@ pub(super) async fn check_server(
     server_name: &str,
     server_config: McpServerConfig,
 ) -> CheckedServer {
-    if !server_enabled(&server_config) {
+    if server_config.enabled == Some(false) {
         return CheckedServer {
             status: McpServerStatus {
                 name: server_name.to_string(),

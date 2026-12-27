@@ -120,7 +120,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 role={item.kind === "error" ? "alert" : "status"}
                 aria-atomic="true"
                 className={cn(
-                  "pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-popover p-3 text-popover-foreground shadow-md animate-fade-in",
+                  "pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-popover p-3 text-popover-foreground shadow-md motion-safe:animate-fade-in",
                   meta.borderClass,
                 )}
               >
@@ -132,7 +132,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                   type="button"
                   onClick={() => toast.dismiss(item.id)}
                   aria-label="关闭通知"
-                  className="-mr-1 -mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                  className="-mr-1 -mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   <X className="size-3.5" aria-hidden="true" />
                 </button>

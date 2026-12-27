@@ -37,7 +37,6 @@ const customMerge = extendTailwindMerge({
         "toast",
         "chat-column",
         "menu-viewport",
-        "overlay-safe",
         "command-list",
         "memo-body",
         "select-trigger-width",

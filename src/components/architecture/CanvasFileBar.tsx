@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Check, ChevronDown, FilePlus2, FolderOpen, Pencil, Shapes, Trash2 } from "lucide-react";
+import { Check, ChevronDown, FolderOpen, Pencil, Shapes, Trash2 } from "lucide-react";
 import type { ArchitectureCanvasMeta } from "../../types/architecture";
 import {
   DropdownMenu,
@@ -15,25 +15,21 @@ import { ConfirmDialog } from "../settings/ConfirmDialog";
 import { toast } from "../Toast";
 import { canvasErrorMessage, revealCanvasFilePath } from "./canvas-files";
 import { formatCanvasTime } from "./canvas-file-list";
-import { CanvasNameDialog } from "./CanvasNameDialog";
 
 export function CanvasFileBar({
   current,
   canvases,
   onOpen,
-  onCreate,
   onRename,
   onDelete,
 }: {
   current: { id: string | null; name: string };
   canvases: ArchitectureCanvasMeta[];
   onOpen: (canvasId: string) => void;
-  onCreate: () => void;
-  onRename: (name: string) => void;
+  onRename: () => void;
   onDelete: (canvasId: string) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [renameOpen, setRenameOpen] = useState(false);
   const [deleting, setDeleting] = useState<ArchitectureCanvasMeta | null>(null);
   const openingDialogRef = useRef(false);
 
@@ -53,33 +49,23 @@ export function CanvasFileBar({
   };
 
   return (
-    <div className="absolute right-3 top-3 z-20 flex max-w-overlay-safe items-center gap-1 rounded-xl border border-border-subtle bg-popover/95 p-1 shadow-sm backdrop-blur-sm">
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        title="新建画板"
-        aria-label="新建画板"
-        onClick={() => void onCreate()}
-      >
-        <FilePlus2 aria-hidden="true" />
-      </Button>
-
+    <>
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             title="画板文件（⌘/Ctrl+S 保存）"
             aria-label={`当前画板 ${current.name}，打开画板菜单`}
-            className="flex h-7 min-w-0 max-w-52 items-center gap-1.5 rounded-md px-2 text-xs text-foreground-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-muted"
+            className="min-w-0 max-w-52 shrink gap-1.5 px-2 data-[state=open]:bg-muted"
           >
             <Shapes className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
             <span className="min-w-0 truncate font-medium">{current.name}</span>
             <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-          </button>
+          </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          align="end"
+          align="start"
           className="max-h-80 w-72 overflow-y-auto"
           onCloseAutoFocus={(event) => {
             if (openingDialogRef.current) {
@@ -111,7 +97,7 @@ export function CanvasFileBar({
                   </span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  className="w-8 shrink-0 justify-center px-0 text-muted-foreground"
+                  className="w-control-md shrink-0 justify-center px-0 pointer-coarse:w-control-touch text-muted-foreground"
                   aria-label={`在文件夹中显示 ${item.name}`}
                   title="在文件夹中显示"
                   onSelect={(event) => {
@@ -122,7 +108,7 @@ export function CanvasFileBar({
                   <FolderOpen aria-hidden="true" />
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  className="w-8 shrink-0 justify-center px-0 text-muted-foreground focus:text-destructive"
+                  className="w-control-md shrink-0 justify-center px-0 pointer-coarse:w-control-touch text-muted-foreground focus:text-destructive"
                   aria-label={`删除画板 ${item.name}`}
                   title="删除画板"
                   onSelect={(event) => {
@@ -136,14 +122,10 @@ export function CanvasFileBar({
             ))
           )}
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => void onCreate()}>
-            <FilePlus2 aria-hidden="true" />
-            新建画板
-          </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={(event) => {
               event.preventDefault();
-              openDialogFromMenu(() => setRenameOpen(true));
+              openDialogFromMenu(onRename);
             }}
           >
             <Pencil aria-hidden="true" />
@@ -152,16 +134,6 @@ export function CanvasFileBar({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <CanvasNameDialog
-        open={renameOpen}
-        title="重命名画板"
-        initialName={current.name}
-        onCancel={() => setRenameOpen(false)}
-        onSubmit={(name) => {
-          setRenameOpen(false);
-          void onRename(name);
-        }}
-      />
       <ConfirmDialog
         open={deleting !== null}
         title="删除画板"
@@ -173,6 +145,6 @@ export function CanvasFileBar({
           if (target) void onDelete(target.id);
         }}
       />
-    </div>
+    </>
   );
 }

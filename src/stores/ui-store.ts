@@ -2,21 +2,23 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { ModelCategory } from "../types";
 
-export interface UIState {
+export type SettingsPage =
+  | { tab: "providers"; providersCategory?: ModelCategory }
+  | { tab: "tools"; scope?: "chat" | "project" | "timeouts" }
+  | { tab: "ssh" | "mcp" | "kernel" };
+
+interface UIState {
   sidebarCollapsed: boolean;
-  compactSidebarOpen: boolean;
   sidebarWidth: number;
-  commandPaletteOpen: boolean;
-  appSettingsOpen: boolean;
-  appSettingsInitialTab: string;
-  appSettingsProvidersCategory?: ModelCategory;
+  commandScope: string | null;
+  showCommands: (scope: string | null) => void;
+  settingsPage: SettingsPage | null;
+  sessionFilesId: string | null;
+  showSessionFiles: (sessionId: string | null) => void;
 
   toggleSidebar: () => void;
-  setCompactSidebarOpen: (open: boolean) => void;
   setSidebarWidth: (width: number) => void;
-  setCommandPaletteOpen: (open: boolean) => void;
-  toggleCommandPalette: () => void;
-  openAppSettings: (options?: { tab?: string; providersCategory?: ModelCategory }) => void;
+  openAppSettings: (page?: SettingsPage) => void;
   closeAppSettings: () => void;
 }
 
@@ -24,25 +26,17 @@ export const useUIStore = create<UIState>()(
   persist(
     (set) => ({
       sidebarCollapsed: false,
-      compactSidebarOpen: false,
       sidebarWidth: 264,
-      commandPaletteOpen: false,
-      appSettingsOpen: false,
-      appSettingsInitialTab: "general",
-      appSettingsProvidersCategory: undefined,
+      settingsPage: null,
+      commandScope: null,
+      showCommands: (commandScope) => set({ commandScope }),
+      sessionFilesId: null,
+      showSessionFiles: (sessionFilesId) => set({ sessionFilesId }),
 
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
-      setCompactSidebarOpen: (open) => set({ compactSidebarOpen: open }),
       setSidebarWidth: (width) => set({ sidebarWidth: width }),
-      setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
-      toggleCommandPalette: () => set((s) => ({ commandPaletteOpen: !s.commandPaletteOpen })),
-      openAppSettings: (options) =>
-        set({
-          appSettingsOpen: true,
-          appSettingsInitialTab: options?.tab ?? "general",
-          appSettingsProvidersCategory: options?.providersCategory,
-        }),
-      closeAppSettings: () => set({ appSettingsOpen: false }),
+      openAppSettings: (settingsPage = { tab: "providers" }) => set({ settingsPage }),
+      closeAppSettings: () => set({ settingsPage: null }),
     }),
     {
       name: "jkcodingagent:ui",

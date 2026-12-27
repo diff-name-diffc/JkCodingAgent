@@ -2,7 +2,7 @@
 //!
 //! 设计要点：
 //! - **按业务分组（`ToolGroup`）**：`Ssh` / `SshTerm` / `LogSnapshot` / `Media` / `Browser`
-//! - **统一调度（`ToolDispatcher`）+ Hook 管线（`ToolHook`）**：Allowlist / PathSandbox / AuditLog
+//! - 统一调度（`ToolDispatcher`）：授权、参数校验、路径归一化与审计
 //! - **按需工具面（`ToolSurfacePolicy`）**：与 `SubmitTurn` 的 `McpServer.{enabled_tools, disabled_tools}` 同源
 //! - 本地 shell、代码执行与本地文件读写由内核原生提供，不在业务 MCP 重复暴露
 
@@ -13,14 +13,12 @@ use std::path::PathBuf;
 use crate::agent::db::DispatcherDb;
 use crate::agent::log_snapshot::LogSnapshotManager;
 use crate::agent::tool_error::ToolError;
-use crate::agent::tool_policy::ToolTimeoutDefaults;
 use crate::ssh_tool::term::TermSessionRegistry;
 use crate::ssh_tool::SshSessionManager;
 
 pub mod dispatcher;
 pub(crate) mod file_url;
 pub mod groups;
-pub mod hooks;
 pub(crate) mod image_api;
 pub(crate) mod image_fetch;
 pub(crate) mod log_discover;
@@ -72,7 +70,8 @@ pub struct BusinessToolDeps {
     pub(crate) ssh_manager: SshSessionManager,
     pub(crate) log_snapshots: LogSnapshotManager,
     pub(crate) term_registry: TermSessionRegistry,
-    pub(crate) tool_timeouts: ToolTimeoutDefaults,
+    pub(crate) tool_timeouts: crate::agent::db::ToolTimeoutSettings,
+    pub(crate) image_model: Option<crate::agent::db::DispatcherModelConfig>,
     pub(crate) app_handle: Option<tauri::AppHandle>,
 }
 
@@ -118,10 +117,7 @@ impl ToolOutput {
     }
 }
 
-/// 枚举全量已注册的业务工具及其分组与 JSON Schema。
-pub fn business_tool_catalog() -> &'static [BusinessToolSpec] {
-    static CATALOG: std::sync::LazyLock<Vec<BusinessToolSpec>> = std::sync::LazyLock::new(|| {
-        ToolDispatcher::with_default_groups(ToolSurfacePolicy::all()).all_specs()
-    });
-    &CATALOG
+/// 枚举默认调度器的全部工具，不复制 Schema。
+pub fn business_tool_catalog() -> impl Iterator<Item = &'static BusinessToolSpec> {
+    ToolDispatcher::shared().visible_specs()
 }

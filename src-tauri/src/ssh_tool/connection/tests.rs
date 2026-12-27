@@ -49,6 +49,7 @@ fn transient_error(message: &str) -> ConnectError {
     ConnectError {
         message: message.to_string(),
         transient: true,
+        change: None,
     }
 }
 

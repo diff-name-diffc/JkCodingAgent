@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::shared::path::canonicalize_existing_prefix;
+use crate::shared::path::managed_path;
 
 /// 会话级工作区目录名（仅保留字母数字、`-`、`_`，其余折叠为 `_`）。
 pub(crate) fn session_workspace_dir_name(session_id: &str) -> String {
@@ -21,6 +21,12 @@ pub(crate) fn session_workspace_dir_name(session_id: &str) -> String {
     }
 }
 
+pub(crate) fn ensure_workspace(app_root: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let expected = managed_path(app_root, dir)?;
+    std::fs::create_dir_all(&expected).map_err(|e| format!("创建会话目录失败：{e}"))?;
+    Ok(expected)
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ChatWorkspace {
     pub session_root: PathBuf,
@@ -34,11 +40,16 @@ impl ChatWorkspace {
             .join(session_workspace_dir_name(session_id))
     }
 
-    pub(crate) fn resolve(session_root: &Path, directories: &[String]) -> anyhow::Result<Self> {
+    pub(crate) fn resolve(
+        root: &Path,
+        session_id: &str,
+        directories: &[String],
+    ) -> anyhow::Result<Self> {
         let project_roots =
             crate::agent::chat_directories::normalize_project_directories(directories)?;
         Ok(Self {
-            session_root: canonicalize_existing_prefix(session_root).map_err(anyhow::Error::msg)?,
+            session_root: managed_path(root, &Self::session_directory(root, session_id))
+                .map_err(anyhow::Error::msg)?,
             project_roots,
         })
     }

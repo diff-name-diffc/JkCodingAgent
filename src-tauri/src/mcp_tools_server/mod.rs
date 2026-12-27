@@ -1,6 +1,6 @@
 //! 业务工具 MCP Server 抽象层（基于 `rmcp` `ServerHandler` + 进程内 Streamable HTTP 宿主）。
 //!
-//! 所有业务工具均通过 `ToolDispatcher` + `ToolHook` 管线统一调度。
+//! 所有业务工具均通过 `ToolDispatcher` 统一调度。
 //! 当经 `tnbs-agent` 内核调用时，从 `context.meta`（`params._meta.tnbs`）动态提取当前线程的
 //! `workspace_id`、`session_root` 与 `extra_allowed_dirs`。
 
@@ -19,10 +19,9 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use serde_json::Value;
 
-use crate::agent::chat_workspace::ChatWorkspace;
-use crate::agent::tool_policy::ToolTimeoutDefaults;
+use crate::agent::chat_workspace::{ensure_workspace, ChatWorkspace};
 use crate::agent::tools_core::{BusinessToolDeps, ToolDispatcher, ToolSurfacePolicy};
-use crate::kernel::turn_config::{ensure_workspace, turn_tools_and_prompt};
+use crate::kernel::turn_config::turn_tools_and_prompt;
 
 pub use http_host::BusinessMcpHttpHost;
 
@@ -73,39 +72,44 @@ pub struct BusinessToolsMcpServer {
     turns: ActiveTurns,
     deps: Arc<BusinessToolDeps>,
     dispatcher: Arc<ToolDispatcher>,
+    tools: Arc<[Tool]>,
 }
 
 impl BusinessToolsMcpServer {
-    /// 全量业务工具面（所有分组 + 标准 Hook 链）。
+    /// 全量业务目录，工具执行前再按线程配置校验授权。
     pub fn new(deps: Arc<BusinessToolDeps>, app_root: PathBuf) -> Self {
-        Self::for_surface(deps, app_root, ToolSurfacePolicy::all())
+        Self::with_dispatcher(deps, app_root, ToolDispatcher::shared().clone())
     }
 
-    /// 按需工具面（针对单次 `SubmitTurn` 的分组 / 工具白名单与禁用表）。
-    pub fn for_surface(
+    pub(crate) fn with_dispatcher(
         deps: Arc<BusinessToolDeps>,
         app_root: PathBuf,
-        surface: ToolSurfacePolicy,
+        dispatcher: Arc<ToolDispatcher>,
     ) -> Self {
+        // schema 在注册时已校验。MCP 列表请求只克隆 rmcp 的共享引用。
+        let tools = dispatcher
+            .visible_specs()
+            .map(|spec| {
+                let schema = spec
+                    .input_schema
+                    .as_object()
+                    .expect("注册时已校验 schema")
+                    .clone();
+                Tool::new(spec.name, spec.description, Arc::new(schema))
+            })
+            .collect();
         Self {
             deps,
             app_root,
             token: format!("Bearer {}", uuid::Uuid::new_v4()),
             turns: ActiveTurns::default(),
-            dispatcher: Arc::new(ToolDispatcher::with_default_groups(surface)),
+            dispatcher,
+            tools,
         }
     }
 
-    /// 仅返回当前 `ToolSurfacePolicy` 允许暴露给内核的 MCP Tool 清单。
     pub fn tools_list(&self) -> Vec<Tool> {
-        self.dispatcher
-            .visible_specs()
-            .into_iter()
-            .map(|spec| {
-                let schema_map = spec.input_schema.as_object().cloned().unwrap_or_default();
-                Tool::new(spec.name, spec.description, Arc::new(schema_map))
-            })
-            .collect()
+        self.tools.to_vec()
     }
 
     // 本机环回端口不是身份凭据。令牌只交给内置服务的 HTTP transport，
@@ -145,10 +149,7 @@ impl BusinessToolsMcpServer {
             .map_err(|e| format!("读取工具设置失败：{e:#}"))?;
         let (names, _) =
             turn_tools_and_prompt(&deps.db, &settings, &binding.kind, &binding.category_id)?;
-        let spec = crate::agent::tools_core::business_tool_catalog()
-            .iter()
-            .find(|spec| spec.name == name)
-            .ok_or("未注册的业务工具")?;
+        let spec = self.dispatcher.spec(name).ok_or("未注册的业务工具")?;
         if !ToolSurfacePolicy::for_selection(&binding.kind, &names)
             .is_some_and(|policy| policy.allows(spec.group, name))
         {
@@ -183,7 +184,8 @@ impl BusinessToolsMcpServer {
         deps.workspace_id = thread_id.to_owned();
         deps.session_root = session_root;
         deps.extra_allowed_dirs = vec![cwd];
-        deps.tool_timeouts = ToolTimeoutDefaults::from(&settings.tool_timeouts);
+        deps.tool_timeouts = settings.tool_timeouts;
+        deps.image_model = settings.shared.image_model(name).cloned();
         Ok(Arc::new(deps))
     }
 }

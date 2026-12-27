@@ -3,6 +3,7 @@
  * 所有函数不可变：返回新 state，供 Zustand store 与 Vitest 直接驱动。
  */
 
+import { userMessageContent } from "../lib/chat-images";
 import type { KernelThreadEvent, KernelTokenUsage } from "../types/kernel";
 import {
   MAIN_OWNER,
@@ -257,7 +258,6 @@ function applyUserMessage(state: KernelChatState, data: Record<string, unknown>)
     requestId?: string;
     turnId?: string;
   } | null;
-  const text = str(data.message);
   const kind = origin?.kind || "user";
   const requestId = origin?.requestId || undefined;
   const turnId = origin?.turnId || turnIdOf(state);
@@ -272,7 +272,13 @@ function applyUserMessage(state: KernelChatState, data: Record<string, unknown>)
       : state.blocks.findIndex(
           (b) => b.type === "user" && b.optimistic && b.streamId === state.streamId,
         );
-  // 若同流内已有相同 origin 或末尾已有相同无 origin 用户消息，跳过重复追加（对齐 chat.js:226-238）。
+  const optimistic = state.blocks[optimisticIndex];
+  const { text, images } = userMessageContent(
+    state.threadId,
+    str(data.message),
+    optimistic?.type === "user" ? optimistic.images : undefined,
+  );
+  // 无 origin 时，正文和附图都相同才是重复消息。
   if (optimisticIndex < 0) {
     if (requestId) {
       const dup = state.blocks.some(
@@ -281,7 +287,13 @@ function applyUserMessage(state: KernelChatState, data: Record<string, unknown>)
       if (dup) return { ...state, pendingSteers };
     } else {
       const last = state.blocks[state.blocks.length - 1];
-      if (last?.type === "user" && last.streamId === state.streamId && last.text === text) {
+      if (
+        last?.type === "user" &&
+        last.streamId === state.streamId &&
+        last.text === text &&
+        last.images.length === images.length &&
+        images.every((src, i) => src === last.images[i])
+      ) {
         return { ...state, pendingSteers };
       }
     }
@@ -291,8 +303,7 @@ function applyUserMessage(state: KernelChatState, data: Record<string, unknown>)
     id: requestId ? `user:${turnId}:${requestId}` : `user:${state.streamId}:${state.localSeq + 1}`,
     turnId,
     text,
-    images:
-      optimisticIndex >= 0 ? (state.blocks[optimisticIndex] as { images: string[] }).images : [],
+    images,
     originKind: kind,
     requestId,
     streamId: state.streamId,

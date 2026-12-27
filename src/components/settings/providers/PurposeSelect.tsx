@@ -1,160 +1,78 @@
 import { useId } from "react";
 import { useAhaSettings } from "../use-aha-settings";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
-import { Badge } from "../../ui/badge";
-import { Button } from "../../ui/button";
-import type { DispatcherModelConfig, ModelCategory } from "../../../types";
-import {
-  bindPurpose,
-  getPurposeBinding,
-  getPurposeConfigs,
-  modelCapabilityTags,
-  type PurposeDef,
-} from "./provider-registry";
-import {
-  entriesForCategory,
-  entryLabel,
-  findEnabledEntryForConfig,
-  purposeCategory,
-} from "./model-library";
+import { FieldLabel } from "../FieldLabel";
+import type { ModelLibraryEntry } from "../../../types";
+import { bindPurpose, getPurposeBinding, entryLabel, type PurposeDef } from "./model-library";
 
 const UNBOUND = "__unbound__";
-const STALE = "__stale__";
-const MANUAL = "__manual__";
+const PREVIOUS = "__previous__";
 
-/**
- * 模型用途绑定下拉：选项来自「模型服务」页对应分类的模型库条目。
- * 选中后写入对库条目的 libraryId 引用（凭据与容量读取时由库回填）。
- */
-export function PurposeSelect({
-  def,
-  onNavigateProviders,
-}: {
-  def: PurposeDef;
-  onNavigateProviders: (category: ModelCategory) => void;
-}) {
-  const store = useAhaSettings();
-  const settings = store.settings;
-  const category = purposeCategory(def.kind);
-  const errorId = useId();
-  const entries = entriesForCategory(settings?.modelLibrary ?? [], category, {
-    enabledOnly: true,
-  });
-
-  const binding = settings ? getPurposeBinding(settings, def.kind) : null;
-  const boundEntry = settings
-    ? findEnabledEntryForConfig(settings.modelLibrary ?? [], binding)
-    : undefined;
-
-  const rawConfig: DispatcherModelConfig | undefined = settings
-    ? getPurposeConfigs(settings, def.kind).find((config) => config.active)
-    : undefined;
-
-  const staleConfig = !boundEntry && rawConfig?.libraryId ? rawConfig : undefined;
-  const manualConfig =
-    !boundEntry && !rawConfig?.libraryId && rawConfig?.url.trim() ? rawConfig : undefined;
-
-  const bindingValue = boundEntry
-    ? boundEntry.id
-    : staleConfig
-      ? STALE
-      : manualConfig
-        ? MANUAL
-        : UNBOUND;
-
-  const staleLabel = staleConfig
-    ? staleConfig.model || staleConfig.url || staleConfig.libraryId || ""
-    : "";
-  const manualLabel = manualConfig ? manualConfig.model || manualConfig.url : "";
-  const triggerLabel = boundEntry
-    ? entryLabel(boundEntry)
-    : staleConfig
-      ? `${staleLabel}（已失效）`
-      : manualConfig
-        ? `${manualLabel}（手动配置）`
-        : "未配置";
-
-  const fieldId = `purpose:${def.kind}`;
-  const fieldError = store.saveError?.fieldId === fieldId ? store.saveError.message : null;
-
-  function handleChange(value: string) {
-    if (value === UNBOUND || value === STALE) {
-      store.updateSettings(
-        (prev) => bindPurpose(prev, def.kind, { url: "", apiKey: "", model: "" }),
-        fieldId,
-      );
-      return;
-    }
-    if (value === MANUAL) return;
-    const entry = entries.find((item) => item.id === value);
-    if (!entry) return;
-    store.updateSettings((prev) => bindPurpose(prev, def.kind, entry), fieldId);
-  }
-
-  if (entries.length === 0 && !staleConfig && !manualConfig) {
-    return (
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground">
-        <span>该分类暂无可用模型</span>
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="px-0"
-          onClick={() => onNavigateProviders(category)}
-        >
-          前往「模型服务」添加
-        </Button>
-      </div>
-    );
-  }
+export function PurposeSelect({ def, entries }: { def: PurposeDef; entries: ModelLibraryEntry[] }) {
+  const { settings, updateSettings, saveError } = useAhaSettings();
+  const id = useId();
+  if (!settings) return null;
+  const binding = getPurposeBinding(settings, def.kind);
+  const current = entries.find((e) => e.id === binding?.libraryId);
+  const previous =
+    binding && !current
+      ? binding.libraryId
+        ? "原模型已停用或删除"
+        : (binding.model || binding.url) + "（手动配置）"
+      : null;
+  const fieldId = "purpose:" + def.kind;
+  const error = saveError?.fieldId === fieldId ? saveError.message : null;
 
   return (
-    <div className="w-full min-w-0 space-y-1.5">
-      <Select value={bindingValue} onValueChange={handleChange}>
-        <SelectTrigger
-          aria-label={def.title}
-          aria-invalid={Boolean(fieldError)}
-          aria-describedby={fieldError ? errorId : undefined}
-          className="w-full min-w-0 text-xs [&>span]:min-w-0 [&>span]:truncate"
-        >
-          <SelectValue placeholder="未配置">{triggerLabel}</SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={UNBOUND}>未配置</SelectItem>
-          {staleConfig && (
-            <SelectItem value={STALE}>
-              <span className="flex min-w-0 flex-col gap-0.5 py-0.5">
-                <span className="truncate font-medium">{staleLabel}</span>
-                <span className="text-2xs font-normal text-warning">
-                  条目已停用或不在模型库中；改选「未配置」或其它模型可清除
-                </span>
-              </span>
-            </SelectItem>
-          )}
-          {manualConfig && (
-            <SelectItem value={MANUAL}>
-              <span className="block truncate">{manualLabel}（手动配置）</span>
-            </SelectItem>
-          )}
-          {entries.map((entry) => (
-            <SelectItem key={entry.id} value={entry.id}>
-              <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className="truncate">{entryLabel(entry)}</span>
-                {modelCapabilityTags(entry.model, entry.contextWindow).map((tag) => (
-                  <Badge key={tag} variant="outline" className="px-1.5 py-0 text-2xs font-normal">
-                    {tag}
-                  </Badge>
-                ))}
-              </span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {fieldError && (
-        <p id={errorId} className="text-xs leading-5 text-destructive" role="alert">
-          {fieldError}
+    <div className="grid min-w-0 items-center gap-2 py-3 @lg:grid-cols-2 @lg:gap-4">
+      <div className="min-w-0">
+        <FieldLabel label={def.title} />
+        <p id={id} className="mt-1 text-xs leading-5 text-muted-foreground">
+          {def.description}
         </p>
-      )}
+      </div>
+      <div className="min-w-0">
+        <Select
+          value={current?.id ?? (previous ? PREVIOUS : UNBOUND)}
+          onValueChange={(value) => {
+            const target = value === UNBOUND ? null : entries.find((entry) => entry.id === value);
+            if (target !== undefined)
+              updateSettings((prev) => bindPurpose(prev, def.kind, target), fieldId);
+          }}
+        >
+          <SelectTrigger
+            aria-label={def.title}
+            aria-describedby={id}
+            aria-invalid={Boolean(error)}
+            className="w-full min-w-0 [&>span]:min-w-0 [&>span]:truncate"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={UNBOUND}>未绑定</SelectItem>
+            {previous && (
+              <SelectItem disabled value={PREVIOUS}>
+                {previous}
+              </SelectItem>
+            )}
+            {entries.map((entry) => (
+              <SelectItem key={entry.id} value={entry.id}>
+                {entryLabel(entry)}
+                {entry.contextWindow && (
+                  <span className="ms-2 text-2xs text-muted-foreground">
+                    {entry.contextWindow.toLocaleString()} tokens
+                  </span>
+                )}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {error && (
+          <p role="alert" className="mt-1 text-xs text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
     </div>
   );
 }

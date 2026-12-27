@@ -2,14 +2,13 @@
 //!
 //! 两层配置模型：
 //! - 全局注册表：SQLite `mcp_servers` 表，与应用生命周期相同，对所有聊天与项目生效；
-//! - 项目级覆盖：`<repo>/.jkcodingagent/mcp.json`，随仓库走；同名服务器项目覆盖全局。
+//! - 项目级覆盖：`<repo>/.jkcodingagent/mcp.json`，同名服务器项目覆盖全局。工作台中的开关按项目 ID 单独存于本地。
 //!
 //! 运行时入口是 `registry::McpRegistry`：按作用域缓存服务器健康状态与工具清单，
 //! 供状态展示与设置页工具勾选使用；外部 MCP 服务器的连接与工具调用由
 //! `tnbs-agent` 内核在回合内自行建立（`turn_config` 注入 `SubmitTurn.mcp_servers`）。
 
 pub(crate) mod commands;
-pub(crate) mod project_file;
 pub(crate) mod registry;
 pub(crate) mod transport;
 
@@ -20,7 +19,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-pub(crate) use project_file::ensure_project_mcp_file;
 pub(crate) use registry::McpRegistry;
 
 /// MCP 配置作用域：决定合并哪几层配置、缓存键与工具可见面。

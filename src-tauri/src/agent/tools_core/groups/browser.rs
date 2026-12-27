@@ -27,21 +27,18 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["url"]
             }),
         },
-        |ctx| {
-            Box::pin(async move {
-                // PathSandboxHook 已按工作区和敏感路径规则规范化 URL。
+        |ctx| async move {
+                // 调度器已按工作区和敏感路径规则规范化 URL。
                 let target = string_arg(&ctx.args, "url")
                     .ok_or_else(|| ToolError::new("错误：url 不能为空"))?;
                 let app = ctx.deps.app_handle.clone().ok_or_else(|| {
                     ToolError::new("错误：浏览器需要桌面应用运行环境，当前调用无 AppHandle")
                 })?;
                 let manager = app.state::<BrowserManager>();
-                let project_path = ctx.deps.session_root.to_string_lossy().into_owned();
                 let result = manager
                     .command(
                         app.clone(),
                         ctx.deps.workspace_id.clone(),
-                        project_path,
                         "open_url",
                         json!({ "url": target, "timeout": 30_000 }),
                     )
@@ -56,7 +53,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                         }
                     })?;
                 ToolOutput::json_pretty(&json!({ "opened": true, "result": result }))
-            })
         },
     );
 }
@@ -70,7 +66,7 @@ pub(crate) async fn resolve_target_url(
     if url.is_empty() {
         return Err(ToolError::new("错误：URL 不能为空").with_code("invalid_args"));
     }
-    let parsed = if crate::agent::tools_core::hooks::has_url_scheme(&url) {
+    let parsed = if has_url_scheme(&url) {
         let parsed = Url::parse(&url).map_err(|error| {
             ToolError::new(format!("错误：无效网址：{error}")).with_code("invalid_args")
         })?;
@@ -95,7 +91,7 @@ pub(crate) async fn resolve_target_url(
         } else {
             url
         };
-        let resolved = resolve_path(&session_root, true, &extra_dirs, &path)
+        let resolved = resolve_path(&session_root, &extra_dirs, &path)
             .map_err(|e| ToolError::new(e).with_code("path_sandbox_denied"))?;
         if !resolved.is_file() {
             return Err(ToolError::new(format!(
@@ -115,6 +111,18 @@ pub(crate) async fn resolve_target_url(
     })
     .await
     .map_err(|e| ToolError::new(format!("错误：URL 路径校验任务失败：{e}")))?
+}
+
+fn has_url_scheme(raw: &str) -> bool {
+    let Some(colon) = raw.find(':') else {
+        return false;
+    };
+    let head = &raw[..colon];
+    !head.is_empty()
+        && head.starts_with(|c: char| c.is_ascii_alphabetic())
+        && head
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
 #[cfg(test)]
@@ -200,5 +208,16 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code.as_deref(), Some("path_sandbox_denied"));
+    }
+    #[test]
+    fn url_scheme_detection_distinguishes_paths_from_urls() {
+        use super::has_url_scheme;
+        assert!(has_url_scheme("ftp://example.com/x"));
+        assert!(has_url_scheme("https://example.com"));
+        assert!(has_url_scheme("javascript:alert(1)"));
+        assert!(!has_url_scheme("./a:b/file.txt"));
+        assert!(has_url_scheme("a:b/file.txt"));
+        assert!(!has_url_scheme("/tmp/plain-file"));
+        assert!(!has_url_scheme("../../etc/passwd"));
     }
 }

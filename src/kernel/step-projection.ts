@@ -1,6 +1,6 @@
 /**
  * 按「模型步」组织消息流的纯投影协议：
- * - 每个步骤内按 `think → 工具活动 → 草稿正文` 渲染（`think` 与 `工具活动` 默认折叠）；
+ * - 每个步骤内按 `think → 工具活动 → 草稿正文` 渲染；
  * - 每个回合段最后的主智能体正文作为「最终结论」外置：结论出现后整段过程默认折叠全部，
  *   单独渲染最终结论正文；尚未出现结论且回合运行中时过程段默认展开；
  * - 待处理的 `userInput` 审批/澄清卡片始终置底浮动。
@@ -37,18 +37,16 @@ export type KernelRenderEntry =
       defaultOpen: boolean;
       running: boolean;
       reasoningCount: number;
-      toolCount: number;
+      tools: ToolBlock[];
       draftCount: number;
-      runningTools: number;
-      errorTools: number;
     }
   | { kind: "conclusion"; key: string; block: AgentBlock };
 
 /**
  * 过程段内部展示项：连续「无正文」步骤（只有 think / 工具，没有可见草稿正文或额外卡片）
- * 合并为一个折叠活动块，避免逐条平铺拖长消息流；带正文的步骤保持原顺序独立渲染。
+ * 合并为一组相邻活动，带正文的步骤保持原顺序独立渲染。
  */
-export type KernelProcessItem =
+type KernelProcessItem =
   | {
       kind: "activity";
       key: string;
@@ -244,10 +242,8 @@ export function projectKernelRenderEntries(
         defaultOpen: !settled && !conclusion,
         running: running && !settled,
         reasoningCount,
-        toolCount: tools.length,
+        tools,
         draftCount,
-        runningTools: tools.filter((t) => t.status === "running").length,
-        errorTools: tools.filter((t) => t.status === "error").length,
       });
     }
 

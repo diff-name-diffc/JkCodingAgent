@@ -25,7 +25,6 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use tonic::transport::Channel;
 
-use crate::agent::tool_policy::ToolTimeoutDefaults;
 use crate::agent::tools_core::BusinessToolDeps;
 use crate::agent::DispatcherState;
 use crate::mcp_tools_server::{BusinessMcpHttpHost, BusinessToolsMcpServer};
@@ -75,7 +74,8 @@ impl KernelManager {
             ssh_manager: dispatcher.ssh_manager(),
             log_snapshots: dispatcher.log_snapshots().clone(),
             term_registry: dispatcher.term_registry(),
-            tool_timeouts: ToolTimeoutDefaults::default(),
+            tool_timeouts: Default::default(),
+            image_model: None,
             app_handle: Some(app_handle),
         });
 

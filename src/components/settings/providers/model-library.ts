@@ -1,145 +1,177 @@
-import type { AhaSettingsV2, ModelCategory, ModelLibraryEntry } from "../../../types";
-import { PURPOSE_DEFS, getPurposeConfigs, type PurposeKind } from "./provider-registry";
+import type {
+  AhaSettingsV2,
+  DispatcherModelConfig,
+  ModelCategory,
+  ModelLibraryEntry,
+} from "../../../types";
 
-/**
- * 分类模型库（纯函数层）。
- *
- * 模型库按模型调用方式分类（text/vision/image/...），每个条目独立持有
- * url/apiKey/model，存于 `AhaSettingsV2.modelLibrary`。「模型服务」页按分类
- * 分标签管理条目；「模型用途」页从对应分类的条目中选择，选中后把
- * url/apiKey/model 拷贝进用途槽位（见 provider-registry.ts 的 bindPurpose）。
- */
+export const ENTRY_MAX_TOKENS_RANGE = { min: 1024, max: 1_048_576 };
+export const ENTRY_CONTEXT_WINDOW_RANGE = { min: 1024, max: 100_000_000 };
 
-export type ModelCategoryDef = {
+export const CATEGORY_DEFS = [
+  { category: "text", label: "对话", testKind: "chat", hasCapacityFields: true },
+  { category: "vision", label: "视觉", testKind: "vision", hasCapacityFields: true },
+  { category: "image", label: "图片生成", testKind: "image", hasCapacityFields: false },
+  { category: "imageEdit", label: "图片编辑", testKind: "imageEdit", hasCapacityFields: false },
+] as const satisfies readonly {
   category: ModelCategory;
   label: string;
-  description: string;
-  /** dispatcher_test_model 的 kind 参数。 */
   testKind: string;
-  /** 「获取模型」对该分类无意义（非 OpenAI 兼容 /v1/models）时隐藏。 */
-  isModelListFetchable: boolean;
-  /** 容量字段（输出预算 / 上下文窗口）仅对走聊天补全的文本/视觉类目有意义。 */
   hasCapacityFields: boolean;
-};
+}[];
+export type ModelCategoryDef = (typeof CATEGORY_DEFS)[number];
 
-/** 容量字段合法区间（与后端 settings.rs 的 normalize_capacity 常量一致）：
- * 输出预算对齐子智能体 maxOutputTokens 的既有校验先例。 */
-export const ENTRY_MAX_TOKENS_RANGE = { min: 1024, max: 1_048_576 } as const;
-export const ENTRY_CONTEXT_WINDOW_RANGE = { min: 1024, max: 100_000_000 } as const;
-
-export const CATEGORY_DEFS: ModelCategoryDef[] = [
+export const PURPOSE_DEFS = [
   {
+    kind: "chatChat",
     category: "text",
-    label: "对话模型",
-    description: "用于项目和普通聊天的主模型与摘要模型。",
-    testKind: "chat",
-    isModelListFetchable: true,
-    hasCapacityFields: true,
+    title: "普通聊天",
+    description: "分类会话默认使用的模型。",
   },
   {
+    kind: "projectChat",
+    category: "text",
+    title: "项目会话",
+    description: "用于项目对话和 Git 提交信息。",
+  },
+  {
+    kind: "projectSummary",
+    category: "text",
+    title: "Python 运行解释",
+    description: "解释代码块的运行结果。",
+  },
+  {
+    kind: "vision",
     category: "vision",
-    label: "视觉模型",
-    description: "用户上传图片时使用的多模态模型。",
-    testKind: "vision",
-    isModelListFetchable: true,
-    hasCapacityFields: true,
+    title: "架构助手",
+    description: "结合画板截图分析架构。未绑定时使用聊天模型。",
   },
   {
+    kind: "image",
     category: "image",
-    label: "图片生成",
-    description: "generate_image 工具使用的图片生成模型。",
-    testKind: "image",
-    isModelListFetchable: true,
-    hasCapacityFields: false,
+    title: "图片生成",
+    description: "供 generate_image 工具调用。",
   },
   {
+    kind: "imageEdit",
     category: "imageEdit",
-    label: "图片编辑",
-    description: "edit_image 工具使用的图片编辑模型。",
-    testKind: "imageEdit",
-    isModelListFetchable: true,
-    hasCapacityFields: false,
+    title: "图片编辑",
+    description: "供 edit_image 调用。未绑定时沿用图片生成模型。",
   },
-  {
-    category: "asr",
-    label: "语音识别",
-    description: "实时语音识别配置，URL 为 WebSocket 地址。",
-    testKind: "asr",
-    isModelListFetchable: false,
-    hasCapacityFields: false,
-  },
-  {
-    category: "tts",
-    label: "语音合成",
-    description: "预留的文本转语音模型配置。",
-    testKind: "tts",
-    isModelListFetchable: false,
-    hasCapacityFields: false,
-  },
-  {
-    category: "embedding",
-    label: "向量模型",
-    description: "预留的向量模型配置。",
-    testKind: "embedding",
-    isModelListFetchable: true,
-    hasCapacityFields: false,
-  },
-];
+] as const;
+export type PurposeDef = (typeof PURPOSE_DEFS)[number];
+type PurposeKind = PurposeDef["kind"];
 
-export function categoryDef(category: ModelCategory): ModelCategoryDef {
-  return CATEGORY_DEFS.find((def) => def.category === category)!;
+const SHARED_FIELDS = {
+  vision: "visionModelConfigs",
+  image: "imageModelConfigs",
+  imageEdit: "imageEditModelConfigs",
+} as const;
+
+function configs(settings: AhaSettingsV2, kind: PurposeKind) {
+  switch (kind) {
+    case "chatChat":
+      return settings.chat.chatModelConfigs;
+    case "projectChat":
+      return settings.project.chatModelConfigs;
+    case "projectSummary":
+      return settings.project.summaryModelConfigs;
+    default:
+      return settings.shared[SHARED_FIELDS[kind]];
+  }
 }
 
-const PURPOSE_CATEGORY_MAP: Record<PurposeKind, ModelCategory> = {
-  projectChat: "text",
-  projectSummary: "text",
-  chatChat: "text",
-  chatSummary: "text",
-  vision: "vision",
-  image: "image",
-  imageEdit: "imageEdit",
-  asr: "asr",
-  tts: "tts",
-  embedding: "embedding",
-};
+/** 保留已停用条目的引用，界面能明确提示失效原因。 */
+export function getPurposeBinding(settings: AhaSettingsV2, kind: PurposeKind) {
+  const entries = configs(settings, kind);
+  return entries.find((config) => config.active) ?? entries[0] ?? null;
+}
 
-/** 用途 → 模型库分类。用途下拉只列出对应分类的条目。 */
-export function purposeCategory(kind: PurposeKind): ModelCategory {
-  return PURPOSE_CATEGORY_MAP[kind];
+export function bindPurpose(
+  settings: AhaSettingsV2,
+  kind: PurposeKind,
+  target: Pick<ModelLibraryEntry, "id" | "url" | "apiKey" | "model"> | null,
+): AhaSettingsV2 {
+  const next: DispatcherModelConfig[] = target
+    ? [
+        {
+          libraryId: target.id,
+          url: target.url,
+          apiKey: target.apiKey,
+          model: target.model,
+          active: true,
+        },
+      ]
+    : [];
+  switch (kind) {
+    case "chatChat":
+      return { ...settings, chat: { ...settings.chat, chatModelConfigs: next } };
+    case "projectChat":
+      return { ...settings, project: { ...settings.project, chatModelConfigs: next } };
+    case "projectSummary":
+      return { ...settings, project: { ...settings.project, summaryModelConfigs: next } };
+    default:
+      return { ...settings, shared: { ...settings.shared, [SHARED_FIELDS[kind]]: next } };
+  }
 }
 
 export function createEntry(category: ModelCategory): ModelLibraryEntry {
   return { id: crypto.randomUUID(), category, url: "", apiKey: "", model: "", enabled: true };
 }
 
-/** 某分类下的条目（可选只取启用中的），按别名/模型名排序。 */
-export function entriesForCategory(
-  library: ModelLibraryEntry[],
-  category: ModelCategory,
-  options?: { enabledOnly?: boolean },
-): ModelLibraryEntry[] {
-  return library
-    .filter(
-      (entry) => entry.category === category && (!options?.enabledOnly || entry.enabled !== false),
-    )
-    .sort((a, b) => entryLabel(a).localeCompare(entryLabel(b)));
-}
-
 export function entryLabel(entry: ModelLibraryEntry): string {
   return entry.alias?.trim() || entry.model.trim() || "未命名模型";
 }
 
-// ── 条目 CRUD（返回新 settings，不落盘） ──────────────────────────────────────
+export function entriesForCategory(
+  library: ModelLibraryEntry[],
+  category: ModelCategory,
+  options?: { enabledOnly?: boolean },
+) {
+  return library.filter(
+    (entry) => entry.category === category && (!options?.enabledOnly || entry.enabled),
+  );
+}
 
-export function upsertLibraryEntry(
-  settings: AhaSettingsV2,
-  entry: ModelLibraryEntry,
-): AhaSettingsV2 {
-  const library = settings.modelLibrary ?? [];
-  const index = library.findIndex((item) => item.id === entry.id);
-  const next =
-    index >= 0 ? library.map((item) => (item.id === entry.id ? entry : item)) : [...library, entry];
-  return { ...settings, modelLibrary: next };
+export function findEnabledEntryForConfig(
+  library: ModelLibraryEntry[],
+  config: DispatcherModelConfig | null,
+) {
+  const id = config?.libraryId?.trim();
+  return id ? library.find((entry) => entry.enabled && entry.id === id) : undefined;
+}
+
+export type ConversationPurpose = "chatChat" | "projectChat" | "vision";
+
+/** 与宿主路由一致。只有未绑定视觉用途的画板才沿用聊天模型，停用的绑定须显式修复。 */
+export function conversationModels(settings: AhaSettingsV2 | null, purpose: ConversationPurpose) {
+  const library = settings?.modelLibrary ?? [];
+  const category = purpose === "vision" ? "vision" : "text";
+  const models = entriesForCategory(library, category, { enabledOnly: true });
+  const binding = settings && getPurposeBinding(settings, purpose);
+  const fromChat = purpose === "vision" && !binding;
+  const target = fromChat && settings ? getPurposeBinding(settings, "chatChat") : binding;
+  const entry = findEnabledEntryForConfig(
+    fromChat ? library.filter((e) => e.category === "text") : models,
+    target,
+  );
+  // 兼容旧库中未引用 libraryId 的完整配置，由宿主按用途读取。
+  const active = target?.libraryId ? entry : target;
+  const ready = !!(active?.url.trim() && active.apiKey.trim() && active.model.trim());
+  const label = entry ? entryLabel(entry) : active?.model.trim();
+  return {
+    models,
+    activeEntryId: entry?.id,
+    activeLabel: label && fromChat ? `${label} · 普通聊天` : label,
+    ready,
+    category,
+  } as const;
+}
+
+export function entryUsageTitles(settings: AhaSettingsV2, entry: ModelLibraryEntry) {
+  return PURPOSE_DEFS.filter(
+    (def) => getPurposeBinding(settings, def.kind)?.libraryId === entry.id,
+  ).map((def) => def.title);
 }
 
 export function patchLibraryEntry(
@@ -149,45 +181,12 @@ export function patchLibraryEntry(
 ): AhaSettingsV2 {
   return {
     ...settings,
-    modelLibrary: (settings.modelLibrary ?? []).map((item) =>
+    modelLibrary: settings.modelLibrary.map((item) =>
       item.id === id ? { ...item, ...patch } : item,
     ),
   };
 }
 
-export function removeLibraryEntry(settings: AhaSettingsV2, id: string): AhaSettingsV2 {
-  return {
-    ...settings,
-    modelLibrary: (settings.modelLibrary ?? []).filter((item) => item.id !== id),
-  };
-}
-
-// ── 引用统计 ──────────────────────────────────────────────────────────────────
-
-/** 用途绑定与库条目的匹配：一律按 libraryId 引用（凭据由后端从库解析）。 */
-function configMatchesEntry(config: { libraryId?: string }, entry: ModelLibraryEntry): boolean {
-  const libraryId = config.libraryId?.trim();
-  return Boolean(libraryId) && libraryId === entry.id;
-}
-
-/**
- * 在模型库中查找与某用途绑定配置匹配的启用条目（按 libraryId 引用匹配）。
- * 设置页与聊天输入框的模型下拉用它确定「当前生效」的库条目，保证两处一致。
- */
-export function findEnabledEntryForConfig(
-  library: ModelLibraryEntry[],
-  config: { libraryId?: string } | null | undefined,
-): ModelLibraryEntry | undefined {
-  if (!config) return undefined;
-  const libraryId = config.libraryId?.trim();
-  if (!libraryId) return undefined;
-  return library.find((entry) => entry.enabled !== false && libraryId === entry.id);
-}
-
-/** 引用该条目的用途标题列表（删除确认时展示）。 */
-export function entryUsageTitles(settings: AhaSettingsV2, entry: ModelLibraryEntry): string[] {
-  return PURPOSE_DEFS.filter((def) => {
-    const binding = getPurposeConfigs(settings, def.kind).find((config) => config.active);
-    return binding ? configMatchesEntry(binding, entry) : false;
-  }).map((def) => def.title);
+export function removeLibraryEntry(settings: AhaSettingsV2, id: string) {
+  return { ...settings, modelLibrary: settings.modelLibrary.filter((item) => item.id !== id) };
 }

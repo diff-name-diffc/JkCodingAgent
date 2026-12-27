@@ -10,7 +10,6 @@ pub const DEFAULT_PLAIN_CHAT_SYSTEM_PROMPT: &str =
 pub struct DispatcherAgentConfig {
     pub root_dir: PathBuf,
     pub db_path: PathBuf,
-    pub temperature: f32,
 }
 
 pub fn resolve_home_dir() -> Result<PathBuf> {
@@ -26,7 +25,6 @@ impl DispatcherAgentConfig {
         Ok(Self {
             db_path: root_dir.join("jkbot.sqlite3"),
             root_dir,
-            temperature: 0.1,
         })
     }
 }

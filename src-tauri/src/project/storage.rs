@@ -110,69 +110,14 @@ pub async fn project_delete(
     browser_manager: tauri::State<'_, crate::browser::BrowserManager>,
     project_id: String,
 ) -> CommandResult<ProjectDeleteResult> {
-    let (_browser_cleanups, session_ids) = {
-        let db = state.db().clone();
-        let project_id_for_guard = project_id.clone();
-        let session_ids =
-            tokio::task::spawn_blocking(move || db.project_session_ids(&project_id_for_guard))
-                .await
-                .context("查询项目会话任务失败")
-                .and_then(|inner| inner.context("查询项目会话失败"))
-                .into_command_result()?;
-        let mut cleanups = Vec::with_capacity(session_ids.len());
-        for session_id in &session_ids {
-            if let Ok(log_block) = state.log_snapshots().block_workspace(session_id) {
-                log_block.finish(true);
-            }
-            if let Ok(guard) = browser_manager.remove_session(state.db(), session_id).await {
-                cleanups.push(guard);
-            }
-        }
-        (cleanups, session_ids)
-    };
-    if !session_ids.is_empty() {
-        if let Ok((mut client, _)) = kernel.ensure_client().await {
-            for thread_id in &session_ids {
-                if let Ok(req) = kernel.grpc().identity_request(
-                    crate::kernel::proto::v1::DeleteThreadRequest {
-                        thread_id: thread_id.clone(),
-                    },
-                    None,
-                ) {
-                    if let Err(status) = client.delete_thread(req).await {
-                        if status.code() != tonic::Code::NotFound {
-                            eprintln!("删除项目关联内核线程失败（{thread_id}）：{status}");
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let db = state.db().clone();
-    let result = tokio::task::spawn_blocking(move || {
-        let plan = db.delete_project(&project_id)?;
-        crate::agent::db::projects::cleanup_project_files(&plan);
-        // 会话资源清理规范：被删会话的内存状态（命令执行台账）同步回收。
-        for session_id in &plan.deleted_session_ids {
-            crate::agent::command_history::forget_session(session_id);
-        }
-        anyhow::Ok(ProjectDeleteResult {
-            deleted_session_ids: plan.deleted_session_ids,
-        })
+    let deleted_session_ids = crate::kernel::cleanup::delete(
+        &state,
+        &kernel,
+        &browser_manager,
+        crate::kernel::cleanup::Target::Project(project_id),
+    )
+    .await?;
+    Ok(ProjectDeleteResult {
+        deleted_session_ids,
     })
-    .await
-    .context("删除项目任务失败")
-    .and_then(|inner| inner.context("删除项目失败"));
-    // 会话资源清理规范：被删会话打开的交互终端一并关闭（tmux 会话随 kill
-    // 不在远端残留）。终端关闭是 async，放 DB 事务成功之后执行；连接不可达
-    // 时 close 内部容忍失败（best-effort）。
-    if let Ok(delete_result) = &result {
-        for session_id in &delete_result.deleted_session_ids {
-            state
-                .term_registry()
-                .close_session_terms(&state.ssh_manager(), session_id)
-                .await;
-        }
-    }
-    result.into_command_result()
 }

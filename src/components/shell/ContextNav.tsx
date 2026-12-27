@@ -143,10 +143,10 @@ export function ContextNav({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="group flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-muted"
+              className="group flex h-control-lg pointer-coarse:min-h-control-touch min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-muted"
               title={`当前项目：${project.name}（点击切换）`}
             >
-              <ProjectAvatar name={project.name} size={22} />
+              <ProjectAvatar name={project.name} size="sm" />
               <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
                 {project.name}
               </span>
@@ -166,7 +166,7 @@ export function ContextNav({
                       className="min-w-0 flex-1"
                       onSelect={() => onSwitchProject(p)}
                     >
-                      <ProjectAvatar name={p.name} size={18} />
+                      <ProjectAvatar name={p.name} size="xs" />
                       <span className="min-w-0 flex-1 truncate">{p.name}</span>
                       {p.id === project.id && (
                         <Check className="size-3.5 text-primary" aria-hidden="true" />
@@ -247,7 +247,7 @@ export function ContextNav({
               aria-selected={active}
               tabIndex={active ? 0 : -1}
               className={cn(
-                "h-7 rounded-md text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring",
+                "h-control-sm pointer-coarse:min-h-control-touch rounded-md text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring",
                 active
                   ? "bg-card text-foreground shadow-xs"
                   : "text-muted-foreground hover:text-foreground",
@@ -276,7 +276,7 @@ export function ContextNav({
         {...splitterKeyboard}
         data-dragging={dragWidth != null}
         onPointerDown={startResize}
-        className="group absolute inset-y-0 -right-1 z-30 w-2 cursor-col-resize touch-none focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring"
+        className="group absolute inset-y-0 right-0 z-30 w-2 cursor-col-resize touch-none focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring"
       >
         <span
           aria-hidden="true"

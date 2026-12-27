@@ -3,7 +3,6 @@ use crate::agent::log_snapshot::model::LogSource;
 use crate::agent::log_snapshot::query::{MatchMode, OutputMode, SearchEngine};
 use crate::agent::log_snapshot::store::SnapshotStore;
 use crate::agent::log_snapshot::update::UpdateContext;
-use crate::agent::review_gate::ToolReviewContext;
 use crate::ssh_tool::SshSessionManager;
 
 struct Fixture {
@@ -37,7 +36,6 @@ impl Fixture {
             session_root: session_root.clone(),
             extra_allowed_dirs: Vec::new(),
             ssh_manager: SshSessionManager::new(pool.clone()),
-            review_context: ToolReviewContext::disabled(),
         };
         let store = SnapshotStore::new(session_root, "session-one".into());
         Self {
@@ -113,8 +111,7 @@ async fn repeated_update_replaces_generation_and_preserves_exact_search_and_read
     assert!(metrics.index_ratio.unwrap() > 0.0);
     assert!(
         metrics.total_duration_ms
-            >= metrics.review_duration_ms
-                + metrics.download_duration_ms
+            >= metrics.download_duration_ms
                 + metrics.index_duration_ms
                 + metrics.publish_duration_ms
     );
@@ -579,4 +576,69 @@ async fn source_warnings_are_exposed_in_search_and_read() {
         .warnings
         .iter()
         .any(|warning| warning.contains("测试来源")));
+}
+
+#[tokio::test]
+async fn byte_read_does_not_loop_on_incomplete_utf8_at_eof() {
+    let fixture = Fixture::new();
+    std::fs::write(&fixture.source, b"ok\xe4\xb8").unwrap();
+    fixture.update_ready(fixture.options().sources).await;
+    let page = fixture
+        .manager
+        .read(
+            fixture.store.clone(),
+            LogReadRequest {
+                snapshot_id: "incident".into(),
+                file_id: 1,
+                line_number: None,
+                before: 0,
+                after: 0,
+                byte_offset: Some(2),
+                max_bytes: 1024,
+                max_line_chars: 1024,
+            },
+        )
+        .await
+        .expect("读取日志末尾");
+    assert_eq!(page.next_byte_offset, None);
+    assert_eq!(page.text.as_deref(), Some("�"));
+    assert!(page
+        .warnings
+        .iter()
+        .any(|message| message.contains("UTF-8")));
+}
+
+#[tokio::test]
+async fn dropped_start_does_not_leave_a_queued_job() {
+    use std::future::{poll_fn, Future};
+    use std::task::Poll;
+
+    let fixture = Fixture::new();
+    {
+        let mut start = Box::pin(
+            fixture
+                .manager
+                .start_update(fixture.context.clone(), fixture.options()),
+        );
+        // 单线程 runtime：登记后停在首次持久化等待点，后台任务尚未收到调度。
+        poll_fn(|cx| {
+            assert!(start.as_mut().poll(cx).is_pending());
+            if fixture.manager.inner.jobs.lock().is_empty() {
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+        .await;
+    }
+    let status = fixture
+        .manager
+        .status(fixture.store.clone(), "incident", 5)
+        .await
+        .unwrap();
+    assert_eq!(
+        status.update.expect("更新记录").state,
+        UpdateState::Cancelled
+    );
+    assert!(fixture.manager.block_workspace("session-one").is_ok());
 }

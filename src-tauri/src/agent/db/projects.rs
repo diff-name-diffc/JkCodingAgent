@@ -118,11 +118,12 @@ impl DispatcherDb {
     }
 
     /// 列出项目关联的内核线程 id（`project_delete` 据此逐个清理日志快照阻断、
-    /// 浏览器会话、内核线程与交互终端，并回收命令历史台账）。
+    /// 浏览器会话、内核线程与交互终端）。
     pub fn project_session_ids(&self, project_id: &str) -> Result<Vec<String>> {
         let conn = self.conn()?;
-        let mut stmt =
-            conn.prepare("SELECT thread_id FROM kernel_threads WHERE project_id = ?1")?;
+        let mut stmt = conn.prepare(
+            "SELECT thread_id FROM kernel_threads WHERE kind = 'project' AND project_id = ?1 ORDER BY thread_id",
+        )?;
         let ids = stmt
             .query_map(params![project_id], |row| row.get::<_, String>(0))?
             .collect::<std::result::Result<Vec<_>, _>>()
@@ -130,9 +131,13 @@ impl DispatcherDb {
         Ok(ids)
     }
 
-    pub(crate) fn delete_project(&self, project_id: &str) -> Result<ProjectCleanupPlan> {
+    pub(crate) fn delete_project(
+        &self,
+        project_id: &str,
+        expected_ids: &[String],
+    ) -> Result<ProjectCleanupPlan> {
         let mut conn = self.conn()?;
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         let project = tx
             .query_row(
@@ -146,7 +151,9 @@ impl DispatcherDb {
 
         let workspace_ids: Vec<String> = {
             let mut stmt = tx
-                .prepare("SELECT thread_id FROM kernel_threads WHERE project_id = ?1")
+                .prepare(
+                    "SELECT thread_id FROM kernel_threads WHERE kind = 'project' AND project_id = ?1 ORDER BY thread_id",
+                )
                 .context("load project kernel threads")?;
             let ids = stmt
                 .query_map(params![project_id], |row| row.get::<_, String>(0))?
@@ -155,6 +162,9 @@ impl DispatcherDb {
             ids
         };
 
+        if workspace_ids != expected_ids {
+            anyhow::bail!("项目会话列表已改变，请重新确认删除");
+        }
         let mut image_dirs: Vec<PathBuf> = Vec::new();
         for workspace_id in &workspace_ids {
             tx.execute(
@@ -287,11 +297,15 @@ mod tests {
         }
         drop(conn);
 
-        let plan = db.delete_project("p1").unwrap();
+        assert!(db.delete_project("p1", &["s1".into()]).is_err());
+        assert!(db.find_project("p1").unwrap().is_some());
+        let plan = db
+            .delete_project("p1", &["s1".into(), "s2".into()])
+            .unwrap();
         let mut deleted_ids = plan.deleted_session_ids.clone();
         deleted_ids.sort();
         assert_eq!(deleted_ids, vec!["s1", "s2"], "返回值带出被删会话 id");
-        cleanup_project_files(&plan);
+        assert_eq!(plan.workspace_dirs.len(), 2);
 
         let conn = db.conn().unwrap();
         let remaining_p1: i64 = conn
@@ -315,6 +329,6 @@ mod tests {
         assert!(db.find_project("p2").unwrap().is_some());
 
         // 删除不存在的项目显式报错。
-        assert!(db.delete_project("missing").is_err());
+        assert!(db.delete_project("missing", &[]).is_err());
     }
 }

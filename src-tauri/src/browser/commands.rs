@@ -12,7 +12,7 @@ use super::{
 /// 非空路径经 `validate_project_workspace` 校验（canonicalize + 已注册
 /// 工作区包含校验）——浏览器 profile 目录由该路径派生
 /// （`{project_path}/.jkcodingagent/browser-profile`，import 时还会整目录
-/// 读写），不得放行越权路径（与 G11-03 的执行入口同一闸门）。
+/// 读写），不得放行越权路径。
 async fn resolve_project_path(
     app: &AppHandle,
     project_path: Option<String>,
@@ -81,12 +81,9 @@ pub async fn browser_preview_set(
     manager: tauri::State<'_, BrowserManager>,
     session_id: String,
     observer_id: String,
-    tool_call_id: Option<String>,
     visible: bool,
 ) -> Result<(), String> {
-    manager
-        .preview_set(&session_id, observer_id, tool_call_id, visible)
-        .await
+    manager.preview_set(&session_id, observer_id, visible).await
 }
 
 #[tauri::command]

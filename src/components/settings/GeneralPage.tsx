@@ -51,32 +51,23 @@ function ThemePreview({ theme }: { theme: ThemePreference }) {
   return (
     <span
       aria-hidden="true"
-      className="grid h-[94px] grid-cols-[29%_minmax(0,1fr)] overflow-hidden rounded-[7px] border border-border-subtle"
+      className="grid h-24 grid-cols-3 overflow-hidden rounded-md border border-border-subtle"
       style={{ background: bg }}
     >
-      <span
-        className="flex flex-col gap-1.5 px-[7px] py-3.5"
-        style={{ background: palette.sidebar }}
-      >
-        <span
-          className="mb-[9px] h-[5px] w-3/5 rounded-full"
-          style={{ background: palette.accent }}
-        />
-        <span className="h-[3px] rounded-full" style={{ background: sidebarLine }} />
-        <span className="h-[3px] w-[72%] rounded-full" style={{ background: sidebarLine }} />
+      <span className="flex flex-col gap-1.5 px-2 py-3.5" style={{ background: palette.sidebar }}>
+        <span className="mb-2 h-1 w-3/5 rounded-full" style={{ background: palette.accent }} />
+        <span className="h-0.5 rounded-full" style={{ background: sidebarLine }} />
+        <span className="h-0.5 w-3/4 rounded-full" style={{ background: sidebarLine }} />
       </span>
-      <span className="flex min-w-0 flex-col items-start gap-1.5 px-[11px] pt-[18px] pb-[9px]">
+      <span className="col-span-2 flex min-w-0 flex-col items-start gap-1.5 px-3 pt-4 pb-2">
+        <span className="mb-0.5 h-1 w-2/5 rounded-full" style={{ background: palette.accent }} />
+        <span className="h-0.5 w-11/12 rounded-full" style={{ background: line }} />
+        <span className="h-0.5 w-2/3 rounded-full" style={{ background: line }} />
         <span
-          className="mb-0.5 h-[5px] w-[43%] rounded-full"
-          style={{ background: palette.accent }}
-        />
-        <span className="h-[3px] w-[90%] rounded-full" style={{ background: line }} />
-        <span className="h-[3px] w-[68%] rounded-full" style={{ background: line }} />
-        <span
-          className="mt-auto flex min-h-[18px] w-full items-center justify-end rounded-[5px] border p-1"
+          className="mt-auto flex min-h-5 w-full items-center justify-end rounded-xs border p-1"
           style={{ borderColor: `color-mix(in srgb, ${palette.ink} 20%, transparent)` }}
         >
-          <span className="size-2 rounded-[3px]" style={{ background: palette.accent }} />
+          <span className="size-2 rounded-xs" style={{ background: palette.accent }} />
         </span>
       </span>
     </span>
@@ -90,13 +81,13 @@ export function GeneralPage() {
   const current = normalizeThemePreference(settings.theme);
 
   return (
-    <div className="mx-auto max-w-3xl space-y-8">
+    <div className="@container flex flex-col gap-6 sm:gap-8">
       <fieldset className="m-0 min-w-0 border-0 p-0" aria-describedby={`${themeGroupId}-hint`}>
         <legend className="text-xs font-semibold text-foreground">工作区主题</legend>
         <p id={`${themeGroupId}-hint`} className="mt-1 text-xs leading-5 text-muted-foreground">
           即点即生效并自动保存；亮暗主题拥有各自独立的对比度令牌。
         </p>
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-3 @xl:grid-cols-3">
           {THEME_OPTIONS.map(({ value, label, description, icon: Icon }) => {
             const selected = current === value;
             return (
@@ -134,9 +125,7 @@ export function GeneralPage() {
                     </span>
                   )}
                 </span>
-                <span className="mt-1 text-[11px] leading-4 text-muted-foreground">
-                  {description}
-                </span>
+                <span className="mt-1 text-2xs leading-4 text-muted-foreground">{description}</span>
               </label>
             );
           })}
@@ -224,7 +213,7 @@ function KernelStatusSection() {
 
       <div className="space-y-2 px-4 text-xs">
         {status && (
-          <dl className="grid grid-cols-1 gap-1.5 text-xs text-muted-foreground sm:grid-cols-2">
+          <dl className="grid grid-cols-1 gap-1.5 text-xs text-muted-foreground @md:grid-cols-2">
             <div>
               <dt className="inline">协议版本：</dt>
               <dd className="inline text-foreground">
@@ -235,15 +224,15 @@ function KernelStatusSection() {
               <dt className="inline">内核版本：</dt>
               <dd className="inline text-foreground">{status.serverInfo?.serverVersion ?? "-"}</dd>
             </div>
-            <div className="sm:col-span-2">
+            <div className="@md:col-span-2">
               <dt className="inline">gRPC：</dt>
-              <dd className="inline break-all font-mono text-[11px] text-foreground">
+              <dd className="inline break-all font-mono text-2xs text-foreground">
                 {status.endpoint || "-"}
               </dd>
             </div>
-            <div className="sm:col-span-2">
+            <div className="@md:col-span-2">
               <dt className="inline">内置业务 MCP：</dt>
-              <dd className="inline break-all font-mono text-[11px] text-foreground">
+              <dd className="inline break-all font-mono text-2xs text-foreground">
                 {status.mcpHttpUrl}
               </dd>
             </div>
@@ -273,12 +262,12 @@ function KernelStatusSection() {
                 ) : (
                   <AlertCircle className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
                 )}
-                <code className="font-mono text-[11px] text-foreground">{server.name}</code>
+                <code className="font-mono text-2xs text-foreground">{server.name}</code>
                 <Badge variant={server.healthy ? "success" : "danger"}>
                   {server.healthy ? `${server.discoveredToolCount} 个工具` : "连接异常"}
                 </Badge>
                 {!server.healthy && server.error && (
-                  <span className="min-w-0 flex-1 break-words text-[11px] text-muted-foreground">
+                  <span className="min-w-0 flex-1 break-words text-2xs text-muted-foreground">
                     {server.error}
                   </span>
                 )}

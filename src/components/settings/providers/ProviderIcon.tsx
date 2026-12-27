@@ -10,44 +10,20 @@ function hostnameOf(url: string): string {
   }
 }
 
-export function ProviderIcon({
-  url,
-  name,
-  size = 20,
-}: {
-  url: string;
-  name: string;
-  size?: number;
-}) {
+export function ProviderIcon({ url, name }: { url: string; name: string }) {
   const host = hostnameOf(url);
-  if (host.includes("openai.com")) {
-    return (
-      <img
-        src={chatgptLogo}
-        alt=""
-        width={size}
-        height={size}
-        className="shrink-0 rounded-md object-contain"
-      />
-    );
-  }
-  if (host.includes("anthropic.com")) {
-    return (
-      <img
-        src={claudeLogo}
-        alt=""
-        width={size}
-        height={size}
-        className="shrink-0 rounded-md object-contain"
-      />
-    );
-  }
+  const logo = host.includes("openai.com")
+    ? chatgptLogo
+    : host.includes("anthropic.com")
+      ? claudeLogo
+      : null;
+  if (logo)
+    return <img src={logo} alt="" className="size-icon-xl shrink-0 rounded-md object-contain" />;
   const letter = (name.trim() || host.replace(/^www\./, "") || "?").trim().charAt(0).toUpperCase();
   if (letter === "?" && !name.trim() && !host) {
     return (
       <Server
-        className="shrink-0 text-muted-foreground"
-        size={size}
+        className="size-icon-xl shrink-0 text-muted-foreground"
         strokeWidth={1.5}
         aria-hidden="true"
       />
@@ -56,8 +32,7 @@ export function ProviderIcon({
   return (
     <span
       aria-hidden="true"
-      className="inline-flex shrink-0 items-center justify-center rounded-lg bg-primary-soft font-semibold text-primary"
-      style={{ width: size + 8, height: size + 8, fontSize: Math.round(size * 0.55) }}
+      className="inline-flex size-control-md shrink-0 items-center justify-center rounded-lg bg-primary-soft text-xs font-semibold text-primary"
     >
       {letter}
     </span>

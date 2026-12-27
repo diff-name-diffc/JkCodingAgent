@@ -4,6 +4,22 @@ function findLastSeparatorIndex(path: string) {
   return Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
 }
 
+/** 路径最后一段（POSIX 与 Windows 分隔符都识别；无分隔符时返回原文）。 */
+export function fileName(path: string): string {
+  const index = findLastSeparatorIndex(path);
+  return index === -1 ? path : path.slice(index + 1);
+}
+
+/** 不含结尾分隔符的目录前缀；无分隔符或根级文件返回空串。 */
+export function fileDir(path: string): string {
+  const index = findLastSeparatorIndex(path);
+  return index <= 0 ? "" : path.slice(0, index);
+}
+
+export function shortenPath(path: string): string {
+  return path.replace(/^\/Users\/[^/]+/, "~");
+}
+
 export function buildSiblingPath(path: string, nextName: string) {
   const separatorIndex = findLastSeparatorIndex(path);
   if (separatorIndex === -1) {

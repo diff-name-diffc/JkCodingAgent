@@ -5,9 +5,10 @@
 //! - `types` / `event_mapper`：1:1 遵循内核协议的前端 camelCase DTO 与事件映射
 //! - `process`：`tnbs-agent serve` 子进程生命周期、空闲端口分配与 `GetServerInfo` 探活
 //! - `client`：64 MiB 解码通道、`x-tnbs-*` 追踪头与 `authorization` 注入
-//! - `turn_config`：每回合模型路由、会话分类共享目录与 `ToolSurfacePolicy` 按需 MCP 工具面拼装
+//! - `turn_config`：每回合模型路由、会话分类工作目录与 `ToolSurfacePolicy` 按需 MCP 工具面拼装
 //! - `commands` / `commands_stream`：暴露给前端的 `kernel_*` Tauri 命令与 `Channel<KernelStreamPacket>`
 
+pub(crate) mod cleanup;
 pub mod client;
 pub mod commands;
 pub mod commands_stream;
@@ -16,6 +17,7 @@ pub mod process;
 pub mod proto;
 pub mod turn_config;
 pub mod types;
+mod workspace;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,7 +25,6 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use tonic::transport::Channel;
 
-use crate::agent::review_gate::ToolReviewContext;
 use crate::agent::tool_policy::ToolTimeoutDefaults;
 use crate::agent::tools_core::BusinessToolDeps;
 use crate::agent::DispatcherState;
@@ -65,7 +66,6 @@ impl KernelManager {
             .root_dir
             .join("plain-chat-browser")
             .join("default");
-        let _ = std::fs::create_dir_all(&default_session_root);
 
         let template_deps = Arc::new(BusinessToolDeps {
             workspace_id: "default".to_string(),
@@ -75,12 +75,11 @@ impl KernelManager {
             ssh_manager: dispatcher.ssh_manager(),
             log_snapshots: dispatcher.log_snapshots().clone(),
             term_registry: dispatcher.term_registry(),
-            review_context: ToolReviewContext::disabled(),
             tool_timeouts: ToolTimeoutDefaults::default(),
             app_handle: Some(app_handle),
         });
 
-        let mcp_server = BusinessToolsMcpServer::new(template_deps);
+        let mcp_server = BusinessToolsMcpServer::new(template_deps, agent_config.root_dir.clone());
         let mcp_host = BusinessMcpHttpHost::start(mcp_server)
             .await
             .context("启动内置业务工具 HTTP MCP 服务失败")?;
@@ -105,21 +104,18 @@ impl KernelManager {
         &self.inner.process
     }
 
-    pub fn mcp_http_url(&self) -> &str {
-        self.inner.mcp_host.url()
+    fn mcp_host(&self) -> &BusinessMcpHttpHost {
+        &self.inner.mcp_host
     }
 
     pub async fn ensure_client(
         &self,
     ) -> Result<(TnbsAgentClient<Channel>, KernelServerInfo), String> {
-        let (endpoint, info) = self
-            .inner
+        self.inner
             .process
             .ensure_started()
             .await
-            .map_err(|e| format!("{e:#}"))?;
-        let client = KernelGrpcClient::connect_raw(&endpoint).await?;
-        Ok((client, info))
+            .map_err(|e| format!("{e:#}"))
     }
 
     pub async fn status(&self) -> KernelProcessStatus {

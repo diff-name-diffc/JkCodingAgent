@@ -2,16 +2,19 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { AhaSettingsV2, ChatCategoryAgentConfig } from "../../types";
 import { queryClient } from "../../lib/query-client";
-import { CHAT_MODELS_QUERY_KEY } from "../../hooks/use-chat-queries";
 import { toast } from "../Toast";
-import { AUTOSAVE_DELAY_MS } from "./use-auto-save-source";
+import { createAutoSaveQueue } from "./use-auto-save-source";
+import defaultChatPrompt from "../../../config/default-chat-system-prompt.txt?raw";
+
+export const CHAT_MODELS_QUERY_KEY = ["chat", "models"] as const;
 
 export type SaveError = { fieldId?: string; message: string } | null;
 
 export type AhaSettingsStore = {
   settings: AhaSettingsV2 | null;
   loading: boolean;
-  /** 有等待中的 debounce 或正在进行的保存。 */
+  retryLoad: () => Promise<void>;
+  /** 有未保存的改动，包括 debounce、在途请求及失败待重试。 */
   dirty: boolean;
   saving: boolean;
   saveError: SaveError;
@@ -38,29 +41,7 @@ export function useAhaSettings(): AhaSettingsStore {
 
 export const AhaSettingsProvider = AhaSettingsContext.Provider;
 
-/**
- * 聊天分类系统提示词的默认值，与 Rust 侧 DEFAULT_PLAIN_CHAT_SYSTEM_PROMPT
- * （src-tauri/src/agent/config.rs）保持一致，用于「恢复默认」按钮。
- */
-export const DEFAULT_CHAT_CATEGORY_SYSTEM_PROMPT = `# 普通聊天
-
-你是桌面客户端中的普通聊天助手。
-当前会话拥有独立工作目录（优先落在当前分类绑定的共享工程目录内），当前分类可绑定多个由分类内会话共享的工程目录。
-工程目录用于正式产物与成果；临时脚本、临时测试文件和中间生成物放入会话专属临时目录。实际可用路径、命令工作目录与访问边界以程序注入的目录说明为准。
-如果当前聊天分类显式配置了 MCP 工具，它们会以 mcp__ 前缀出现在你的工具列表中，可按工具说明直接调用；未配置时不要臆断存在 MCP 工具。
-browser_open_url 仅用于在内置浏览器中打开并展示指定网址，不提供页面读取或自动化操作。
-可以基于用户直接提供的文本、代码片段、错误信息或图片进行解释、分析、改写和建议。
-默认使用简体中文，表达直接、清晰、面向有经验的开发者。
-
-## 图片生成与引用
-
-- 对话中的图片以引用标注（如「[图片引用：chat-image://…]」）出现在用户消息里。analyze_image / edit_image 等工具可直接使用该 chat-image:// 引用，请原样复制、不要改写或编造。
-- 当工具结果（如 MCP 工具）中出现图片 URL（含局域网地址）时，先调用 fetch_image 下载入库获得 chat-image:// 引用；需要更细致地分析图片内容时调用 analyze_image。
-- 你可以调用 generate_image 工具根据文本描述生成图片。
-- 你可以调用 edit_image 工具编辑对话中的图片或已生成的图片（image_path 参数传 chat-image:// 引用）。
-- 文生图/图片编辑中，图内出现的所有文字（标题、标签、流程节点名、注释、界面文案等）默认必须全部为简体中文：调用 generate_image / edit_image 时必须在 prompt 中写清每处文字的具体中文内容，并显式声明「图片中所有文字均使用简体中文」；仅当用户明确要求其他语言时除外。
-- 工具生成的图片以 chat-image:// 引用返回；想在回答中展示时，用 Markdown 图片语法引用该引用，如 ![图片描述](chat-image://…)。
-`;
+export const DEFAULT_CHAT_CATEGORY_SYSTEM_PROMPT = defaultChatPrompt;
 
 // ── 模块级单例状态 ────────────────────────────────────────────────────────────
 // 设置弹窗可随多个 keep-alive 项目页同时挂载、也会随项目关闭被连带卸载，
@@ -71,18 +52,34 @@ let settings: AhaSettingsV2 | null = null;
 let chatCategoryConfigs: ChatCategoryAgentConfig[] = [];
 let activeChatCategoryId: string | null = null;
 let loading = true;
-let saving = false;
-let pending = false;
-let saveError: SaveError = null;
+let loadTask: Promise<void> | null = null;
+let categoryLoad = 0;
+const editedCategories = new Set<string>();
 
-/** 本地编辑修订号：保存回写前比对，避免服务端返回值覆盖保存期间的新编辑。 */
-let revision = 0;
-/** 加载守卫：并发挂载只加载一次；加载失败后复位，允许下次挂载重试。 */
-let loadStarted = false;
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingFieldId: string | undefined;
-/** 保存进行期间又来了新变更时置位，完成后立即补一次保存，避免丢失。 */
-let dirtyDuringSave = false;
+// 全局设置和分类分别保存，切换主题或模型不应重写无关分类的工具和目录。
+const settingsQueue = createAutoSaveQueue<AhaSettingsV2>({
+  read: () => {
+    if (!settings) throw new Error("设置尚未加载");
+    return settings;
+  },
+  save: (value) => invoke<AhaSettingsV2>("aha_save_settings_v2", { settings: value }),
+  onSaved: (value) => {
+    settings = value;
+    void queryClient.invalidateQueries({ queryKey: CHAT_MODELS_QUERY_KEY });
+  },
+  onStatus: notify,
+});
+
+const categoryQueue = createAutoSaveQueue<ChatCategoryAgentConfig[]>({
+  read: () => chatCategoryConfigs.filter((config) => editedCategories.has(config.categoryId)),
+  save: (configs) =>
+    invoke<ChatCategoryAgentConfig[]>("aha_save_chat_category_agent_configs", { configs }),
+  onSaved: (configs) => {
+    editedCategories.clear();
+    replaceCategories(configs);
+  },
+  onStatus: notify,
+});
 
 type Subscriber = () => void;
 const subscribers = new Set<Subscriber>();
@@ -91,12 +88,15 @@ const subscribers = new Set<Subscriber>();
 let snapshot: AhaSettingsStore = buildSnapshot();
 
 function buildSnapshot(): AhaSettingsStore {
+  const global = settingsQueue.getStatus();
+  const categories = categoryQueue.getStatus();
   return {
     settings,
     loading,
-    dirty: pending || saving,
-    saving,
-    saveError,
+    retryLoad: ensureLoaded,
+    dirty: global.dirty || categories.dirty || global.saving || categories.saving,
+    saving: global.saving || categories.saving,
+    saveError: global.error ?? categories.error,
     chatCategoryConfigs,
     activeChatCategoryId,
     setActiveChatCategoryId: setActiveChatCategoryIdAction,
@@ -112,31 +112,40 @@ function notify(): void {
   for (const subscriber of subscribers) subscriber();
 }
 
-function ensureLoaded(): void {
-  if (loadStarted) return;
-  loadStarted = true;
-  Promise.all([
+function replaceCategories(configs: ChatCategoryAgentConfig[]): void {
+  chatCategoryConfigs = configs;
+  if (!configs.some((c) => c.categoryId === activeChatCategoryId)) {
+    activeChatCategoryId = configs[0]?.categoryId ?? null;
+  }
+}
+
+function ensureLoaded(): Promise<void> {
+  if (settings) return Promise.resolve();
+  if (loadTask) return loadTask;
+  loading = true;
+  loadTask = Promise.all([
     invoke<AhaSettingsV2>("aha_get_settings_v2"),
     invoke<ChatCategoryAgentConfig[]>("aha_get_chat_category_agent_configs"),
   ])
     .then(([loaded, categoryConfigs]) => {
       settings = loaded;
-      chatCategoryConfigs = categoryConfigs;
-      activeChatCategoryId = categoryConfigs[0]?.categoryId ?? null;
+      replaceCategories(categoryConfigs);
     })
     .catch((error) => {
       toast.error(`设置加载失败：${String(error)}`);
-      loadStarted = false;
     })
     .finally(() => {
       loading = false;
+      loadTask = null;
       notify();
     });
+  notify();
+  return loadTask;
 }
 
 function subscribe(subscriber: Subscriber): () => void {
   subscribers.add(subscriber);
-  ensureLoaded();
+  void ensureLoaded();
   return () => {
     subscribers.delete(subscriber);
   };
@@ -146,92 +155,42 @@ function getSnapshot(): AhaSettingsStore {
   return snapshot;
 }
 
-async function saveNow(): Promise<boolean> {
-  const current = settings;
-  if (!current) return true;
-  if (saving) {
-    dirtyDuringSave = true;
-    return true;
-  }
-  const revisionAtStart = revision;
-  saving = true;
-  saveError = null;
-  notify();
-  try {
-    const payload: AhaSettingsV2 = { ...current };
-    const [result, savedCategoryConfigs] = await Promise.all([
-      invoke<AhaSettingsV2>("aha_save_settings_v2", { settings: payload }),
-      invoke<ChatCategoryAgentConfig[]>("aha_save_chat_category_agent_configs", {
-        configs: chatCategoryConfigs,
-      }),
-    ]);
-    // 设置落库成功后失效派生自 AhaSettingsV2 的 React Query 缓存（聊天模型选择器
-    // 等），让已打开的运行中视图立即看到新配置，无需重启（UI-28 走查发现 F1）。
-    void queryClient.invalidateQueries({ queryKey: CHAT_MODELS_QUERY_KEY });
-    if (revision === revisionAtStart) {
-      // 保存期间无本地编辑，可用服务端返回值安全回填。
-      settings = result;
-      chatCategoryConfigs = savedCategoryConfigs;
-      if (
-        !activeChatCategoryId ||
-        !savedCategoryConfigs.some((c) => c.categoryId === activeChatCategoryId)
-      ) {
-        activeChatCategoryId = savedCategoryConfigs[0]?.categoryId ?? null;
-      }
-      notify();
-    } else {
-      // 保存期间用户又编辑过：保留本地状态，交由 finally 里的补存落库。
-      dirtyDuringSave = true;
-    }
-    // 成功不再弹 toast：头部 SaveStatusIndicator 持续显示「已保存」（UI-21），
-    // 避免高频自动保存反复闪烁；失败仍走下方 toast.error + 头部「保存失败」。
-    return true;
-  } catch (error) {
-    const message = String(error);
-    saveError = { fieldId: pendingFieldId, message };
-    toast.error(`保存失败：${message}`);
-    return false;
-  } finally {
-    saving = false;
-    notify();
-    if (dirtyDuringSave) {
-      dirtyDuringSave = false;
-      void saveNow();
-    }
-  }
-}
-
-function scheduleSave(fieldId?: string): void {
-  pendingFieldId = fieldId ?? pendingFieldId;
-  pending = true;
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    pending = false;
-    void saveNow();
-  }, AUTOSAVE_DELAY_MS);
-  notify();
-}
-
 function updateSettings(updater: (prev: AhaSettingsV2) => AhaSettingsV2, fieldId?: string): void {
   if (!settings) {
-    // 加载未完成/失败时不能静默丢弃编辑：明确告知而不是假装已调度保存。
     toast.error("设置尚未加载完成，请稍后再试");
     return;
   }
-  revision += 1;
   settings = updater(settings);
-  saveError = null;
-  scheduleSave(fieldId);
+  settingsQueue.scheduleSave(fieldId);
+}
+
+/** 非设置页的即时编辑（如会话工具栏切换模型）也必须基于单例最新值写入。 */
+export async function saveAhaSettingsUpdate(
+  updater: (prev: AhaSettingsV2) => AhaSettingsV2,
+): Promise<AhaSettingsV2> {
+  await ensureLoaded();
+  if (!settings) throw new Error("无法加载设置");
+  updateSettings(updater);
+  if (!(await settingsQueue.flush())) {
+    throw new Error(settingsQueue.getStatus().error?.message ?? "保存设置失败");
+  }
+  return settings;
 }
 
 function updateChatCategoryConfigs(
   updater: (prev: ChatCategoryAgentConfig[]) => ChatCategoryAgentConfig[],
 ): void {
-  revision += 1;
-  chatCategoryConfigs = updater(chatCategoryConfigs);
-  saveError = null;
-  scheduleSave();
+  if (!settings) {
+    toast.error("分类设置尚未加载完成，请稍后再试");
+    return;
+  }
+  const next = updater(chatCategoryConfigs);
+  for (const [index, config] of next.entries()) {
+    if (config !== chatCategoryConfigs[index]) editedCategories.add(config.categoryId);
+  }
+  if (!editedCategories.size) return;
+  chatCategoryConfigs = next;
+  categoryQueue.scheduleSave();
 }
 
 function setActiveChatCategoryIdAction(id: string | null): void {
@@ -240,27 +199,39 @@ function setActiveChatCategoryIdAction(id: string | null): void {
 }
 
 async function reloadChatCategoryConfigs(): Promise<void> {
+  const request = ++categoryLoad;
+  if (!(await categoryQueue.flush()) || request !== categoryLoad || categoryQueue.getStatus().dirty)
+    return;
+  const revision = categoryQueue.getRevision();
   const configs = await invoke<ChatCategoryAgentConfig[]>("aha_get_chat_category_agent_configs");
-  // 递增 revision：重载结果也是本地新状态，若此时有保存在途，
-  // 保存完成后的回写分支会因 revision 变化而跳过，不会覆盖重载结果。
-  revision += 1;
-  chatCategoryConfigs = configs;
-  if (!activeChatCategoryId || !configs.some((c) => c.categoryId === activeChatCategoryId)) {
-    activeChatCategoryId = configs[0]?.categoryId ?? null;
-  }
+  if (request !== categoryLoad || revision !== categoryQueue.getRevision()) return;
+  replaceCategories(configs);
   notify();
 }
 
-async function flush(): Promise<boolean> {
-  if (saveTimer) {
-    clearTimeout(saveTimer);
-    saveTimer = null;
+/** 分类增删改已提交，刷新失败单独报错，避免误导用户重复创建分类。 */
+export async function refreshCachedChatCategories(deletedId?: string): Promise<void> {
+  if (loadTask) await loadTask;
+  if (!settings) return;
+  if (deletedId && editedCategories.delete(deletedId)) {
+    // 已删除的分类不能再写入，否则整批配置都会因缺少目标行而一直保存失败。
+    replaceCategories(chatCategoryConfigs.filter((config) => config.categoryId !== deletedId));
+    if (editedCategories.size) categoryQueue.scheduleSave();
+    else categoryQueue.discardPending();
   }
-  pending = false;
-  notify();
-  if (!settings) return true;
-  // 保存仍在进行时只标记补存（saveNow 的 dirtyDuringSave 分支），不丢编辑。
-  return saveNow();
+  try {
+    await reloadChatCategoryConfigs();
+  } catch (error) {
+    toast.error(`刷新分类设置失败：${String(error)}`);
+  }
+}
+
+async function flush(): Promise<boolean> {
+  while (snapshot.dirty) {
+    const results = await Promise.all([settingsQueue.flush(), categoryQueue.flush()]);
+    if (!results.every(Boolean)) return false;
+  }
+  return true;
 }
 
 /**

@@ -1,7 +1,7 @@
 import { AlertTriangle, Check, ChevronDown, Folder, FolderClock } from "lucide-react";
 import type { ChatSession } from "../../types";
 import { cn } from "../../lib/cn";
-import { formatRelativeTime } from "../../utils";
+import { formatRelativeTime } from "../../utils/format";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -44,13 +44,13 @@ export function ChatFilesDirectoryNav({
 
   return (
     <nav
-      className="chat-scroll flex max-h-[44%] shrink-0 flex-col gap-1 overflow-y-auto border-b border-border-subtle px-2 py-2"
+      className="chat-scroll flex max-h-1/2 shrink-0 flex-col gap-1 overflow-y-auto border-b border-border-subtle px-2 py-2"
       aria-label="浏览位置"
     >
       <div className="flex items-center justify-between gap-2 px-1.5 pb-0.5">
-        <span className="text-[11px] font-medium text-muted-foreground">位置</span>
+        <span className="text-2xs font-medium text-muted-foreground">位置</span>
         {roots.length > 0 && (
-          <Badge variant="neutral" className="px-1.5 py-0 text-[10px] tabular-nums">
+          <Badge variant="neutral" className="px-1.5 py-0 text-2xs tabular-nums">
             {roots.length}
           </Badge>
         )}
@@ -80,7 +80,7 @@ export function ChatFilesDirectoryNav({
               >
                 <button
                   type="button"
-                  className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                  className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 text-left text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   aria-disabled={invalid || undefined}
                   aria-current={active ? "page" : undefined}
                   title={invalid ? `${root.path}\n${root.error}` : root.path}
@@ -97,7 +97,7 @@ export function ChatFilesDirectoryNav({
                     {pathBaseName(root.path) || root.path}
                   </span>
                   {invalid ? (
-                    <span className="shrink-0 text-[10px] font-medium text-warning">失效</span>
+                    <span className="shrink-0 text-2xs font-medium text-warning">失效</span>
                   ) : null}
                 </button>
               </li>
@@ -124,7 +124,7 @@ export function ChatFilesDirectoryNav({
               {sessionRoot ? (
                 <button
                   type="button"
-                  className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                  className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 text-left text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   aria-current={sessionActive ? "page" : undefined}
                   title={`会话临时目录 · ${sessionRoot.path}`}
                   onClick={() => onSelectRoot(sessionRoot.path)}
@@ -132,7 +132,7 @@ export function ChatFilesDirectoryNav({
                   <FolderClock className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate">{sessionName}</span>
                   {!sessionDirExists && (
-                    <span className="shrink-0 rounded bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning">
+                    <span className="shrink-0 rounded-xs bg-warning/10 px-1.5 py-0.5 text-2xs text-warning">
                       未创建
                     </span>
                   )}
@@ -168,7 +168,7 @@ export function ChatFilesDirectoryNav({
                             onSelect={() => onSelectSession(session.id)}
                           >
                             <span className="min-w-0 flex-1 truncate">{sessionLabel(session)}</span>
-                            <span className="shrink-0 text-[10px] text-muted-foreground">
+                            <span className="shrink-0 text-2xs text-muted-foreground">
                               {formatRelativeTime(session.updatedAt)}
                             </span>
                             {current && (

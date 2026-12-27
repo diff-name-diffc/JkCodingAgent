@@ -102,13 +102,13 @@ export function FileViewer({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-background">
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border-subtle bg-sidebar pr-1.5">
+      <div className="flex h-control-xl shrink-0 items-center gap-1 border-b border-border-subtle bg-sidebar pr-1.5 pointer-coarse:h-14">
         <div
           role="tablist"
           aria-label="打开的文件"
           aria-orientation="horizontal"
           onKeyDown={handleTabListKeyDown}
-          className="chat-scroll flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2 py-1"
+          className="chat-scroll flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2 py-0.5"
         >
           {tabs.map((tab, index) => {
             const isActive = tab.id === activeTab.id;
@@ -122,7 +122,7 @@ export function FileViewer({
                 key={tab.id}
                 role="presentation"
                 className={cn(
-                  "group flex h-8 shrink-0 items-center rounded-lg border transition-colors",
+                  "group flex h-control-md shrink-0 items-center rounded-lg border transition-colors pointer-coarse:h-12",
                   isActive
                     ? "border-border-subtle bg-card text-foreground shadow-xs"
                     : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -140,9 +140,9 @@ export function FileViewer({
                   tabIndex={isActive ? 0 : -1}
                   onClick={() => onSelectTab(tab.id)}
                   title={isDirty ? `${tab.path}（未保存）` : tab.path}
-                  className="flex h-full min-w-0 max-w-44 items-center gap-1.5 rounded-l-lg pl-2.5 pr-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                  className="flex h-full min-w-0 max-w-44 items-center gap-1.5 rounded-l-lg pl-2.5 pr-1 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                 >
-                  <FileGlyph presentation={presentation} size={15} />
+                  <FileGlyph presentation={presentation} />
                   <span className="min-w-0 truncate font-medium">{tab.name}</span>
                   {isDirty && (
                     <>
@@ -159,7 +159,7 @@ export function FileViewer({
                   tabIndex={isActive ? 0 : -1}
                   onClick={() => onCloseTab(tab.id)}
                   className={cn(
-                    "mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+                    "mr-1 flex size-control-xs shrink-0 items-center justify-center rounded-md text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:size-control-touch",
                     "opacity-100 hover-capable:opacity-0 hover-capable:group-hover:opacity-100 hover-capable:group-focus-within:opacity-100",
                     (isActive || isDirty) && "!opacity-100",
                   )}

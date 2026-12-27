@@ -63,11 +63,7 @@ export function McpStatusDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent
-        showCloseButton
-        className="w-[min(820px,calc(100vw-2rem))] max-h-[88dvh]"
-        aria-describedby="mcp-status-description"
-      >
+      <DialogContent showCloseButton size="xl" aria-describedby="mcp-status-description">
         <DialogHeader className="pr-12">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">
@@ -122,13 +118,13 @@ export function McpStatusDialog({
                   <>
                     <div className="min-w-0">
                       <dt className="text-muted-foreground">工作区</dt>
-                      <dd className="mt-0.5 break-all font-mono text-[11px] text-foreground">
+                      <dd className="mt-0.5 break-all font-mono text-2xs text-foreground">
                         {status.projectPath ?? "—"}
                       </dd>
                     </div>
                     <div className="min-w-0">
                       <dt className="text-muted-foreground">配置文件</dt>
-                      <dd className="mt-0.5 break-all font-mono text-[11px] text-foreground">
+                      <dd className="mt-0.5 break-all font-mono text-2xs text-foreground">
                         {status.configPath ?? "—"}
                       </dd>
                     </div>
@@ -180,7 +176,7 @@ export function McpStatusDialog({
                         <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
                           <button
                             type="button"
-                            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1 text-left focus-visible:outline-2 focus-visible:outline-ring"
+                            className="flex min-w-40 grow basis-56 items-center gap-2.5 rounded-md py-1 text-left focus-visible:outline-2 focus-visible:outline-ring"
                             onClick={() =>
                               setExpandedServers((current) => ({
                                 ...current,
@@ -201,17 +197,17 @@ export function McpStatusDialog({
                               <span className="block truncate text-xs font-semibold text-foreground">
                                 {server.name}
                               </span>
-                              <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                              <span className="mt-0.5 block text-2xs text-muted-foreground">
                                 {server.transport} · {server.toolCount} 个工具
                               </span>
                             </span>
                           </button>
 
-                          <div className="flex flex-wrap items-center gap-2.5">
+                          <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2.5">
                             <StatusPill domain="mcp-server" status={server.state} />
                             {server.summary && (
                               <span
-                                className="max-w-48 truncate text-[11px] text-muted-foreground"
+                                className="max-w-48 truncate text-2xs text-muted-foreground"
                                 title={server.summary}
                               >
                                 {server.summary}
@@ -285,14 +281,14 @@ export function McpStatusDialog({
                                             aria-hidden="true"
                                           />
                                         )}
-                                        <span className="min-w-0 flex-1 break-all font-mono text-[11px] font-medium text-foreground">
+                                        <span className="min-w-0 flex-1 break-all font-mono text-2xs font-medium text-foreground">
                                           {tool.exposedName}
                                         </span>
                                       </button>
                                       {toolExpanded && (
                                         <div className="border-t border-border-subtle px-3 py-2.5 text-xs leading-5 text-foreground-secondary">
                                           <p>{tool.description || "无工具说明"}</p>
-                                          <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                                          <p className="mt-1 font-mono text-2xs text-muted-foreground">
                                             原始名称：{tool.name}
                                           </p>
                                         </div>

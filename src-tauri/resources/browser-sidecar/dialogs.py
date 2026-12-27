@@ -1,4 +1,4 @@
-"""替换固定版本 browser-use 的自动弹窗策略，取消后不再确认。"""
+"""替换固定版本 browser-use 的自动弹窗策略：手动浏览期间一律拒绝弹窗。"""
 
 import asyncio
 from typing import ClassVar
@@ -10,22 +10,17 @@ from pydantic import PrivateAttr
 
 async def handle_dialog(root, policy, data, session_id=None):
     if session_id is None:
-        policy.log("弹窗缺少 CDP sessionId，拒绝自动处理")
+        policy.log("弹窗缺少 CDP sessionId，无法关闭")
         return
     kind = data.get("type", "alert")
+    preview = " ".join(str(data.get("message", "")).split())[:200]
     try:
         async with asyncio.timeout(2):
-            # 此处到开始发送间不能创建新任务/让出循环；已开始发送的命令无法撤回。
-            accept = policy.allow_dialog() and kind in {
-                "alert",
-                "confirm",
-                "beforeunload",
-            }
-            policy.dialog_event(kind, str(data.get("message", "")), accept)
             await root.send.Page.handleJavaScriptDialog(
-                params={"accept": accept}, session_id=session_id
+                params={"accept": False}, session_id=session_id
             )
-    except Exception as error:
+        policy.log(f"已关闭页面弹窗（{kind}）：{preview}")
+    except Exception as error:  # noqa: BLE001 — 弹窗回调失败仅记日志，不能打断事件总线
         policy.log(f"弹窗处理失败：{type(error).__name__}")
 
 
@@ -61,7 +56,6 @@ class ManagedPopupsWatchdog(BaseWatchdog):
 
 
 def install_dialog_policy(policy) -> None:
-    # 上游在 attach_all_watchdogs 内延迟导入该类；固定依赖版本并以集成测试守护。
     import browser_use.browser.watchdogs.popups_watchdog as module
 
     ManagedPopupsWatchdog.policy = policy

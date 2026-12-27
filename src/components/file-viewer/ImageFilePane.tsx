@@ -11,7 +11,7 @@ type ImagePreviewData = {
   byteLength: number;
 };
 
-/** 图片文件 pane：统一路径工具行 + 棋盘格预览（UI-16 并入共享头部）。 */
+/** 图片文件 pane：统一路径工具行 + 棋盘格预览（使用共享头部）。 */
 export function ImageFilePane({
   filePath,
   fileName,

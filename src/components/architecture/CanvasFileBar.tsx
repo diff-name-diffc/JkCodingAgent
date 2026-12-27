@@ -53,7 +53,7 @@ export function CanvasFileBar({
   };
 
   return (
-    <div className="absolute right-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-xl border border-border-subtle bg-popover/95 p-1 shadow-sm backdrop-blur-sm">
+    <div className="absolute right-3 top-3 z-20 flex max-w-overlay-safe items-center gap-1 rounded-xl border border-border-subtle bg-popover/95 p-1 shadow-sm backdrop-blur-sm">
       <Button
         type="button"
         variant="ghost"
@@ -105,7 +105,7 @@ export function CanvasFileBar({
                   />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-xs font-medium">{item.name}</span>
-                    <span className="text-[10px] font-normal text-muted-foreground">
+                    <span className="text-2xs font-normal text-muted-foreground">
                       {formatCanvasTime(item.updatedAt)}
                     </span>
                   </span>

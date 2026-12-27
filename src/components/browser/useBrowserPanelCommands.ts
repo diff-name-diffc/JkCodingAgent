@@ -24,11 +24,6 @@ interface UseBrowserPanelCommandsOptions {
   session: BrowserPanelSession;
 }
 
-/**
- * 浏览器面板动作层（UI-18 自 BrowserPanel 拆出）：busy 单飞锁 + 全部命令。
- * 每个 invoke 继续携带 projectPath —— 后端 resolve_project_path /
- * validate_project_workspace 权限闸门不变（验收条款「不绕过既有权限行为」）。
- */
 export function useBrowserPanelCommands({
   sessionId,
   projectPath,
@@ -39,11 +34,10 @@ export function useBrowserPanelCommands({
   const [stopRequested, setStopping] = useState(false);
   const stopping = stopRequested || session.status?.state === "stopping";
   const submittingUrlRef = useRef(false);
-  const automating = session.status?.state === "automating";
 
   const runBrowserAction = useCallback(
     async (action: () => Promise<void>, options: { refresh?: boolean } = {}) => {
-      if (busy || automating || stopping) return;
+      if (busy || stopping) return;
       setBusy(true);
       setError(null);
       try {
@@ -57,7 +51,7 @@ export function useBrowserPanelCommands({
         setBusy(false);
       }
     },
-    [automating, busy, refreshStatus, setError, stopping],
+    [busy, refreshStatus, setError, stopping],
   );
 
   const startBrowser = useCallback(async () => {
@@ -108,10 +102,6 @@ export function useBrowserPanelCommands({
     });
   }, [projectPath, runBrowserAction, sessionId]);
 
-  /**
-   * 地址栏导航：裸输入归一化（补 https:// 等），Enter 与 blur 双提交的
-   * 防重由 submittingUrlRef 承担（与拆分前一致）。
-   */
   const navigateTo = useCallback(
     async (rawUrl: string) => {
       if (!sessionId || submittingUrlRef.current) return;
@@ -137,7 +127,7 @@ export function useBrowserPanelCommands({
   );
 
   const importChromeProfile = useCallback(async () => {
-    if (!sessionId || busy || automating || stopping) return;
+    if (!sessionId || busy || stopping) return;
 
     let candidates: BrowserProfileCandidate[] = [];
     let scanMessage: string;
@@ -167,7 +157,7 @@ export function useBrowserPanelCommands({
 
     const confirmed = await confirm(
       [
-        "请先完全退出 Google Chrome。继续后会把所选 Chrome Profile 复制到当前项目的浏览器副本中，内置浏览器只读写这个副本。",
+        "请先完全退出 Google Chrome。继续后会把所选 Chrome Profile 复制到当前会话的浏览器副本中，内置浏览器只读写这个副本。",
         scanMessage,
       ].join(""),
       {
@@ -201,7 +191,7 @@ export function useBrowserPanelCommands({
       },
       { refresh: false },
     );
-  }, [appendLog, automating, busy, projectPath, runBrowserAction, sessionId, setStatus, stopping]);
+  }, [appendLog, busy, projectPath, runBrowserAction, sessionId, setStatus, stopping]);
 
   const openCurrentUrl = useCallback(async () => {
     const url = session.status?.url?.trim();
@@ -213,7 +203,6 @@ export function useBrowserPanelCommands({
     }
   }, [session.status?.url, setError]);
 
-  /** 画布点击 → 页面坐标：映射基于实时 rect 与画布后备尺寸，窗口/面板缩放安全。 */
   const handleCanvasClick = useCallback(
     async (event: MouseEvent<HTMLCanvasElement>) => {
       if (!sessionId) return;
@@ -241,7 +230,6 @@ export function useBrowserPanelCommands({
   return {
     busy,
     stopping,
-    runBrowserAction,
     startBrowser,
     stopBrowser,
     goBack,

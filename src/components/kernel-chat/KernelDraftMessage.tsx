@@ -4,7 +4,7 @@ import type { PythonCodeRunRecord } from "../../types";
 import type { AgentBlock } from "../../kernel/chat-types";
 import { cn } from "../../lib/cn";
 import { ChatAvatar } from "../chat/chat-avatar";
-import { MarkdownRenderer } from "../chat/markdown-renderer";
+import { MarkdownRenderer } from "../markdown/MarkdownRenderer";
 import { Button } from "../ui/button";
 
 export interface KernelDraftMessageProps {
@@ -49,7 +49,7 @@ export const KernelDraftMessage = memo(function KernelDraftMessage({
       <div className={cn("min-w-0", showAvatar && "pl-10")}>
         {block.subagentId && (
           <div
-            className="mb-1 truncate text-[11px] font-medium text-muted-foreground"
+            className="mb-1 truncate text-2xs font-medium text-muted-foreground"
             title={block.subagentId}
           >
             子智能体 · {block.subagentId}
@@ -67,7 +67,7 @@ export const KernelDraftMessage = memo(function KernelDraftMessage({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-6 px-1.5 text-[11px] font-normal text-muted-foreground hover:text-foreground"
+            className="h-6 px-1.5 text-2xs font-normal text-muted-foreground hover:text-foreground"
             aria-label={copied ? "已复制回复" : "复制回复"}
             onClick={handleCopy}
           >

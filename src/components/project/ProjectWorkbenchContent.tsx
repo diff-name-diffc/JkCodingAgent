@@ -36,7 +36,7 @@ interface ProjectWorkbenchContentProps {
   /** 工作区是否可见（保活隐藏时为 false）：门控聊天侧常驻副作用与
    * 主区标签视图的快捷键/自适应响应。 */
   workspaceVisible: boolean;
-  /** 空间预算（UI-04）：双栏/单栏与像素宽由纯函数模块决定。 */
+  /** 空间预算：双栏/单栏与像素宽由纯函数模块决定。 */
   budget: WorkspaceBudget;
   editorPaneRatio: number;
   onEditorPaneRatioChange: (ratio: number) => void;
@@ -69,7 +69,7 @@ export function ProjectWorkbenchContent({
   const showSessionPane = dual || sessionWorkbenchVisible;
   const showEditorPane = dual || (!sessionWorkbenchVisible && editorRequested);
   const columnCount = Number(showSessionPane) + Number(showEditorPane);
-  // 拖拽隔离（UI-24a-4）：拖拽期只更新本组件本地 dragRatio，mouseup 一次性
+  // 拖拽隔离：拖拽期只更新本组件本地 dragRatio，mouseup 一次性
   // 写回持久化偏好（详见 handleEditorPaneResizeStart 注释）。
   const [dragRatio, setDragRatio] = useState<number | null>(null);
   // 拖拽期双栏宽度本地重算（与 resolveWorkspaceBudget 同一钳制口径）；
@@ -79,7 +79,7 @@ export function ProjectWorkbenchContent({
       ? splitDualPaneWidths(budget.chatWidth, budget.editorWidth, dragRatio)
       : { chatWidth: budget.chatWidth, editorWidth: budget.editorWidth };
 
-  // 拖拽隔离（UI-24a-4）：对齐 ContextNav 范式——拖拽期只更新本地 dragRatio
+  // 拖拽隔离：对齐 ContextNav 范式——拖拽期只更新本地 dragRatio
   // （双栏宽度经 splitDualPaneWidths 本地重算），mouseup 一次性写回持久化偏好。
   // 旧实现每 mousemove 调 onEditorPaneRatioChange → zustand persist 同步写
   // localStorage + ProjectPage 全树重渲染。
@@ -130,7 +130,7 @@ export function ProjectWorkbenchContent({
 
   const handleEditorPaneResizeKey = useCallback(
     (event: React.KeyboardEvent) => {
-      // 语义收敛到 lib/splitter-step（UI-23c）：占比从右缘测量，ArrowLeft=增大
+      // 语义收敛到 lib/splitter-step：占比从右缘测量，ArrowLeft=增大
       // （invert）；小步 0.02 / Shift 大步 0.1，与既有行为一致。
       const delta = splitterKeyDelta(event.key, "vertical", true);
       if (delta === null) return;

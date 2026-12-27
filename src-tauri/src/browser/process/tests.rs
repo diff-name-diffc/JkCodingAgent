@@ -3,7 +3,7 @@ use crate::browser::tests::fake_process;
 use std::sync::atomic::AtomicUsize;
 
 #[tokio::test]
-async fn preview_frames_are_scoped_to_active_run_and_process_stream() {
+async fn preview_frames_filter_sequences_and_tag_process_stream() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let collected = seen.clone();
     let (_fixture, process) = fake_process(Arc::new(move |name, value| {
@@ -11,31 +11,25 @@ async fn preview_frames_are_scoped_to_active_run_and_process_stream() {
             collected.lock().push(value);
         }
     }));
-    let frame = |run: Option<&str>, tool: Option<&str>, sequence: u64| {
+    let frame = |sequence: u64, captured_at: u64| {
         json!({
-            "event":"frame","sessionId":"session","runId":run,"toolCallId":tool,
-            "sequence":sequence,"capturedAt":1_700_000_000_000u64,"url":"about:blank",
+            "event":"frame","sessionId":"session",
+            "sequence":sequence,"capturedAt":captured_at,"url":"about:blank",
             "data":"data:image/jpeg;base64,AA==","width":1280,"height":800
         })
     };
-    process.handle_message(frame(None, None, 1));
-    process.set_agent("run1".into(), "tool1".into(), Arc::new(|_| {}));
-    process.handle_message(frame(None, None, 2));
-    process.handle_message(frame(Some("run1"), Some("wrong"), 3));
-    process.handle_message(frame(Some("run1"), Some("tool1"), 4));
-    process.handle_message(frame(Some("run1"), Some("tool1"), 4));
-    process.set_agent("run2".into(), "tool2".into(), Arc::new(|_| {}));
-    process.handle_message(frame(Some("run1"), Some("tool1"), 5));
-    process.finish_agent();
-    process.handle_message(frame(Some("run2"), Some("tool2"), 6));
-    process.handle_message(frame(None, None, 7));
+    process.handle_message(frame(1, 1_700_000_000_000));
+    process.handle_message(frame(3, 1_700_000_000_002));
+    process.handle_message(frame(2, 1_700_000_000_001));
+    process.handle_message(frame(3, 1_700_000_000_003));
+    process.handle_message(json!({"event":"frame","sessionId":"session","sequence":4}));
     let frames = seen.lock().clone();
     assert_eq!(
         frames
             .iter()
             .map(|frame| frame["sequence"].as_u64().unwrap())
             .collect::<Vec<_>>(),
-        vec![1, 4, 7]
+        vec![1, 3]
     );
     assert!(frames
         .iter()
@@ -47,7 +41,7 @@ async fn preview_frames_are_scoped_to_active_run_and_process_stream() {
 }
 
 #[tokio::test]
-async fn preview_errors_do_not_reach_agent_events_or_stop_execution() {
+async fn preview_errors_are_forwarded_without_stopping_browser() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let collected = seen.clone();
     let (_fixture, process) = fake_process(Arc::new(move |name, value| {
@@ -55,21 +49,15 @@ async fn preview_errors_do_not_reach_agent_events_or_stop_execution() {
             collected.lock().push(value);
         }
     }));
-    let agent_events = Arc::new(AtomicUsize::new(0));
-    let observed = agent_events.clone();
-    process.set_agent(
-        "run".into(),
-        "tool".into(),
-        Arc::new(move |_| {
-            observed.fetch_add(1, Ordering::SeqCst);
-        }),
+    process.handle_message(
+        json!({"event":"preview_error","sessionId":"session","message":"capture failed"}),
     );
-    process.handle_message(json!({"event":"preview_error","sessionId":"session","runId":"old","toolCallId":"tool","message":"stale"}));
-    process.handle_message(json!({"event":"preview_error","sessionId":"session","runId":"run","toolCallId":"tool","message":"capture failed"}));
     process.report_preview_error("IPC timeout".into());
     assert_eq!(seen.lock().len(), 2);
-    assert_eq!(seen.lock()[0]["toolCallId"], "tool");
-    assert_eq!(agent_events.load(Ordering::SeqCst), 0);
+    assert!(seen
+        .lock()
+        .iter()
+        .all(|event| event["streamId"] == process.stream_id));
     assert!(process.is_alive());
     process.request("start", json!({})).await.unwrap();
     process.terminate("测试回收").await.unwrap();

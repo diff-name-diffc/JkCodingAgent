@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::watch;
 use tokio::time::{Duration, Instant};
 
 use super::paths::{resolve_driver_path, sidecar_command};
@@ -31,12 +30,10 @@ impl BrowserManager {
     ) -> Result<BrowserStatus, String> {
         let deadline = Instant::now() + Duration::from_secs(180);
         let session = self.session(&session_id).await;
-        let mut operation = session.enter(false, deadline, None).await?;
+        let mut operation = session.enter(deadline).await?;
         let process = operation
             .run(
                 deadline,
-                None,
-                None,
                 ensure_started(&session, app, session_id, project_path),
             )
             .await;
@@ -73,34 +70,11 @@ impl BrowserManager {
         method: &str,
         params: Value,
     ) -> Result<Value, String> {
-        self.command_with_cancellation(
-            app,
-            session_id,
-            project_path,
-            method,
-            params,
-            None,
-            Duration::from_secs(180),
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn command_with_cancellation(
-        &self,
-        app: AppHandle,
-        session_id: String,
-        project_path: String,
-        method: &str,
-        params: Value,
-        cancel_rx: Option<watch::Receiver<bool>>,
-        timeout: Duration,
-    ) -> Result<Value, String> {
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now() + Duration::from_secs(180);
         let session = self.session(&session_id).await;
-        let mut operation = session.enter(false, deadline, cancel_rx.clone()).await?;
+        let mut operation = session.enter(deadline).await?;
         let result = operation
-            .run(deadline, cancel_rx, None, async {
+            .run(deadline, async {
                 let process = ensure_started(&session, app, session_id, project_path).await?;
                 process.request(method, params).await
             })
@@ -118,7 +92,7 @@ impl BrowserManager {
     ) -> Result<BrowserProfileImportResult, String> {
         let deadline = Instant::now() + Duration::from_secs(180);
         let session = self.session(&session_id).await;
-        let mut operation = session.enter(false, deadline, None).await?;
+        let mut operation = session.enter(deadline).await?;
         if let Some(process) = session.process() {
             process.terminate("正在导入 Chrome 登录态").await?;
         }

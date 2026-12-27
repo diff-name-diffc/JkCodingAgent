@@ -1,7 +1,6 @@
 /**
  * 词级（token 级）行内 diff —— split 并排 diff 中配对 del/add 行的
- * word-level 高亮纯函数（UI-17 遗留，登记见 docs/ui-redesign-2026-09-06/
- * 03-tasks.md 第 18 节）。
+ * word-level 高亮纯函数。
  *
  * 零依赖自写 token 级 LCS：tokenize → DP → 回溯标记 → 合并相邻段。
  * token 粒度 CJK 感知：Han/假名逐字成 token（中文整段若按 \S+ 会退化为

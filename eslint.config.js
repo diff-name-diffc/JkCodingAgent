@@ -4,40 +4,29 @@ import reactHooks from "eslint-plugin-react-hooks";
 import prettier from "eslint-config-prettier";
 
 export default tseslint.config(
-  // 忽略构建产物与生成文件
   {
-    ignores: ["dist/**", "src-tauri/**", "node_modules/**", "*.config.js"],
+    ignores: ["dist/**", "node_modules/**", "src-tauri/**"],
   },
 
-  // JavaScript 基础规则
   js.configs.recommended,
-
-  // TypeScript 推荐规则（不启用类型感知规则，避免过度配置）
   ...tseslint.configs.recommended,
 
-  // React 规则
   {
+    files: ["src/**/*.{ts,tsx}"],
     plugins: {
       "react-hooks": reactHooks,
     },
     rules: {
-      // React Hooks 规则：违反会导致运行时 bug，必须开启
       "react-hooks/rules-of-hooks": "error",
-      "react-hooks/exhaustive-deps": "warn",
-
-      // TypeScript 调整：已有代码存在少量 any，初期用 warn 而非 error
-      "@typescript-eslint/no-explicit-any": "warn",
-      // 允许未使用变量以 _ 开头的命名惯例
+      "react-hooks/exhaustive-deps": "error",
+      "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/no-unused-vars": [
-        "warn",
+        "error",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
-
-      // 禁止 console.log 遗留（warn 级别，生产前清理）
-      "no-console": ["warn", { allow: ["warn", "error"] }],
+      "no-console": ["error", { allow: ["warn", "error"] }],
     },
   },
 
-  // 关闭与 Prettier 冲突的格式化规则（必须放在最后）
   prettier,
 );

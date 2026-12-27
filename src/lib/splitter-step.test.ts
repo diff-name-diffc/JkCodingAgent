@@ -1,13 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  SPLITTER_PX_LARGE_STEP,
-  SPLITTER_PX_STEP,
-  SPLITTER_RATIO_LARGE_STEP,
-  SPLITTER_RATIO_STEP,
-  nextSplitterValue,
-  resetSplitterValue,
-  splitterKeyDelta,
-} from "./splitter-step";
+import { nextSplitterValue, resetSplitterValue, splitterKeyDelta } from "./splitter-step";
 
 describe("splitterKeyDelta（方向键 → 增量映射）", () => {
   it("垂直分隔条：ArrowRight=+1 / ArrowLeft=-1", () => {
@@ -38,18 +30,12 @@ describe("nextSplitterValue — ratio 型（会话↔编辑区 splitter 语义�
   const ratio = { mode: "ratio", min: 0, max: 1 } as const;
 
   it("小步 0.02：0.5 → 0.52 / 0.48", () => {
-    expect(nextSplitterValue({ ...ratio, current: 0.5, delta: 1 })).toBeCloseTo(
-      0.5 + SPLITTER_RATIO_STEP,
-    );
-    expect(nextSplitterValue({ ...ratio, current: 0.5, delta: -1 })).toBeCloseTo(
-      0.5 - SPLITTER_RATIO_STEP,
-    );
+    expect(nextSplitterValue({ ...ratio, current: 0.5, delta: 1 })).toBeCloseTo(0.52);
+    expect(nextSplitterValue({ ...ratio, current: 0.5, delta: -1 })).toBeCloseTo(0.48);
   });
 
   it("Shift 大步 0.1：0.5 → 0.6", () => {
-    expect(nextSplitterValue({ ...ratio, current: 0.5, delta: 1, shift: true })).toBeCloseTo(
-      0.5 + SPLITTER_RATIO_LARGE_STEP,
-    );
+    expect(nextSplitterValue({ ...ratio, current: 0.5, delta: 1, shift: true })).toBeCloseTo(0.6);
   });
 
   it("钳制在 [0,1] 边界，边界上继续按键值不变", () => {
@@ -72,10 +58,8 @@ describe("nextSplitterValue — px 型（导航/侧栏/终端/浏览器面板）
   const nav = { mode: "px", min: 216, max: 320 } as const;
 
   it("小步 8px / Shift 大步 48px", () => {
-    expect(nextSplitterValue({ ...nav, current: 248, delta: 1 })).toBe(248 + SPLITTER_PX_STEP);
-    expect(nextSplitterValue({ ...nav, current: 280, delta: -1, shift: true })).toBe(
-      280 - SPLITTER_PX_LARGE_STEP,
-    );
+    expect(nextSplitterValue({ ...nav, current: 248, delta: 1 })).toBe(256);
+    expect(nextSplitterValue({ ...nav, current: 280, delta: -1, shift: true })).toBe(232);
   });
 
   it("钳制在站点边界（ContextNav 216–320）", () => {

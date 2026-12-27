@@ -27,6 +27,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     "width": { "type": "integer", "minimum": 256, "maximum": 4096 },
                     "height": { "type": "integer", "minimum": 256, "maximum": 4096 },
                     "style": { "type": "string" },
+                    "seed": { "type": "integer", "minimum": 0, "description": "可选随机种子" },
                     "negative_prompt": { "type": "string" },
                     "model": { "type": "string", "description": "可选覆盖模型名，默认用设置中的图片模型" },
                     "timeout_secs": { "type": "integer", "minimum": 30, "maximum": 300 }
@@ -47,13 +48,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     u64_arg(&ctx.args, "timeout_secs"),
                     ctx.deps.tool_timeouts.for_tool("generate_image"),
                 );
-                let creds = ctx
-                    .deps
-                    .db
-                    .get_settings_v2()
-                    .map_err(|e| ToolError::new(format!("错误：读取图片模型配置失败：{e}")))?
-                    .shared
-                    .image_model_credentials();
+                let creds = image_credentials(ctx.deps.db.clone()).await?;
                 let input = ImageGenerationInput {
                     prompt: prompt.clone(),
                     width,
@@ -129,13 +124,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .to_str()
                     .ok_or_else(|| ToolError::new("错误：图片路径包含非 UTF-8 字符"))?
                     .to_string();
-                let creds = ctx
-                    .deps
-                    .db
-                    .get_settings_v2()
-                    .map_err(|e| ToolError::new(format!("错误：读取图片模型配置失败：{e}")))?
-                    .shared
-                    .image_model_credentials();
+                let creds = image_credentials(ctx.deps.db.clone()).await?;
                 let default_model = if creds.edit_model.trim().is_empty() {
                     creds.model.as_str()
                 } else {
@@ -203,8 +192,8 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                         mime_type: fetched.mime,
                         source: "tool_fetch",
                         generation_prompt: None,
-                        width: None,
-                        height: None,
+                        width: Some(fetched.width),
+                        height: Some(fetched.height),
                     },
                     None,
                 )
@@ -213,8 +202,8 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 build_saved_image_output(
                     &ctx.deps.db,
                     &saved.image_id,
-                    0,
-                    0,
+                    fetched.width,
+                    fetched.height,
                     json!({
                         "downloadedByteLength": byte_len,
                         "sourceUrl": url,
@@ -224,6 +213,18 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
             })
         },
     );
+}
+
+async fn image_credentials(
+    db: crate::agent::db::DispatcherDb,
+) -> Result<crate::agent::db::settings::ImageModelCredentials, ToolError> {
+    tokio::task::spawn_blocking(move || {
+        db.get_settings_v2()
+            .map(|settings| settings.shared.image_model_credentials())
+    })
+    .await
+    .map_err(|e| ToolError::new(format!("错误：读取图片模型配置任务失败：{e}")))?
+    .map_err(|e| ToolError::new(format!("错误：读取图片模型配置失败：{e}")))
 }
 
 async fn resolve_image_source_path(
@@ -236,17 +237,10 @@ async fn resolve_image_source_path(
             .await
             .map_err(|e| ToolError::new(format!("错误：无法解析 chat-image 引用：{e}")));
     }
-    let stripped = raw.strip_prefix("file://").unwrap_or(&raw).to_string();
-    tokio::task::spawn_blocking(move || {
-        let candidate = PathBuf::from(&stripped);
-        if crate::chat_images::is_chat_image_path(&candidate) {
-            return Ok(candidate);
-        }
-        resolve_path(&workspace, true, &extra, &stripped)
-    })
-    .await
-    .map_err(|e| ToolError::new(format!("错误：解析图片路径任务失败：{e}")))?
-    .map_err(ToolError::new)
+    tokio::task::spawn_blocking(move || resolve_path(&workspace, true, &extra, &raw))
+        .await
+        .map_err(|e| ToolError::new(format!("错误：解析图片路径任务失败：{e}")))?
+        .map_err(ToolError::new)
 }
 
 async fn build_saved_image_output(

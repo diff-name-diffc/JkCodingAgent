@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type React from "react";
-import { load, save } from "../utils";
+import { loadJson, saveJson } from "../lib/local-storage";
 
 const BROWSER_PANEL_MIN_WIDTH = 420;
 const BROWSER_PANEL_DEFAULT_RATIO = 0.4;
@@ -11,7 +11,7 @@ export interface DockedPanelMetrics {
   minWidth?: number;
   defaultRatio?: number;
   /** 像素锚定的默认宽（优先于 defaultRatio）——设计给固定区间时用，
-   * 避免大视口下比例默认值漂移过宽（UI-15 架构助手 320–400px）。 */
+   * 避免大视口下比例默认值漂移过宽（架构助手宽 320–400px）。 */
   defaultWidthPx?: number;
   maxRatio?: number;
 }
@@ -44,8 +44,11 @@ export function useDockedBrowserPanel(storageKey: string, metrics: DockedPanelMe
 
   const panelMaxWidth = () => Math.max(minWidth, Math.floor(viewportWidth() * maxRatio));
   const defaultWidth = () => resolveDockedPanelDefaultWidth(viewportWidth(), metrics);
-  const loadWidth = () =>
-    clamp(load<number>(storageKey, defaultWidth()), minWidth, panelMaxWidth());
+  const loadWidth = () => {
+    const stored = loadJson<unknown>(storageKey, null);
+    const value = typeof stored === "number" && Number.isFinite(stored) ? stored : defaultWidth();
+    return clamp(value, minWidth, panelMaxWidth());
+  };
 
   const [width, setWidth] = useState(loadWidth);
   const [expanded, setExpanded] = useState(false);
@@ -58,13 +61,13 @@ export function useDockedBrowserPanel(storageKey: string, metrics: DockedPanelMe
     setExpanded((value) => !value);
   }, []);
 
-  /** 键盘步进/双击复位的即时提交通道（UI-23c）：钳制 + 退出扩大态 + 持久化。 */
+  /** 键盘步进/双击复位的即时提交通道：钳制 + 退出扩大态 + 持久化。 */
   const commitWidth = useCallback(
     (next: number) => {
       const clamped = clamp(next, minWidth, panelMaxWidth());
       setExpanded(false);
       setWidth(clamped);
-      save(storageKey, clamped);
+      saveJson(storageKey, clamped);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [storageKey, minWidth, maxRatio],
@@ -96,7 +99,7 @@ export function useDockedBrowserPanel(storageKey: string, metrics: DockedPanelMe
         setWidth(nextWidth);
       };
       const onMouseUp = () => {
-        save(storageKey, nextWidth);
+        saveJson(storageKey, nextWidth);
         document.removeEventListener("mousemove", onMouseMove);
         document.removeEventListener("mouseup", onMouseUp);
         document.body.style.cursor = "";
@@ -114,7 +117,7 @@ export function useDockedBrowserPanel(storageKey: string, metrics: DockedPanelMe
 
   return {
     effectiveWidth,
-    /** 未扩大的用户偏好宽度（键盘步进的基准值，UI-23c）。 */
+    /** 未扩大的用户偏好宽度（键盘步进的基准值）。 */
     width,
     expanded,
     toggleExpanded,

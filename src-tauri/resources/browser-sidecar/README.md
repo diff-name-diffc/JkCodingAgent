@@ -1,76 +1,39 @@
-# Browser Use sidecar
+# Browser sidecar（手动内嵌浏览器）
 
-固定使用 PyPI `browser-use==0.13.11` 与 Python 3.12：
+固定使用 Python 3.12，`browser-use` 版本唯一来源为同目录 `requirements.txt`（已列入 Tauri `bundle.resources`）：Rust 宿主经 `uv run --with-requirements`（或 `JKC_BROWSER_PYTHON` 指定的 Python）启动 `driver.py`，`bootstrap.py` 也从该文件读取版本并做运行前自检。只提供**手动浏览**，不启动模型或自动化探索 Agent；网页内容不进入模型上下文。
 
-```sh
-uv run --no-project --python 3.12 --with browser-use==0.13.11 python -u driver.py
+运行时优先使用本机已安装的 Chrome/Chromium，由 Browser Use 管理浏览器进程；Rust 宿主负责取消、超时与应用退出时的进程组最终回收。
+
+## JSONL 协议
+
+stdin/stdout 使用单行 JSON（上限 2 MiB），第三方日志仅写 stderr。请求形如 `{"id": 1, "method": "open_url", "params": {"url": "..."}}`，响应带同一 `id`（`ok: true/false`）。非 `id` 消息为异步事件。
+
+方法：
+
+- `start`：`userDataDir`（必填绝对路径）、`profileDirectory`、`headless`、`viewport`、`proxy`、`locale`、`timezone`；启动预览采集任务。
+- `open_url`、`back`、`reload`、`click`（`x`/`y` 坐标）：经 Browser Use event bus 执行，完成后返回最新 `status`。
+- `screenshot`：返回 JPEG data URI 与视口宽高。
+- `status`、`close`：查询或关闭浏览器。
+- `set_preview`：替换完整观察者租约集合。
+
+安全约束：
+
+- 本地 `file://` 导航只在 Rust 命令/工具入口完成会话根目录与额外授权目录校验后下发；其余协议由上游 SecurityWatchdog 过滤。
+- 所有页面 JavaScript 弹窗一律拒绝（`accept=false`），处理结果写入 `log` 事件。关闭遥测、云同步、自动扩展与版本检查。
+- 导入的 Chrome 登录态只复制到应用管理的会话 profile 副本，不直接读写用户原 profile。
+
+## 预览租约
+
+`set_preview` 接收 `{revision, observers:[{observerId, leaseMs}]}`：
+
+- `revision` 为严格递增的 u64（旧值/重复值返回 `accepted:false` 且不修改状态）；每个 `observerId` 非空且不重复，`leaseMs` 为正有限数，上限截到 8000 ms。
+- 只有浏览器存活、未关闭且存在未过期观察者时才采集，约 1 fps 单路 JPEG；续租不触发额外截图。观察者集合变化时递增 epoch，变化前已在途的截图会被丢弃；单纯续租不会使在途帧失效。
+- 截图与 URL 获取共用 3 秒预算。`frame` 字段为 `sessionId/sequence/capturedAt/url/data/width/height`；失败发独立 `preview_error`（`sessionId/message`）并记日志，不停止浏览器。Rust 宿主补充进程级 `streamId` 并丢弃过期序号。
+
+## 测试
+
+```bash
+pnpm test:sidecar
 ```
 
-每个进程只管理一个 dispatcher session 的浏览器。启动时优先使用系统或缓存中的
-Chrome/Chromium；没有可用浏览器时，Browser Use 调用 `uvx playwright install chromium`
-安装。浏览器继承 sidecar 的进程组，Rust 宿主仍负责异常与取消时的最终进程组回收。
-
-stdin/stdout 使用单行 JSON 协议；第三方日志仅进入 stderr。`start`、`open_url`、`back`、
-`reload`、坐标 `click`、`screenshot`、`status`、`close` 供 UI 使用。`explore` 执行专用 Agent，
-返回明确的 success/result/iterations/tokenUsage/urls。`cancel` 按 runId 取消。
-取消和超时返回失败协议响应，并关闭浏览器；普通目标未完成返回 `success:false`。
-正常完成保留浏览器及登录状态供下次委派或 UI 使用。探索期间禁止 UI 修改页面。
-失败结果的 `result` 保留具体错误与停止原因，区分启动失败、连续错误、步数限制、
-程序停止和模型主动报告未完成；`iterations` 记录实际尝试步骤数，包含上下文准备失败。
-步骤开始与错误会记录进展，错误诊断保留异常类型/原因链并脱敏、限长，
-不读取模型 thinking/memory，不回传完整 history 或 ValidationError 原始输入。
-
-预览默认不截图。`set_preview` 接收
-`{revision, observers:[{observerId, toolCallId, leaseMs}]}`，每次替换完整观察者集合；
-同进程仅接受递增的 u64 revision，租约按单调时钟计算、最多 8000ms。
-`toolCallId:null` 观察会话浏览器，指定值只观察当前探索的 `explore.toolCallId`。
-只有存在匹配且未过期的可见观察者才开启约 1fps 的单路 JPEG 采集；多观察者共享帧，
-续租不会触发额外截图，隐藏/租约到期后停止采集。
-`frame` 带有 `sessionId/runId/toolCallId/sequence/capturedAt/url/data/width/height`；
-普通浏览时 runId/toolCallId 为 null，sequence 在进程内递增，capturedAt 为 Unix 毫秒。
-截图前后重新验证运行身份、观察租约与取消状态，丢弃跨运行、隐藏和取消的在途帧。
-监控不持有动作锁、不进入模型消息；截图与 URL 获取共用 3 秒预算。
-预览失败发独立 `preview_error`（携带 sessionId/runId/toolCallId/message）并记日志，
-不进入 Agent 执行事件、不中断 Agent；隐藏、取消或跨运行后的迟到错误同样丢弃。
-
-Tauri 的 `browser_preview_set` 只登记观察租约，不启动浏览器或取得动作锁；
-前端仅在文档与监控区域同时可见时注册，每 3 秒续租，隐藏/卸载立即释放，
-异常断连由 8 秒租约兜底。宿主为帧附加进程级 `streamId`，并校验当前执行与帧序号。
-子智能体小窗绑定 dispatcher session + tool call，收到首帧后固定 run 身份；
-`browser_cancel_exploration` 也核对同一身份，只停止对应执行。完成/失败/取消/超时后
-冻结最后收到的画面，不为终态补拍。前端共享帧监听、每个 Canvas 只解码最新帧，
-画面不写入轨迹数据库；内存缓存最多 24 个会话/执行索引、16 MiB 图片字符串，
-关闭并重开轨迹可恢复尚未淘汰的画面，应用重启后不保留。
-
-Agent 仅暴露浏览器动作白名单，不暴露任意 JavaScript、Shell、Python、上传或文件读写。
-项目探索的截图、内容抽取和下载产物仍存入 profile 的 `runs/<随机ID>/`。
-普通聊天由宿主通过 `temporaryDirectory` 分配会话临时目录内的独立运行子目录；
-截图、内容抽取、browser-use 文件系统和 downloads 均使用该目录，不写入共享工程。
-该参数不向模型开放，必须与 `allowedFileRoots` 一起使用，解析符号链接后仍须位于首项会话根内。
-自动确认弹窗仅在探索期间启用；
-prompt、普通 UI confirm 以及取消开始后的弹窗均拒绝。处理结果进入 progress 事件。
-遥测、云同步、自动扩展与版本检查均关闭。模型明确使用宿主传来的 OpenAI-compatible
-Chat Completions 配置，API key 在协议与 stderr 日志边界脱敏。
-请求使用宿主的 `max_tokens` 语义，未配置时省略。结构化请求启用
-`response_format: {"type":"json_object"}`，并将上游动作 schema 作为合法 JSON 加入系统消息；
-最终回答的格式要求放入 `done.text`，协议外层始终是 JSON 对象。
-网关须支持 JSON mode，无需支持 strict `json_schema`；普通文本抽取请求不强制 JSON。
-返回结果仍由上游 Pydantic 校验，非法 JSON/动作结构不会执行，也不提取片段、修补或降级重试。
-本地结构化输出校验失败明确标示为解析/校验错误，不把 SDK 的默认 502 当成真实 HTTP 状态。
-`explore.useVision` 默认为 `false`，DOM 浏览仍可工作；只有用户明确启用才向模型发送截图，
-因此开启视觉时配置的模型必须支持图片输入。
-自动化只接受 http(s)、about:blank 及宿主授权目录内的 file URL。普通聊天使用
-`allowedFileRoots`（首项为本会话临时根，其后为分类共享工程根）；未传该字段时继续使用
-项目的 `allowedFileRoot`。显式空列表不回退到旧单根。解码并解析符号链接后校验路径；
-导航、后退/切换后的目的地和感知前的已有页面使用同一目录边界，内部协议和未授权文件均拒绝。
-
-`dialogs.py` / `navigation.py` 扩展固定版本上游 watchdog，`PersistentAgent` 明确将浏览器生命周期
-交回宿主；升级依赖必须重跑真实浏览器集成测试，不能直接修改版本号。
-
-无模型凭据测试（需要可运行的本地 Chrome/Chromium）：
-
-```sh
-uv run --no-project --python 3.12 --with browser-use==0.13.11 --with pytest --with pytest-asyncio python -m pytest . -q
-```
-
-设置 `JKC_TEST_UV_RUNTIME=1` 还会通过生产 `uv run --with` 启动方式验证 JSONL 协议。
+经 `uv run` 隔离拉起 Python 3.12、`requirements.txt` 指定的 `browser-use` 与 pytest，执行协议/诊断/租约单元测试、JSONL driver 子进程测试以及真实本机 Chrome 手动浏览集成测试（需要本机已安装 Chrome，首次运行需访问 PyPI 下载依赖，不需要模型 API Key）。升级 `browser-use` 只需修改 `requirements.txt` 并重跑本命令。

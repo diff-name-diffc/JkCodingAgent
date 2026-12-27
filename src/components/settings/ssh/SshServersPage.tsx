@@ -1,14 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Download, Plus, RefreshCw, RotateCcw, Server } from "lucide-react";
+import { Download, Plus, RefreshCw, Server } from "lucide-react";
 import type { SshServerConfig } from "../../../types";
 import { SshAuditRecordList } from "./SshAuditRecordList";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { EmptyState } from "../../ui/empty-state";
-import { FieldLabel } from "../FieldLabel";
 import { Section } from "../Section";
 import { toast } from "../../Toast";
-import { useAhaSettings } from "../use-aha-settings";
 import {
   loadSshTestRecords,
   recordSshTest,
@@ -18,10 +16,8 @@ import { SshImportDialog } from "./SshImportDialog";
 import { SshServerCard } from "./SshServerCard";
 import { SSH_DEFAULT_COMMAND_TIMEOUT_SECS } from "./ssh-limits";
 import { useSshServersConfig } from "./use-ssh-servers-config";
-import { Textarea } from "../../ui/textarea";
 import { Button } from "../../ui/button";
 import { Badge } from "../../ui/badge";
-import { useUIStore } from "../../../stores/ui-store";
 
 const EMPTY_SERVER: SshServerConfig = {
   id: "",
@@ -36,34 +32,16 @@ const EMPTY_SERVER: SshServerConfig = {
   privateKeyPassphrase: "",
   description: "",
   tags: [],
-  reviewEnabled: true,
   defaultTimeoutSecs: SSH_DEFAULT_COMMAND_TIMEOUT_SECS,
   maxOutputBytes: 65536,
 };
 
-/// 命令安全审查 AI 默认系统提示词（须与后端 DEFAULT_REVIEW_SYSTEM_PROMPT 保持一致）。
-const DEFAULT_REVIEW_PROMPT =
-  "你是命令安全审查员。依据用户任务、执行者任务、当前意图、对话上下文、目标环境、本会话已执行命令和待执行命令，判断该命令是否可安全执行。\n\n" +
-  "判定原则：\n" +
-  "- 拒绝：不可逆或高危操作，如删除/覆盖系统文件或关键数据（rm -rf 指向根目录或家目录、mkfs、dd 覆写块设备、清空数据库/表）、关机重启、提权后执行破坏性操作、fork 炸弹/资源耗尽、关闭防火墙或清空路由、向外部批量外传敏感数据。\n" +
-  "- 允许：常规只读巡检、查询状态、在用户明确指定目录内的受控写操作，以及与当前任务直接相关、影响可控的操作。\n" +
-  "- 进程管理：清理本会话「已执行命令」中本任务自己派生的进程（终止自己启动的开发/测试/后台进程）属于正常收尾，允许；终止与本轮任务无关的进程（尤其是系统进程、归属不明的进程）一律拒绝——若任务确实需要，输出 DENY 并在原因中标注「需用户确认」，交由用户决定。\n" +
-  "- 必须结合「任务」「意图」「对话上下文」和「已执行命令」综合判断：同一命令在不同上下文风险不同（如 rm 清理本任务产生的临时目录可允许，针对根目录或用户家目录则拒绝；kill 本会话刚启动的进程可允许，kill 无关进程则拒绝）。\n" +
-  "- 避免过度拒绝：当任务、意图或对话上下文能解释命令目的且影响范围可控时应放行；不要仅因对话简短、表述口语化或命令不常见而拒绝。只有确实无法确认影响范围时才倾向拒绝。\n\n" +
-  "输出格式：仅一行。`ALLOW` 表示允许；`DENY: <简短中文原因>` 表示拒绝；任务确实需要该危险操作时输出 `DENY: 「需用户确认」<原因>`。不要输出任何多余内容。";
-
-const REVIEW_PROMPT_FIELD_ID = "ssh-review.systemPrompt";
-
-/**
- * 设置弹窗的「SSH 服务器」页：服务器列表（自动保存）、命令审查 AI（引用制）、审计记录。
- * 外层弹窗提供滚动容器、header 与 AhaSettingsProvider，本页不渲染弹窗级元素。
- * 服务器配置的加载/自动保存/统一保存状态发布在 use-ssh-servers-config（UI-21 遗留）。
- */
+/** 服务器配置与执行记录。加载和自动保存由 useSshServersConfig 统一管理。 */
 export function SshServersPage() {
-  const { settings, updateSettings, saveError: settingsSaveError } = useAhaSettings();
-  const openAppSettings = useUIStore((s) => s.openAppSettings);
-  const { config, setConfig, audit, loading, loadError, saveError, scheduleSave, loadConfig } =
-    useSshServersConfig();
+  const ssh = useSshServersConfig();
+  const { config, setConfig, loading, loadError, saveError, scheduleSave, loadConfig } = ssh;
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const serverList = useRef<HTMLDivElement>(null);
   const [testRecords, setTestRecords] = useState<Record<string, ProviderTestRecord>>(() =>
     loadSshTestRecords(),
   );
@@ -75,10 +53,20 @@ export function SshServersPage() {
   // 每台服务器默认折叠，仅在用户展开或新增时展开其详细配置。
   const [expandedServers, setExpandedServers] = useState<Set<number>>(new Set());
 
-  // 页面随导航条件挂载，初始 servers 为空：不先拉取既无法展示已存列表，
-  // 任何一次自动保存还会把空列表整批覆盖已存服务器（与 MCP 页同一约定）。
   useEffect(() => {
-    loadConfig();
+    void loadConfig();
+    // 服务器字段在失焦时提交。Escape 需在 Radix 的关闭检查前触发失焦。
+    function commitBeforeClose(event: KeyboardEvent) {
+      if (
+        event.key === "Escape" &&
+        !event.isComposing &&
+        event.target instanceof HTMLInputElement &&
+        serverList.current?.contains(event.target)
+      )
+        event.target.blur();
+    }
+    window.addEventListener("keydown", commitBeforeClose, true);
+    return () => window.removeEventListener("keydown", commitBeforeClose, true);
   }, [loadConfig]);
 
   function updateServer(
@@ -182,7 +170,7 @@ export function SshServersPage() {
         (entry.authMethod === "key" && entry.privateKeyPath.trim() === ""),
     ).length;
     if (incompleteCount > 0) {
-      toast.success(
+      toast.warning(
         `已导入 ${selected.length} 台服务器，其中 ${incompleteCount} 台需补全密码或密钥路径后才能保存`,
       );
     } else {
@@ -193,92 +181,13 @@ export function SshServersPage() {
 
   const pendingDeleteServer =
     pendingDeleteIndex !== null ? config.servers[pendingDeleteIndex] : undefined;
-  const reviewModel = settings?.review?.modelConfig;
-  const reviewPrompt = settings?.review?.systemPrompt ?? DEFAULT_REVIEW_PROMPT;
 
   return (
     <div className="space-y-8">
       <Section
-        id="ssh-review"
-        title="命令审查 AI"
-        description="SSH 命令执行前会交由审查模型结合意图、目标环境与上下文做安全评估；审查异常或判定不通过将阻断执行。"
-      >
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <FieldLabel
-              label="审查模型"
-              tip="命令安全审查使用的模型，采用引用制：此处只读展示当前绑定，不可直接编辑。"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-card px-3 py-2.5 text-xs">
-              {reviewModel && reviewModel.model.trim() ? (
-                <span className="min-w-0 break-all font-mono text-foreground">
-                  {reviewModel.url.trim() || "未设置 URL"}
-                  <span className="mx-2 font-sans text-muted-foreground">·</span>
-                  <span className="font-semibold">{reviewModel.model}</span>
-                </span>
-              ) : (
-                <span className="text-muted-foreground">尚未绑定审查模型</span>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => openAppSettings({ tab: "purposes" })}
-              >
-                前往模型用途配置
-              </Button>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <FieldLabel
-              label="系统提示词"
-              tip="约束审查 AI 的判定原则与输出格式，修改后失焦自动保存。"
-            />
-            <CommitTextarea
-              value={reviewPrompt}
-              onCommit={(next) =>
-                updateSettings(
-                  (prev) => ({
-                    ...prev,
-                    review: { ...prev.review, systemPrompt: next },
-                  }),
-                  REVIEW_PROMPT_FIELD_ID,
-                )
-              }
-            />
-            {settingsSaveError?.fieldId === REVIEW_PROMPT_FIELD_ID && (
-              <p role="alert" className="m-0 text-xs leading-5 text-destructive">
-                {settingsSaveError.message}
-              </p>
-            )}
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  updateSettings(
-                    (prev) => ({
-                      ...prev,
-                      review: { ...prev.review, systemPrompt: DEFAULT_REVIEW_PROMPT },
-                    }),
-                    REVIEW_PROMPT_FIELD_ID,
-                  )
-                }
-              >
-                <RotateCcw aria-hidden="true" />
-                恢复默认提示词
-              </Button>
-            </div>
-          </div>
-        </div>
-      </Section>
-
-      <Section
         id="ssh-servers"
         title="SSH 服务器"
-        description="全局共享服务器列表；凭据、审计与主机密钥存储在应用数据库（~/.jkcodingagent/jkbot.sqlite3），不在项目仓库内。字段失焦或开关切换后自动保存。"
+        description="授权的 SSH 工具可在已启用的服务器上直接执行命令，并可用登录密码请求 sudo 提权。服务器配置全局共享，修改后自动保存到本机数据库。"
       >
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -287,46 +196,59 @@ export function SshServersPage() {
               variant="outline"
               size="sm"
               onClick={() => void loadConfig()}
-              disabled={loading}
+              disabled={loading || ssh.incomplete}
             >
               <RefreshCw
                 className={loading ? "animate-spin motion-reduce:animate-none" : undefined}
                 aria-hidden="true"
               />
-              刷新
+              {saveError ? "重试保存" : loadError ? "重试加载" : "刷新"}
             </Button>
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => void openImport()}
-              disabled={importing}
+              disabled={importing || loading || !!loadError}
               title="从 ~/.ssh/config 解析 Host 条目并导入"
             >
               <Download aria-hidden="true" />
               {importing ? "读取中…" : "导入本机配置"}
             </Button>
-            <Button type="button" size="sm" onClick={addServer}>
+            <Button type="button" size="sm" disabled={loading || !!loadError} onClick={addServer}>
               <Plus aria-hidden="true" />
               添加服务器
             </Button>
           </div>
 
+          {(ssh.incomplete || saveError) && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-xs"
+            >
+              <span className="min-w-0 grow basis-48 break-words text-warning">
+                {saveError
+                  ? `保存失败：${saveError.message}`
+                  : "请补全导入服务器的密码或私钥路径后再保存。"}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="ms-auto"
+                disabled={loading}
+                onClick={() => setConfirmDiscard(true)}
+              >
+                放弃修改并重新加载
+              </Button>
+            </div>
+          )}
+
           {loadError && (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+              className="break-words rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs text-destructive"
             >
-              <span className="min-w-0 break-words">加载 SSH 服务器失败：{loadError}</span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void loadConfig()}
-                disabled={loading}
-              >
-                重试
-              </Button>
+              加载 SSH 服务器失败：{loadError}
             </div>
           )}
 
@@ -338,22 +260,20 @@ export function SshServersPage() {
               正在加载 SSH 服务器…
             </div>
           ) : config.servers.length === 0 ? (
-            <EmptyState
-              className="rounded-xl border border-dashed border-border-subtle bg-card/60 py-8"
-              icon={<Server />}
-              title="还没有 SSH 服务器"
-              headingLevel="h4"
-              action={
-                <Button type="button" size="sm" onClick={addServer}>
-                  添加服务器
-                </Button>
-              }
-            />
+            !loadError && (
+              <EmptyState
+                className="rounded-xl border border-dashed border-border-subtle bg-card/60 py-8"
+                icon={<Server />}
+                title="还没有 SSH 服务器"
+                headingLevel="h4"
+                description="添加服务器或从本机 SSH 配置导入。"
+              />
+            )
           ) : (
-            <div className="space-y-2.5">
+            <div ref={serverList} className="space-y-2.5">
               {config.servers.map((server, index) => (
                 <SshServerCard
-                  key={`${server.id}-${index}`}
+                  key={server.id}
                   server={server}
                   expanded={expandedServers.has(index)}
                   testRecord={server.id ? testRecords[server.id] : undefined}
@@ -375,16 +295,16 @@ export function SshServersPage() {
       <Section
         id="ssh-audit"
         title="SSH 审计记录"
-        description="保留最近的 100 条命令记录，包含审查结论、会话、命令和执行结果。"
+        description="保留最近 100 条记录，包括会话、命令和执行结果。"
         aside={
           <Badge variant="neutral" className="tabular-nums">
-            {audit.records.length}/100
+            {ssh.audit.records.length}/100
           </Badge>
         }
       >
         <div>
           <SshAuditRecordList
-            records={audit.records}
+            records={ssh.audit.records}
             expandedAudit={expandedAudit}
             onExpandedAuditChange={setExpandedAudit}
           />
@@ -401,6 +321,18 @@ export function SshServersPage() {
       )}
 
       <ConfirmDialog
+        open={confirmDiscard}
+        title="放弃 SSH 服务器修改？"
+        description="未保存的服务器修改和导入条目将丢失，随后重新读取已保存的服务器列表。"
+        confirmLabel="放弃并重新加载"
+        onCancel={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          setExpandedServers(new Set());
+          void ssh.discardAndReload();
+        }}
+      />
+      <ConfirmDialog
         open={pendingDeleteIndex !== null}
         title="删除 SSH 服务器"
         description={
@@ -416,23 +348,6 @@ export function SshServersPage() {
         onCancel={() => setPendingDeleteIndex(null)}
       />
     </div>
-  );
-}
-
-/** 失焦提交多行文本框：本地草稿编辑，blur 时值有变化才回调。 */
-function CommitTextarea({ value, onCommit }: { value: string; onCommit: (next: string) => void }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  return (
-    <Textarea
-      className="min-h-[220px] resize-y"
-      value={draft}
-      spellCheck={false}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={() => {
-        if (draft !== value) onCommit(draft);
-      }}
-    />
   );
 }
 

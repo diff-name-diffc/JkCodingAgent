@@ -59,7 +59,7 @@ async fn paste_requires_remote_enable_and_rechecks_before_each_write() {
     assert!(read.screen.contains("PASTED_FIRST"));
     assert!(read.screen.contains("PASTED_SECOND"));
 
-    // 模拟送审期间远端结束 readline；即使前置检查通过，写入也必须重新拒绝。
+    // 模拟发送前远端结束 readline；即使前置检查通过，写入也必须重新拒绝。
     fx.registry
         .send(term_id, "\x1b[?2004lMODE_DISABLED\r\n")
         .await

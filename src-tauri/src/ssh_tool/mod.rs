@@ -22,12 +22,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use chrono::Utc;
 use parking_lot::Mutex;
 use russh::client::Handle;
 
-use audit::normalize_project_key;
-pub use audit::render_ssh_audit_record_markdown;
 #[cfg(test)]
 use audit::{truncate_for_audit, AUDIT_OUTPUT_CHARS};
 use command_exec::run_command_on_connection;
@@ -37,8 +34,8 @@ use connection::{connect, SshClientHandler};
 pub use db::{SharedPool, SshDb};
 pub(crate) use types::SshStreamResult;
 pub use types::{
-    SshAuditLog, SshAuditRecord, SshAuditReview, SshAuthMethod, SshExecResult, SshMemoPayload,
-    SshServerConfig, SshServerSummary, SshToolsConfig,
+    SshAuditLog, SshAuditRecord, SshAuthMethod, SshExecResult, SshMemoPayload, SshServerConfig,
+    SshServerSummary, SshToolsConfig,
 };
 /// 单条命令 timeout_secs 的唯一定义（策略层夹紧、工具内夹紧、工具 schema
 /// 的 `maximum` 都引用它）。前端 `ssh-limits.ts` 镜像同一数值。
@@ -213,7 +210,7 @@ impl SshSessionManager {
         .map_err(|error| error.to_string())?
     }
 
-    /// 读取指定已启用服务器的完整配置（含 review_enabled 等字段），供审查门禁使用。
+    /// 读取指定已启用服务器的完整配置。
     pub async fn server_config_async(&self, server_id: String) -> Result<SshServerConfig, String> {
         let ssh_db = self.db.clone();
         tokio::task::spawn_blocking(move || ssh_db.find_enabled_server(&server_id))
@@ -222,9 +219,6 @@ impl SshSessionManager {
     }
 
     /// `workspace_path` 仅作为审计元数据记录（配置已全局化，不再决定存储位置）。
-    ///
-    /// `cancel_rx` 由工具边界（`ssh_exec_text`）读一次 task-local 后显式传入：
-    /// 本层（及以下传输层）只消费取消信号，不反向依赖 agent 循环的 task-local。
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn execute(
         &self,
@@ -237,7 +231,6 @@ impl SshSessionManager {
         stdin: Option<String>,
         timeout_secs: Option<u64>,
         cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
-        review: Option<SshAuditReview>,
         elevate: bool,
     ) -> Result<SshExecResult, CommandFailure> {
         let mut result = self
@@ -259,7 +252,6 @@ impl SshSessionManager {
             session_id,
             command,
             &result,
-            review.as_ref(),
             elevate,
         );
         let ssh_db = self.db.clone();
@@ -278,87 +270,6 @@ impl SshSessionManager {
             }
         }
         result
-    }
-
-    /// 记录一条「被安全审查拦截、未执行」的审计记录。
-    #[allow(clippy::too_many_arguments)]
-    pub async fn record_review_blocked(
-        &self,
-        workspace_path: PathBuf,
-        workspace_id: String,
-        session_title: String,
-        server_id: String,
-        session_id: String,
-        command: String,
-        review: SshAuditReview,
-    ) -> Result<SshAuditRecord, String> {
-        let ssh_db = self.db.clone();
-        tokio::task::spawn_blocking(move || {
-            let record = SshAuditRecord {
-                created_at: Utc::now().to_rfc3339(),
-                workspace_path: normalize_project_key(&workspace_path),
-                workspace_id,
-                session_title,
-                server_id,
-                session_id,
-                command,
-                exit_code: None,
-                stdout: String::new(),
-                stderr: String::new(),
-                duration_ms: None,
-                truncated: false,
-                interactive_blocked: false,
-                prompt_hint: None,
-                elevated: false,
-                error: None,
-                review: Some(review),
-            };
-            ssh_db.append_audit_record(&record)?;
-            Ok(record)
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-
-    /// 写入 ssh_term_* 工具组的活动审计（open/send/close 的成功执行记录；
-    /// 审查拦截场景仍走 `record_review_blocked`）。
-    #[allow(clippy::too_many_arguments)]
-    #[cfg(test)]
-    pub async fn append_term_activity_audit(
-        &self,
-        workspace_path: PathBuf,
-        workspace_id: String,
-        session_title: String,
-        server_id: String,
-        session_id: String,
-        command: String,
-        review: Option<SshAuditReview>,
-    ) -> Result<(), String> {
-        let ssh_db = self.db.clone();
-        tokio::task::spawn_blocking(move || {
-            let record = SshAuditRecord {
-                created_at: Utc::now().to_rfc3339(),
-                workspace_path: normalize_project_key(&workspace_path),
-                workspace_id,
-                session_title,
-                server_id,
-                session_id,
-                command,
-                exit_code: None,
-                stdout: String::new(),
-                stderr: String::new(),
-                duration_ms: None,
-                truncated: false,
-                interactive_blocked: false,
-                prompt_hint: None,
-                elevated: false,
-                error: None,
-                review,
-            };
-            ssh_db.append_audit_record(&record)
-        })
-        .await
-        .map_err(|error| error.to_string())?
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -387,14 +298,14 @@ impl SshSessionManager {
             let chars = input.chars().count();
             if chars > MAX_STDIN_CHARS {
                 return Err(CommandFailure::other(format!(
-                    "错误：stdin 长度 {chars} 字符超过上限 {MAX_STDIN_CHARS}（与安全审查送审上限一致，不允许执行未完整送审的内容；请改用分批写入）"
+                    "错误：stdin 长度 {chars} 字符超过上限 {MAX_STDIN_CHARS}，请改用分批写入"
                 )));
             }
         }
         // 提权：复用服务器配置的登录密码作 sudo 口令。sudo 认证口令与 SSH
         // 登录口令在多数机器上是同一份（sudo 默认校验调用者口令），故不新增
         // 独立凭据字段。口令只在传输层的 channel stdin 内出现，绝不出现在
-        // 命令串 / 审查载荷 / 审计正文中。密钥登录的服务器常未配置口令：
+        // 命令串或审计正文中。密钥登录的服务器常未配置口令：
         // 空口令的 sudo 包装必然认证失败，且会把空行留在 stdin 流里，提权前
         // 显式拒绝。
         let elevation = match elevate {

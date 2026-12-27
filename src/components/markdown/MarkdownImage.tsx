@@ -1,6 +1,8 @@
 import { memo, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { X } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
 
 const CHAT_IMAGE_PROTOCOL = "chat-image://";
@@ -85,7 +87,7 @@ export const MarkdownImage = memo(function MarkdownImage({
             fill
               ? "size-full max-h-none max-w-none object-cover"
               : variant === "full"
-                ? "max-h-[520px] w-auto max-w-full"
+                ? "max-h-image-inline w-auto max-w-full"
                 : "max-h-48 w-auto max-w-full",
           )}
         />
@@ -93,21 +95,32 @@ export const MarkdownImage = memo(function MarkdownImage({
 
       <Dialog open={isEnlarged} onOpenChange={setIsEnlarged}>
         <DialogContent
-          showCloseButton
-          overlayClassName="bg-black/80 backdrop-blur-sm"
-          className="max-h-[92dvh] w-[min(94vw,1280px)] overflow-visible border-0 bg-transparent p-0 shadow-none focus:outline-none"
+          overlayClassName="bg-overlay backdrop-blur-sm"
+          size="preview"
+          className="overflow-visible border-0 bg-transparent p-0 shadow-none focus:outline-none"
           aria-describedby="image-lightbox-hint"
         >
           <DialogTitle className="sr-only">{description}</DialogTitle>
           <DialogDescription id="image-lightbox-hint" className="sr-only">
             图片大图预览，按 Escape 或点击遮罩关闭
           </DialogDescription>
-          <img
-            src={resolvedSrc}
-            alt={alt || ""}
-            decoding="async"
-            className="mx-auto max-h-[84dvh] w-auto max-w-full rounded-lg object-contain shadow-lg"
-          />
+          <div className="relative mx-auto w-fit max-w-full">
+            <img
+              src={resolvedSrc}
+              alt={alt || ""}
+              decoding="async"
+              className="max-h-image-viewport w-auto max-w-full rounded-lg object-contain shadow-lg"
+            />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="absolute right-3 top-3 bg-popover/95 shadow-xs"
+              aria-label="关闭大图预览"
+              onClick={() => setIsEnlarged(false)}
+            >
+              <X />
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </>

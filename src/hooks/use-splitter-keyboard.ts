@@ -23,7 +23,7 @@ export interface SplitterKeyboardConfig {
 }
 
 /**
- * 分隔条键盘支持（UI-23c）：返回 role=separator 的完整 ARIA 属性与
+ * 分隔条键盘支持：返回 role=separator 的完整 ARIA 属性与
  * onKeyDown/onDoubleClick——5 条工作区分隔条统一达到既有
  * ProjectWorkspaceLayout splitter 的水准（Tab 可达、方向键步进、Shift 大步、
  * 双击复位、aria-valuenow 可读）。步进语义在 lib/splitter-step 纯函数层。

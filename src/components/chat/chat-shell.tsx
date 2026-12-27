@@ -56,8 +56,6 @@ export interface ChatShellProps {
   onAttachFiles?: (files: File[]) => void;
   onRemoveAttachment?: (id: string) => void;
   composerDisabled?: boolean;
-  autoApprove?: boolean;
-  onToggleAutoApprove?: () => void;
   /** 可选：输入框上方待发送的运行时纠偏 / 上下文压缩操作条。 */
   composerTopBar?: React.ReactNode;
   statsBar?: React.ReactNode;
@@ -113,8 +111,6 @@ export function ChatShell({
   onAttachFiles,
   onRemoveAttachment,
   composerDisabled = false,
-  autoApprove = false,
-  onToggleAutoApprove,
   composerTopBar,
   statsBar,
   pythonRunRecords,
@@ -229,8 +225,6 @@ export function ChatShell({
               if (entry) bindChatModel.mutate({ kind: modelPurposeKind, entry });
             }}
             onConfigureModel={handleConfigureModel}
-            autoApprove={autoApprove}
-            onToggleAutoApprove={onToggleAutoApprove}
             statsBar={statsBar}
           />
         </div>

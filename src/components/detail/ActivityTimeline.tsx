@@ -28,7 +28,7 @@ export function ActivityTimeline({ rows }: { rows: ActivityRow[] }) {
           {index < rows.length - 1 && (
             <span
               aria-hidden="true"
-              className="absolute bottom-0 left-[4px] top-3.5 w-px bg-border-subtle"
+              className="absolute bottom-0 left-1 top-3.5 w-px bg-border-subtle"
             />
           )}
           <span className="relative z-10 mt-1.5 size-2.5 shrink-0 rounded-full bg-card ring-4 ring-card">
@@ -38,13 +38,13 @@ export function ActivityTimeline({ rows }: { rows: ActivityRow[] }) {
             <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2">
               <span className="min-w-0 text-xs font-medium text-foreground">{row.label}</span>
               {row.meta != null && (
-                <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
                   {row.meta}
                 </span>
               )}
             </div>
             {row.detail != null && (
-              <div className="break-words text-[11px] leading-5 text-muted-foreground">
+              <div className="break-words text-2xs leading-5 text-muted-foreground">
                 {row.detail}
               </div>
             )}

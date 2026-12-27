@@ -5,9 +5,8 @@ import type { Components } from "streamdown";
  * 聊天表格自定义渲染（接管 streamdown 默认表格组件）。
  *
  * streamdown 的默认表格 DOM 注入了 Tailwind 工具类（px-4 py-2、bg-muted/80、
- * divide-y 等）。这些类落在 @layer utilities，层序压过 .ai-streamdown 的
- * components 层覆盖，表格外观实际是工具类与残留覆盖的混排（全网格竖线、
- * 气泡里再套一层卡片）。这里改为输出不带工具类的纯净 DOM，视觉全部交给
+ * divide-y 等）。这些类落在 @layer utilities，会压过 components 层的书版表格
+ * 样式。这里改为输出不带工具类的纯净 DOM，视觉全部交给
  * styles/tailwind.css 的 .ai-md-table 规则——书板式（booktabs）：只留
  * 顶线 / 表头下线 / 底线，列间靠留白分隔，表格融入正文流。
  *
@@ -17,7 +16,7 @@ import type { Components } from "streamdown";
  */
 
 type MdElementProps<T extends keyof JSX.IntrinsicElements> = JSX.IntrinsicElements[T] & {
-  /** react-markdown 注入的 hast 节点，DOM 不需要，丢弃。 */
+  /** Markdown AST hast 节点仅用于组件匹配，不写入 DOM。 */
   node?: unknown;
 };
 

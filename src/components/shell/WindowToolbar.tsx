@@ -34,18 +34,20 @@ export function WindowToolbar({
   };
 
   return (
-    <header className="relative z-40 h-9 shrink-0 select-none border-b border-border-subtle bg-sidebar text-xs text-muted-foreground">
+    <header className="relative z-40 h-window-toolbar shrink-0 select-none border-b border-border-subtle bg-sidebar text-xs text-muted-foreground">
       <div data-tauri-drag-region className="absolute inset-0" aria-hidden="true" />
       <div className="pointer-events-none relative z-10 flex h-full items-center justify-between pl-20 pr-3">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="shrink-0 font-semibold text-foreground">JKCodingAgent</span>
-          <ChevronRight className="size-3 shrink-0" aria-hidden="true" />
+          <span className="shrink-0 font-semibold text-foreground max-sm:hidden">
+            JKCodingAgent
+          </span>
+          <ChevronRight className="size-3 shrink-0 max-sm:hidden" aria-hidden="true" />
           <span className="truncate">
             {activeProject ? activeProject.name : SPACE_LABELS[homeView]}
           </span>
         </div>
         <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onOpenProject}>
+          <Button variant="ghost" size="sm" className="px-2" onClick={onOpenProject}>
             <FolderOpen className="size-3.5" aria-hidden="true" />
             <span>打开项目</span>
           </Button>

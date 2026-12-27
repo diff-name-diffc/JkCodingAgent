@@ -6,7 +6,8 @@ import {
   Tag,
   X,
 } from "lucide-react";
-import { fileDir, fileName } from "../../utils";
+import { fileDir, fileName } from "../../utils/filePaths";
+import { formatRelativeTime } from "../../utils/format";
 import { cn } from "../../lib/cn";
 import { FileGlyph } from "../../file-icons";
 import { Badge } from "../ui/badge";
@@ -97,7 +98,7 @@ export const CommitRow = memo(function CommitRow({
                   <Badge
                     key={ref}
                     variant={isTag ? "warning" : "outline"}
-                    className="max-w-32 px-1.5 text-[10px] font-normal"
+                    className="max-w-32 px-1.5 text-2xs font-normal"
                   >
                     {isTag ? <Tag aria-hidden="true" /> : <GitBranchIcon aria-hidden="true" />}
                     <span className="truncate">{text}</span>
@@ -106,12 +107,14 @@ export const CommitRow = memo(function CommitRow({
               })}
             </span>
           )}
-          <span className="flex min-w-0 items-center gap-2 text-[10px] text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-2 text-2xs text-muted-foreground">
             <span className="shrink-0 font-mono text-foreground-secondary">
               {commit.short_hash}
             </span>
             <span className="min-w-0 flex-1 truncate">{commit.author}</span>
-            <span className="shrink-0 tabular-nums">{commit.date}</span>
+            <span className="shrink-0 tabular-nums" title={commit.date}>
+              {formatRelativeTime(commit.date)}
+            </span>
           </span>
         </span>
       </button>
@@ -161,12 +164,14 @@ export function CommitDetailPanel({
           <p className="whitespace-pre-wrap break-words text-xs font-medium leading-5 text-foreground">
             {detail.message}
           </p>
-          <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+          <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
             <span className="truncate">{detail.author}</span>
             <span>·</span>
-            <span className="tabular-nums">{detail.date}</span>
+            <span className="tabular-nums" title={detail.date}>
+              {formatRelativeTime(detail.date)}
+            </span>
           </p>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-lg bg-muted/60 px-2.5 py-2 text-[11px] text-muted-foreground">
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-lg bg-muted/60 px-2.5 py-2 text-2xs text-muted-foreground">
             <span>{detail.files.length} 个文件</span>
             <span className="font-mono tabular-nums text-success">+{detail.total_additions}</span>
             <span className="font-mono tabular-nums text-destructive">
@@ -182,25 +187,25 @@ export function CommitDetailPanel({
                 <>
                   <span
                     className={cn(
-                      "w-4 shrink-0 text-center font-mono text-[11px] font-bold",
+                      "w-4 shrink-0 text-center font-mono text-2xs font-semibold",
                       statusClass(f.status),
                     )}
                   >
                     {f.status}
                   </span>
-                  <FileGlyph path={f.path} size={16} />
+                  <FileGlyph path={f.path} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-xs text-foreground">{name}</span>
                     {dir && (
-                      <span className="block truncate font-mono text-[10px] text-muted-foreground">
+                      <span className="block truncate font-mono text-2xs text-muted-foreground">
                         {dir}
                       </span>
                     )}
                   </span>
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-success">
+                  <span className="shrink-0 font-mono text-2xs tabular-nums text-success">
                     +{f.additions}
                   </span>
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-destructive">
+                  <span className="shrink-0 font-mono text-2xs tabular-nums text-destructive">
                     -{f.deletions}
                   </span>
                 </>

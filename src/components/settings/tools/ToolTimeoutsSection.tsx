@@ -19,9 +19,9 @@ export function ToolTimeoutsSection() {
   return (
     <Section
       title="图片工具超时"
-      description="长耗时图片工具的默认超时预算（秒）；Agent 也可在调用参数中声明更长预算，上限一致。留空使用内置默认值。"
+      description="为所有会话设置等待时间。留空使用默认值，Agent 可在对应范围内指定单次超时。"
     >
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         {TOOL_TIMEOUT_FIELD_DEFS.map((def) => (
           <ToolTimeoutField key={def.key} def={def} />
         ))}
@@ -83,11 +83,11 @@ function ToolTimeoutField({ def }: { def: ToolTimeoutFieldDef }) {
         placeholder={`默认 ${def.defaultSecs} 秒`}
         spellCheck={false}
       />
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-2xs text-muted-foreground">
         单位：秒 · 范围 {def.min}–{def.max}
       </p>
       {fieldError && (
-        <p id={errorId} className="text-[11px] leading-4 text-destructive" role="alert">
+        <p id={errorId} className="text-2xs leading-4 text-destructive" role="alert">
           {fieldError}
         </p>
       )}

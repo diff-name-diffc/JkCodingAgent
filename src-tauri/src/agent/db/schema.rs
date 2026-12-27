@@ -1,7 +1,6 @@
 //! 数据库 schema 初始化与版本管理（PRAGMA user_version 方案）。
 //!
-//! 当前版本 v20（接入 `tnbs-agent` 内核，清理已退役的自研 Agent / 工作流 / 子智能体表）。
-//! 全新库直接创建 v20 基线形态；v16..v19 旧库先备份再逐版本事务迁移；更低版本
+//! 当前版本 v21。全新库直接创建基线形态，v16..v20 旧库先备份再逐版本事务迁移；更低版本
 //! 或版本号高于当前库形态的库拒绝打开。
 //!
 //! ## 后续 schema 变更规范（详见 AGENTS.md「存储 schema 迁移」）
@@ -18,7 +17,8 @@ use anyhow::{Context, Result};
 ///
 /// v16：旧基线；v17：浏览器运行时与退役工具配置迁移；v18：普通聊天分类共享工程目录；
 /// v19：新增 `kernel_threads` 并解除图片/Python 记录对旧消息表外键；v20：下线自研 Agent 遗留表。
-pub(crate) const SCHEMA_VERSION: i32 = 20;
+/// v21：移除宿主命令审查的配置和审计附加字段。
+pub(crate) const SCHEMA_VERSION: i32 = 21;
 
 mod baseline;
 mod categories;
@@ -26,6 +26,7 @@ mod migration_v17;
 mod migration_v18;
 mod migration_v19;
 mod migration_v20;
+mod migration_v21;
 mod v16_prompts;
 
 #[cfg(test)]
@@ -33,7 +34,8 @@ mod tests;
 
 use baseline::create_baseline;
 pub(super) use categories::{
-    backfill_chat_category_agent_configs_tx, default_chat_category_agent_config_tx,
+    backfill_chat_category_agent_configs_tx, current_category_prompt,
+    default_chat_category_agent_config_tx,
 };
 
 impl DispatcherDb {
@@ -53,7 +55,7 @@ impl DispatcherDb {
             .context("read PRAGMA user_version（数据库可能已损坏）")?;
 
         if current_version == SCHEMA_VERSION {
-            return migration_v20::verify_shape(&conn);
+            return migration_v21::verify_shape(&conn);
         }
         if current_version > SCHEMA_VERSION {
             // 版本号更高有两种来源：应用降级打开了新版写入的库，或（当前开发阶段
@@ -133,6 +135,14 @@ impl DispatcherDb {
             migration_v20::migrate(&tx)?;
             tx.pragma_update(None, "user_version", 20)?;
             tx.commit().context("commit schema v20 migration")?;
+        }
+        if current_version < 21 {
+            migration_v21::verify_shape(&conn)?;
+            migration_v21::backup(&conn, &self.path)?;
+            let tx = conn.transaction().context("begin schema v21 migration")?;
+            migration_v21::migrate(&tx)?;
+            tx.pragma_update(None, "user_version", 21)?;
+            tx.commit().context("commit schema v21 migration")?;
         }
         Ok(())
     }

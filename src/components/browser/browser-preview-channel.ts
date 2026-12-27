@@ -1,12 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { BrowserFrameEvent, BrowserPreviewErrorEvent } from "../../types";
-import { frameMatches, PreviewFrames, type PreviewScope } from "./preview-frames";
+import { PreviewFrames } from "./preview-frames";
 import { PreviewLease } from "./preview-lease";
 
 const frames = new PreviewFrames();
 interface Subscriber {
-  scope: PreviewScope;
+  sessionId: string;
   onFrame: (frame: BrowserFrameEvent) => void;
   onError: (error: string | null) => void;
 }
@@ -43,10 +43,9 @@ function connect(): Connection {
     listen<BrowserFrameEvent>("browser-frame", ({ payload }) => {
       if (!current.active) return;
       frames.receive(payload);
+      if (frames.get(payload.sessionId) !== payload) return;
       for (const subscriber of subscribers) {
-        if (frameMatches(subscriber.scope, payload) && frames.get(subscriber.scope) === payload) {
-          subscriber.onFrame(payload);
-        }
+        if (subscriber.sessionId === payload.sessionId) subscriber.onFrame(payload);
       }
     }),
   );
@@ -54,12 +53,7 @@ function connect(): Connection {
     listen<BrowserPreviewErrorEvent>("browser-preview-error", ({ payload }) => {
       if (!current.active) return;
       for (const subscriber of subscribers) {
-        if (
-          subscriber.scope.sessionId === payload.sessionId &&
-          (!subscriber.scope.toolCallId || subscriber.scope.toolCallId === payload.toolCallId)
-        ) {
-          subscriber.onError(payload.message);
-        }
+        if (subscriber.sessionId === payload.sessionId) subscriber.onError(payload.message);
       }
     }),
   );
@@ -76,8 +70,7 @@ export function observeBrowserPreview(subscriber: Subscriber): () => void {
   const lease = new PreviewLease(
     (visible) =>
       invoke<void>("browser_preview_set", {
-        sessionId: subscriber.scope.sessionId,
-        toolCallId: subscriber.scope.toolCallId,
+        sessionId: subscriber.sessionId,
         observerId,
         visible,
       }),
@@ -91,8 +84,7 @@ export function observeBrowserPreview(subscriber: Subscriber): () => void {
       return;
     }
     subscriber.onError(current.error);
-    // 建连失败的连接不可复用：释放已挂监听并作废缓存，后续订阅重新建连，
-    // 否则常驻面板（订阅者不掉到 0）整段会话内都无法自愈。
+    // 建连失败的连接不可复用，释放监听以便后续订阅重新建连。
     if (connection === current) {
       current.active = false;
       current.unlisten.forEach((unlisten) => unlisten());
@@ -110,5 +102,4 @@ export function observeBrowserPreview(subscriber: Subscriber): () => void {
   };
 }
 
-export const getBrowserPreviewFrame = (scope: PreviewScope) => frames.get(scope);
-export const freezeBrowserPreview = (scope: PreviewScope) => frames.freeze(scope);
+export const getBrowserPreviewFrame = (sessionId: string) => frames.get(sessionId);

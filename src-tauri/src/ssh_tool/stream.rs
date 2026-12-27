@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::{
-    CommandFailure, SshAuditRecord, SshAuditReview, SshExecResult, SshSessionKey,
-    SshSessionManager, SshStreamResult,
+    CommandFailure, SshAuditRecord, SshExecResult, SshSessionKey, SshSessionManager,
+    SshStreamResult,
 };
 
 impl SshSessionManager {
@@ -25,7 +25,6 @@ impl SshSessionManager {
         max_bytes: u64,
         timeout_secs: u64,
         cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
-        review: Option<SshAuditReview>,
         elevate: bool,
         written_counter: Arc<AtomicU64>,
     ) -> Result<SshStreamResult, CommandFailure> {
@@ -97,7 +96,6 @@ impl SshSessionManager {
             session_id,
             command,
             &audit_result,
-            review.as_ref(),
             elevate,
         );
         let ssh_db = self.db.clone();

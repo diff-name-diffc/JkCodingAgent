@@ -3,13 +3,7 @@ import { ChevronDown, Trash2 } from "lucide-react";
 import type { McpServerConfig } from "../../../types";
 import { cn } from "../../../lib/cn";
 import { FieldLabel } from "../FieldLabel";
-import {
-  parseKeyValueLines,
-  parseLines,
-  TRANSPORT_LABELS,
-  type McpEntry,
-  type TransportKind,
-} from "./mcp-config";
+import { TRANSPORT_LABELS, transportKind, type McpEntry, type TransportKind } from "./mcp-config";
 import { Textarea } from "../../ui/textarea";
 import { Input } from "../../ui/input";
 import { Button } from "../../ui/button";
@@ -32,10 +26,12 @@ export function McpServerCard({
   onUpdate: (updater: (entry: McpEntry) => McpEntry) => void;
   onRemove: () => void;
 }) {
-  const { name, server } = entry;
+  const { name, server, drafts } = entry;
+  const changeLines = (key: "args" | "env" | "headers", text: string) =>
+    onUpdate((prev) => ({ ...prev, drafts: { ...prev.drafts, [key]: text } }));
   const enabled = server.enabled ?? true;
   const label = name.trim() || "未命名服务器";
-  const transport = (server.transport ?? "stdio") as TransportKind;
+  const transport = transportKind(server);
   const updateServer = (updater: (server: McpServerConfig) => McpServerConfig) =>
     onUpdate((prev) => ({ ...prev, server: updater(prev.server) }));
 
@@ -49,7 +45,7 @@ export function McpServerCard({
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="flex min-w-32 grow basis-40 items-center gap-2.5 rounded-md py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           onClick={onToggleExpand}
           aria-expanded={expanded}
         >
@@ -66,13 +62,13 @@ export function McpServerCard({
           >
             {label}
           </span>
-          <Badge variant="outline">{TRANSPORT_LABELS[transport] ?? transport}</Badge>
-          {!enabled && (
-            <span className="text-[11px] text-muted-foreground max-sm:hidden">已停用</span>
-          )}
         </button>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
+          <Badge variant="outline">
+            {transport ? TRANSPORT_LABELS[transport] : "未知传输方式"}
+          </Badge>
+          {!enabled && <span className="text-2xs text-muted-foreground">已停用</span>}
           <Switch
             checked={enabled}
             aria-label={enabled ? `停用 MCP 服务器 ${label}` : `启用 MCP 服务器 ${label}`}
@@ -98,13 +94,13 @@ export function McpServerCard({
           role="alert"
           className="border-t border-destructive/20 bg-destructive/5 px-3.5 py-2 text-xs leading-5 text-destructive"
         >
-          服务器名称重复：同名条目保存时只会保留最后一个。
+          服务器名称重复，请修改名称后再保存。
         </p>
       )}
 
       {expanded && (
         <div className="space-y-4 border-t border-border-subtle p-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <Field
               label="名称"
               tip="工具将暴露为 mcp__<名称>__<工具名>；项目可用同名服务器覆盖此条目。"
@@ -120,10 +116,10 @@ export function McpServerCard({
 
             <Field
               label="传输方式"
-              tip="本地进程通过 stdin/stdout 通信；HTTP 与 Unix socket 适用于常驻服务。"
+              tip="本地进程通过标准输入输出通信。内核支持 stdio 和 HTTP，Unix socket 仅可供宿主检查连接。"
             >
               <Select
-                value={transport}
+                value={transport ?? ""}
                 onValueChange={(value) =>
                   updateServer((draft) => ({
                     ...draft,
@@ -147,7 +143,7 @@ export function McpServerCard({
 
           {transport === "stdio" && (
             <>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <Field label="启动命令">
                   <Input
                     className="font-mono"
@@ -161,7 +157,7 @@ export function McpServerCard({
                 </Field>
                 <Field
                   label="工作目录（可选）"
-                  tip="全局服务器必须使用绝对路径；相对路径仅项目级 mcp.json 可用。"
+                  tip="建议留空。内核启动时使用会话工作目录，指定其他路径会导致无法启动。"
                 >
                   <Input
                     className="font-mono"
@@ -169,7 +165,7 @@ export function McpServerCard({
                     spellCheck={false}
                     placeholder="/absolute/path"
                     onChange={(event) =>
-                      updateServer((draft) => ({ ...draft, cwd: event.target.value }))
+                      updateServer((draft) => ({ ...draft, cwd: event.target.value || undefined }))
                     }
                   />
                 </Field>
@@ -179,11 +175,9 @@ export function McpServerCard({
                   className="font-mono"
                   rows={3}
                   spellCheck={false}
-                  value={(server.args ?? []).join("\n")}
+                  value={drafts?.args ?? (server.args ?? []).join("\n")}
                   placeholder={"-y\nsome-mcp-server"}
-                  onChange={(event) =>
-                    updateServer((draft) => ({ ...draft, args: parseLines(event.target.value) }))
-                  }
+                  onChange={(event) => changeLines("args", event.target.value)}
                 />
               </Field>
               <Field label="环境变量" tip="每行一条 KEY=VALUE。">
@@ -191,16 +185,14 @@ export function McpServerCard({
                   className="font-mono"
                   rows={2}
                   spellCheck={false}
-                  value={Object.entries(server.env ?? {})
-                    .map(([k, v]) => `${k}=${v}`)
-                    .join("\n")}
-                  placeholder={"API_TOKEN=xxx"}
-                  onChange={(event) =>
-                    updateServer((draft) => ({
-                      ...draft,
-                      env: parseKeyValueLines(event.target.value, /^([^=]+)=/),
-                    }))
+                  value={
+                    drafts?.env ??
+                    Object.entries(server.env ?? {})
+                      .map(([k, v]) => `${k}=${v}`)
+                      .join("\n")
                   }
+                  placeholder={"API_TOKEN=xxx"}
+                  onChange={(event) => changeLines("env", event.target.value)}
                 />
               </Field>
             </>
@@ -221,7 +213,10 @@ export function McpServerCard({
           )}
 
           {transport === "unix_socket_http" && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <p role="alert" className="col-span-full text-xs leading-5 text-warning">
+                内核不支持 Unix socket。请改用 HTTP 或 stdio，或停用此服务器，以免会话启动失败。
+              </p>
               <Field label="Socket 路径">
                 <Input
                   className="font-mono"
@@ -233,7 +228,7 @@ export function McpServerCard({
                   }
                 />
               </Field>
-              <Field label="HTTP 基础地址（可选）" tip="部分实现需要显式给出基础 URL。">
+              <Field label="HTTP 基础地址" tip="仅供宿主连通性检查，内核不支持 Unix Socket。">
                 <Input
                   className="font-mono"
                   value={server.url ?? ""}
@@ -252,16 +247,14 @@ export function McpServerCard({
                 className="font-mono"
                 rows={2}
                 spellCheck={false}
-                value={Object.entries(server.headers ?? {})
-                  .map(([k, v]) => `${k}: ${v}`)
-                  .join("\n")}
-                placeholder={"Authorization: Bearer xxx"}
-                onChange={(event) =>
-                  updateServer((draft) => ({
-                    ...draft,
-                    headers: parseKeyValueLines(event.target.value, /^([^:]+):\s*/),
-                  }))
+                value={
+                  drafts?.headers ??
+                  Object.entries(server.headers ?? {})
+                    .map(([k, v]) => `${k}: ${v}`)
+                    .join("\n")
                 }
+                placeholder={"Authorization: Bearer xxx"}
+                onChange={(event) => changeLines("headers", event.target.value)}
               />
             </Field>
           )}

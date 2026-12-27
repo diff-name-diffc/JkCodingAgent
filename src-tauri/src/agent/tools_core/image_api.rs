@@ -9,6 +9,7 @@ use serde_json::json;
 use std::time::Duration;
 use tokio::sync::watch;
 
+use super::image_fetch::{fetch_and_sniff, image_dimensions, sniff_image_mime};
 use crate::chat_images::compress_image_bytes;
 use crate::shared::cancel::wait_for_cancel as cancellation;
 
@@ -74,37 +75,11 @@ pub(super) async fn edit_image(
         anyhow::bail!("图片编辑 API Key 未配置");
     }
 
-    let image_bytes = tokio::fs::read(image_path)
+    let path = image_path.to_owned();
+    let data_uri = tokio::task::spawn_blocking(move || prepare_edit_data_uri(&path))
         .await
-        .with_context(|| format!("无法读取图片文件: {}", image_path))?;
-
-    if image_bytes.len() > MAX_FILE_READ_BYTES {
-        anyhow::bail!(
-            "图片文件过大: {} MB (最大支持 {} MB)",
-            image_bytes.len() / 1_000_000,
-            MAX_FILE_READ_BYTES / 1_000_000
-        );
-    }
-
-    let payload_bytes = if image_bytes.len() >= crate::chat_images::COMPRESS_THRESHOLD {
-        compress_image_bytes(&image_bytes, crate::chat_images::MAX_COMPRESS_DIM)
-    } else {
-        image_bytes
-    };
-
-    let input_ext = std::path::Path::new(image_path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default();
-    let mime_type = crate::chat_images::mime_for_ext(input_ext).unwrap_or("image/png");
-    let base64_image =
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &payload_bytes);
-    let data_uri = format!("data:{};base64,{}", mime_type, base64_image);
-
-    let size = match (width, height) {
-        (Some(w), Some(h)) => format!("{}*{}", w, h),
-        _ => "1024*1024".to_string(),
-    };
+        .context("准备图片编辑输入任务失败")??;
+    let size = image_size(width, height);
 
     let request_body = serde_json::json!({
         "model": default_model,
@@ -161,39 +136,46 @@ pub(super) async fn edit_image(
         result = response.json() => result?,
     };
 
-    let image_url = response_json["output"]["choices"][0]["message"]["content"][0]["image"]
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("无法从响应中获取图片 URL: {:?}", response_json))?;
-
-    let image_response = tokio::select! {
-        biased;
-        _ = cancellation(cancel_rx.clone()) => anyhow::bail!("图片编辑产物下载 {CANCELLED_MESSAGE}"),
-        result = client.get(image_url).send() => result?,
-    };
-    let edited_image_bytes = tokio::select! {
-        biased;
-        _ = cancellation(cancel_rx.clone()) => anyhow::bail!("图片编辑产物下载 {CANCELLED_MESSAGE}"),
-        result = image_response.bytes() => result?,
-    };
-
-    let (w, h) = extract_dimensions(&response_json);
-    let saved = persist_generated_image(
+    save_result(
+        &response_json,
+        prompt,
         db,
         workspace_id,
-        edited_image_bytes.to_vec(),
-        &prompt,
-        Some(w),
-        Some(h),
+        timeout_secs,
         cancel_rx,
     )
-    .await?;
+    .await
+}
 
-    Ok(ImageGenerationOutput {
-        image_id: saved.image_id,
-        width: w,
-        height: h,
-        generation_prompt: prompt,
-    })
+/// 文件大小先预检，实际读取也限额。压缩可能把 PNG 转为 JPEG，以最终内容为准。
+fn prepare_edit_data_uri(path: &str) -> anyhow::Result<String> {
+    use std::io::Read;
+    let metadata = std::fs::metadata(path).context("无法读取图片文件信息")?;
+    anyhow::ensure!(metadata.is_file(), "图片来源必须是普通文件");
+    anyhow::ensure!(
+        metadata.len() <= MAX_FILE_READ_BYTES as u64,
+        "图片文件过大，最大支持 50 MB"
+    );
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_FILE_READ_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .context("读取图片文件失败")?;
+    anyhow::ensure!(
+        bytes.len() <= MAX_FILE_READ_BYTES,
+        "图片文件过大，最大支持 50 MB"
+    );
+    image_dimensions(&bytes).map_err(anyhow::Error::msg)?;
+    if bytes.len() >= crate::chat_images::COMPRESS_THRESHOLD {
+        bytes = compress_image_bytes(&bytes, crate::chat_images::MAX_COMPRESS_DIM);
+    }
+    let mime = sniff_image_mime(&bytes).context("图片来源必须为 PNG、JPEG、WebP 或 GIF")?;
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
+    Ok(format!("data:{mime};base64,{encoded}"))
+}
+
+fn image_size(width: Option<u32>, height: Option<u32>) -> String {
+    format!("{}*{}", width.unwrap_or(1024), height.unwrap_or(1024))
 }
 
 /// 调用 DashScope API 生成图片，保存到本地并返回结果。
@@ -223,10 +205,7 @@ pub(super) async fn generate_image(
         .unwrap_or_else(|| default_model.to_string());
 
     // 构造 size 参数，格式 "WxH"（如 "1024*1024"）
-    let size = match (input.width, input.height) {
-        (Some(w), Some(h)) => format!("{}*{}", w, h),
-        _ => "1024*1024".to_string(),
-    };
+    let size = image_size(input.width, input.height);
 
     // 可选参数按「声明才发送」透传：未声明时请求体与不带这些键的老请求体
     // 逐字节一致，避免向服务端发送显式 null。
@@ -301,39 +280,53 @@ pub(super) async fn generate_image(
         result = response.json() => result?,
     };
 
-    // 同步返回：直接从 choices 中提取图片 URL
-    let image_url = response_json["output"]["choices"][0]["message"]["content"][0]["image"]
-        .as_str()
-        .ok_or_else(|| anyhow::anyhow!("无法从响应中获取图片 URL: {:?}", response_json))?;
-
-    let image_response = tokio::select! {
-        biased;
-        _ = cancellation(cancel_rx.clone()) => anyhow::bail!("图片生成产物下载 {CANCELLED_MESSAGE}"),
-        result = client.get(image_url).send() => result?,
-    };
-    let image_bytes = tokio::select! {
-        biased;
-        _ = cancellation(cancel_rx.clone()) => anyhow::bail!("图片生成产物下载 {CANCELLED_MESSAGE}"),
-        result = image_response.bytes() => result?,
-    };
-
-    let (width, height) = extract_dimensions(&response_json);
-    let prompt = input.prompt;
-    let saved = persist_generated_image(
+    save_result(
+        &response_json,
+        input.prompt,
         db,
         workspace_id,
-        image_bytes.to_vec(),
-        &prompt,
-        Some(width),
-        Some(height),
+        timeout_secs,
         cancel_rx,
     )
-    .await?;
+    .await
+}
 
+/// 图片生成、编辑和直接下载共享 HTTP 状态、流式限额与图片内容校验。
+async fn save_result(
+    response: &serde_json::Value,
+    prompt: String,
+    db: crate::agent::db::DispatcherDb,
+    workspace_id: String,
+    timeout_secs: u64,
+    cancel_rx: Option<watch::Receiver<bool>>,
+) -> anyhow::Result<ImageGenerationOutput> {
+    let image_url = response["output"]["choices"][0]["message"]["content"]
+        .as_array()
+        .and_then(|items| items.iter().find_map(|item| item["image"].as_str()))
+        .context("无法从模型响应中获取图片 URL")?;
+    let image = fetch_and_sniff(image_url, timeout_secs, cancel_rx.clone())
+        .await
+        .map_err(anyhow::Error::msg)
+        .context("下载模型产物失败")?;
+    let saved = crate::chat_images::save_image(
+        &db,
+        crate::chat_images::SaveChatImageParams {
+            workspace_id: &workspace_id,
+            bytes: image.bytes,
+            mime_type: image.mime,
+            source: "tool_generate",
+            generation_prompt: Some(&prompt),
+            width: Some(image.width),
+            height: Some(image.height),
+        },
+        cancel_rx,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(ImageGenerationOutput {
         image_id: saved.image_id,
-        width,
-        height,
+        width: image.width,
+        height: image.height,
         generation_prompt: prompt,
     })
 }
@@ -368,46 +361,10 @@ pub(crate) fn multimodal_generation_endpoint(base_url: &str) -> String {
     )
 }
 
-/// 从响应 JSON 中提取宽度和高度（从 usage 字段）。
-fn extract_dimensions(node: &serde_json::Value) -> (u32, u32) {
-    let width = node["usage"]["width"].as_u64().unwrap_or(1024) as u32;
-    let height = node["usage"]["height"].as_u64().unwrap_or(1024) as u32;
-    (width, height)
-}
-
-/// 落盘并登记生成图（统一入口 chat_images::save_image，与用户上传共用
-/// 压缩/mime 映射/目录布局/索引登记；source = tool_generate）。取消信号由
-/// 调用方（工具边界）显式下传，与 HTTP 阶段同一来源，不在此重读 task-local。
-async fn persist_generated_image(
-    db: crate::agent::db::DispatcherDb,
-    workspace_id: String,
-    image_bytes: Vec<u8>,
-    prompt: &str,
-    width: Option<u32>,
-    height: Option<u32>,
-    cancel_rx: Option<watch::Receiver<bool>>,
-) -> anyhow::Result<crate::chat_images::SavedChatImage> {
-    crate::chat_images::save_image(
-        &db,
-        crate::chat_images::SaveChatImageParams {
-            workspace_id: &workspace_id,
-            bytes: image_bytes,
-            mime_type: "image/png",
-            source: "tool_generate",
-            generation_prompt: Some(prompt),
-            width,
-            height,
-        },
-        cancel_rx,
-    )
-    .await
-    .map_err(|e| anyhow::anyhow!("{e}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        extract_dimensions, multimodal_generation_endpoint, resolve_image_api_base,
+        image_size, multimodal_generation_endpoint, prepare_edit_data_uri, resolve_image_api_base,
         MULTIMODAL_GENERATION_PATH,
     };
 
@@ -480,10 +437,32 @@ mod tests {
     }
 
     #[test]
-    fn extract_dimensions_defaults_to_1024() {
-        let node = serde_json::json!({});
-        assert_eq!(extract_dimensions(&node), (1024, 1024));
-        let node = serde_json::json!({ "usage": { "width": 1328, "height": 1328 } });
-        assert_eq!(extract_dimensions(&node), (1328, 1328));
+    fn image_size_defaults_only_unspecified_dimensions() {
+        assert_eq!(image_size(None, None), "1024*1024");
+        assert_eq!(image_size(Some(1328), None), "1328*1024");
+        assert_eq!(image_size(None, Some(1328)), "1024*1328");
+    }
+
+    #[test]
+    fn edit_rejects_non_images_and_selects_mime_from_content() {
+        let dir = crate::test_util::TempDirGuard::new("edit-media");
+        let path = dir.path().join("input.jpg");
+        let raw = path.to_str().expect("path");
+        std::fs::write(&path, b"ordinary text").unwrap();
+        assert!(prepare_edit_data_uri(raw).is_err());
+        image::RgbImage::new(2, 3)
+            .save_with_format(&path, image::ImageFormat::Png)
+            .unwrap();
+        assert!(prepare_edit_data_uri(raw)
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(50_000_001)
+            .unwrap();
+        assert!(prepare_edit_data_uri(raw)
+            .unwrap_err()
+            .to_string()
+            .contains("过大"));
     }
 }

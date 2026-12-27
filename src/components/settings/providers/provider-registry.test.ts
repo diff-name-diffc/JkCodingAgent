@@ -65,10 +65,6 @@ describe("bindPurpose：聊天与项目是独立槽位", () => {
     },
     project: { chatModelConfigs: [], summaryModelConfigs: [], allowedTools: [] },
     chat: { chatModelConfigs: [], summaryModelConfigs: [], allowedTools: [] },
-    review: {
-      modelConfig: { url: "", apiKey: "", model: "", active: true },
-      systemPrompt: "",
-    },
     modelLibrary: [],
   });
 

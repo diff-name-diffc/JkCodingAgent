@@ -1,6 +1,7 @@
 import { memo, type ReactNode } from "react";
 import { AlertCircle, ChevronDown, ChevronRight, Minus, Plus, X } from "lucide-react";
-import { fileDir, fileName, getGitStatusLabel } from "../../utils";
+import { fileDir, fileName } from "../../utils/filePaths";
+import { getGitStatusLabel } from "../../utils/format";
 import { cn } from "../../lib/cn";
 import { FileGlyph } from "../../file-icons";
 import { Badge } from "../ui/badge";
@@ -31,7 +32,7 @@ export function ErrorRow({
       <button
         type="button"
         onClick={retry}
-        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
+        className="shrink-0 rounded-xs px-1.5 py-0.5 text-2xs font-medium hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
         title="重试"
       >
         重试
@@ -41,7 +42,7 @@ export function ErrorRow({
         onClick={onDismiss}
         aria-label="关闭错误提示"
         title="关闭"
-        className="flex size-6 shrink-0 items-center justify-center rounded hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
+        className="flex size-6 shrink-0 items-center justify-center rounded-xs hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
       >
         <X className="size-3" aria-hidden="true" />
       </button>
@@ -73,7 +74,7 @@ export function TopSectionHeader({
         <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
       )}
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      <Badge variant="neutral" className="px-1.5 py-0 text-[10px] tabular-nums">
+      <Badge variant="neutral" className="px-1.5 py-0 text-2xs tabular-nums">
         {count}
       </Badge>
     </button>
@@ -94,7 +95,7 @@ export function SectionHeader({
   onAction?: () => void;
 }) {
   return (
-    <div className="mt-1 flex min-h-7 items-center justify-between gap-2 px-2 text-[11px] font-medium text-muted-foreground">
+    <div className="mt-1 flex min-h-7 items-center justify-between gap-2 px-2 text-2xs font-medium text-muted-foreground">
       <span className="flex items-center gap-1.5">
         <span>{label}</span>
         <span className="tabular-nums">{count}</span>
@@ -179,7 +180,7 @@ export const FileRow = memo(function FileRow({
       >
         <span
           className={cn(
-            "w-4 shrink-0 text-center font-mono text-[11px] font-bold",
+            "w-4 shrink-0 text-center font-mono text-2xs font-semibold",
             statusTextClass(change.status),
           )}
           title={statusMeaning}
@@ -187,13 +188,13 @@ export const FileRow = memo(function FileRow({
           <span aria-hidden="true">{label}</span>
           <span className="sr-only">状态：{statusMeaning}</span>
         </span>
-        <FileGlyph path={change.path} size={16} />
+        <FileGlyph path={change.path} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-xs font-medium leading-4 text-foreground">
             {displayName}
           </span>
           {dir && (
-            <span className="mt-0.5 block truncate font-mono text-[10px] leading-3.5 text-muted-foreground">
+            <span className="mt-0.5 block truncate font-mono text-2xs leading-3.5 text-muted-foreground">
               {dir}
             </span>
           )}

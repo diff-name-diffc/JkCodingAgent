@@ -9,8 +9,7 @@ use super::exec_drain::{
 use super::prompt_detect::prompt_evidence;
 use super::{SshConnection, SshExecResult};
 
-/// stdin 的执行上限，同时也是安全审查的送审上限（见 agent::ssh_review）：
-/// 凡执行的内容必须完整送审，不允许「执行一大段、只审开头」的盲区。
+/// 单次非交互命令的标准输入上限。
 pub const MAX_STDIN_CHARS: usize = 32_000;
 const TIMEOUT_EXIT_CODE: i32 = 124;
 const INTERACTIVE_EXIT_CODE: i32 = -1;

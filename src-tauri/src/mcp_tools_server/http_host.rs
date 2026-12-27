@@ -14,11 +14,13 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use tokio::net::TcpListener;
 
-use super::BusinessToolsMcpServer;
+use super::{ActiveTurns, BusinessToolsMcpServer};
 
 #[derive(Clone)]
 pub struct BusinessMcpHttpHost {
     url: String,
+    token: String,
+    pub(crate) turns: ActiveTurns,
 }
 
 impl BusinessMcpHttpHost {
@@ -31,7 +33,7 @@ impl BusinessMcpHttpHost {
             .context("读取本地业务工具 MCP HTTP 监听地址失败")?;
         let url = format!("http://127.0.0.1:{}/mcp", addr.port());
 
-        // 业务工具服务完全无状态（不发服务端通知/请求，单次调用依赖从 params._meta.tnbs 动态派生）。
+        // HTTP 传输无状态，回合有效期由内核事件流决定。
         // 关闭 legacy_session_mode 可避免 rmcp LocalSessionManager 默认 5 分钟空闲超时后
         // 回收会话导致内核后续 tools/call 命中 HTTP 404 Session expired；
         // json_response 直接返回 application/json，降低本地环回开销。
@@ -39,6 +41,8 @@ impl BusinessMcpHttpHost {
         let config = StreamableHttpServerConfig::default()
             .with_legacy_session_mode(false)
             .with_json_response(true);
+        let token = server_template.token.clone();
+        let turns = server_template.turns.clone();
         let mcp_service = StreamableHttpService::new(
             move || Ok(server_template.clone()),
             session_manager,
@@ -60,7 +64,11 @@ impl BusinessMcpHttpHost {
             }
         });
 
-        Ok(Self { url })
+        Ok(Self { url, token, turns })
+    }
+
+    pub fn token(&self) -> &str {
+        &self.token
     }
 
     pub fn url(&self) -> &str {

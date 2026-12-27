@@ -4,7 +4,13 @@ import type { PythonCodeRunRecord } from "../../types";
 import type { KernelBlock } from "../../kernel/chat-types";
 import { groupKernelProcessItems, type KernelRenderEntry } from "../../kernel/step-projection";
 import { KernelDraftMessage } from "./KernelDraftMessage";
-import { KernelActivityGroup, KernelReasoningGroup, KernelToolGroup } from "./KernelToolGroup";
+import {
+  KernelActivityGroup,
+  KernelReasoningGroup,
+  KernelToolGroup,
+  ToolItemsList,
+  ToolSummary,
+} from "./KernelToolGroup";
 
 type ProcessEntry = Extract<KernelRenderEntry, { kind: "process" }>;
 
@@ -49,10 +55,15 @@ export const KernelProcessGroup = memo(function KernelProcessGroup({
   const items = useMemo(() => groupKernelProcessItems(entry.steps), [entry.steps]);
 
   if (items.length === 0) return null;
+  // 只有工具时直接列出结果，避免「执行过程 → 工具活动」重复折叠同一组调用。
+  const toolsOnly =
+    items.length === 1 && items[0].kind === "activity" && !entry.reasoningCount
+      ? items[0].tools
+      : null;
 
   return (
-    <details ref={detailsRef} open={entry.defaultOpen} className="group/proc ml-10">
-      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg px-2 py-1.5 -ml-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground [&::-webkit-details-marker]:hidden">
+    <details ref={detailsRef} open={entry.defaultOpen} className="group/proc min-w-0 sm:ms-10">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg px-2 py-1.5 -ml-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground [&::-webkit-details-marker]:hidden">
         <ChevronRight
           aria-hidden
           className="h-3.5 w-3.5 shrink-0 transition-transform group-open/proc:rotate-90 motion-reduce:transition-none"
@@ -74,51 +85,60 @@ export const KernelProcessGroup = memo(function KernelProcessGroup({
             · 正文 {entry.draftCount}
           </span>
         )}
-        {entry.runningTools > 0 && (
+        {toolsOnly && <ToolSummary items={toolsOnly} />}
+        {!toolsOnly && entry.runningTools > 0 && (
           <span className="inline-flex items-center gap-1 text-primary">
             <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" aria-hidden />
             {entry.runningTools} 进行中
           </span>
         )}
-        {entry.errorTools > 0 && <span className="text-destructive">{entry.errorTools} 失败</span>}
+        {!toolsOnly && entry.errorTools > 0 && (
+          <span className="text-destructive">{entry.errorTools} 失败</span>
+        )}
       </summary>
 
-      <div className="mt-1 ml-2 space-y-2.5 border-l border-border/60 pb-1 pl-4">
-        {items.map((item) => {
-          if (item.kind === "activity") {
+      <div className="mt-1 space-y-2.5 pb-1 sm:ms-2 sm:border-s sm:border-border-subtle sm:ps-4">
+        {toolsOnly ? (
+          <ToolItemsList threadId={threadId} items={toolsOnly} />
+        ) : (
+          items.map((item) => {
+            if (item.kind === "activity") {
+              return (
+                <KernelActivityGroup
+                  key={item.key}
+                  threadId={threadId}
+                  reasoningCount={item.reasoningCount}
+                  summaries={item.summaries}
+                  tools={item.tools}
+                />
+              );
+            }
+            const { step } = item;
             return (
-              <KernelActivityGroup
-                key={item.key}
-                threadId={threadId}
-                reasoningCount={item.reasoningCount}
-                summaries={item.summaries}
-                tools={item.tools}
-              />
+              <div key={item.key}>
+                {step.summaries.length > 0 && <KernelReasoningGroup summaries={step.summaries} />}
+                {step.tools.length > 0 && (
+                  <KernelToolGroup threadId={threadId} items={step.tools} />
+                )}
+                {step.drafts.map((draft) => (
+                  <div key={draft.id} className="pt-1">
+                    <KernelDraftMessage
+                      block={draft}
+                      showAvatar={false}
+                      pythonRunRecords={pythonRunRecords}
+                      onRunPython={onRunPython}
+                    />
+                  </div>
+                ))}
+                {step.extras.map((extra) => (
+                  <div key={`extra:${extra.id}`} className="pt-1">
+                    {renderExtra(extra)}
+                  </div>
+                ))}
+              </div>
             );
-          }
-          const { step } = item;
-          return (
-            <div key={item.key}>
-              {step.summaries.length > 0 && <KernelReasoningGroup summaries={step.summaries} />}
-              {step.tools.length > 0 && <KernelToolGroup threadId={threadId} items={step.tools} />}
-              {step.drafts.map((draft) => (
-                <div key={draft.id} className="pt-1">
-                  <KernelDraftMessage
-                    block={draft}
-                    showAvatar={false}
-                    pythonRunRecords={pythonRunRecords}
-                    onRunPython={onRunPython}
-                  />
-                </div>
-              ))}
-              {step.extras.map((extra) => (
-                <div key={`extra:${extra.id}`} className="pt-1">
-                  {renderExtra(extra)}
-                </div>
-              ))}
-            </div>
-          );
-        })}
+          })
+        )}
       </div>
     </details>
   );

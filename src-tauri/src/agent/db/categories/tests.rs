@@ -31,9 +31,66 @@ fn init_backfills_default_category_configs() {
         .find(|config| config.category_id == "life")
         .expect("life config exists");
     assert_ne!(tech.system_prompt, life.system_prompt);
+    let catalog = crate::agent::tools_core::business_tool_catalog();
+    for config in &configs {
+        for name in &config.allowed_tools {
+            assert!(
+                catalog.iter().any(|spec| spec.name == name),
+                "分类 {} 引用了未注册工具 {name}",
+                config.category_id
+            );
+        }
+    }
     assert!(tech.allowed_tools.contains(&"ssh_exec".to_string()));
     assert!(!life.allowed_tools.contains(&"ssh_exec".to_string()));
     assert!(!tech.allowed_tools.contains(&"local_zsh".to_string()));
+}
+
+#[test]
+fn only_exact_legacy_category_prompts_are_updated_on_read() {
+    let (db, _dir) = test_db();
+    for (category_id, current, previous) in [
+        ("tech", "ssh_memo_get", "ssh_memo_read"),
+        (
+            "general",
+            "缺少事实依据时向用户核实来源。内置浏览器只能打开网址，不能读取网页。",
+            "缺少事实依据时再使用浏览器读取公开信息。",
+        ),
+        (
+            "work",
+            "工程修改与正式成果仅写入已授权的工作目录",
+            "用户要求的工程修改与正式成果写入已绑定的共享工程目录",
+        ),
+    ] {
+        let (_, default) = db.chat_turn_config(category_id).unwrap();
+        let legacy = default.replace(current, previous);
+        assert_ne!(legacy, default);
+        let custom = format!("{legacy} ");
+        for (stored, expected) in [(&legacy, &default), (&custom, &custom)] {
+            db.conn().unwrap().execute(
+                "UPDATE chat_category_agent_configs SET system_prompt = ?1 WHERE category_id = ?2",
+                params![stored, category_id],
+            ).unwrap();
+            assert_eq!(&db.chat_turn_config(category_id).unwrap().1, expected);
+            let config = db
+                .list_chat_category_agent_configs()
+                .unwrap()
+                .into_iter()
+                .find(|config| config.category_id == category_id)
+                .unwrap();
+            assert_eq!(&config.system_prompt, expected);
+            let raw: String = db
+                .conn()
+                .unwrap()
+                .query_row(
+                    "SELECT system_prompt FROM chat_category_agent_configs WHERE category_id = ?1",
+                    [category_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(&raw, stored, "读取时不能改写用户数据");
+        }
+    }
 }
 
 #[test]
@@ -67,7 +124,7 @@ fn corrupt_config_json_degrades_on_read_and_self_heals_on_save() {
         )
         .expect("corrupt one config row");
 
-    // 读取不得因单行坏数据整体失败：降级为空列表。
+    // 读取不得因单行坏数据整体失败：设置页按禁用展示，运行时拒绝坏配置。
     let configs = db
         .list_chat_category_agent_configs()
         .expect("list category configs despite corrupt row");
@@ -75,9 +132,10 @@ fn corrupt_config_json_degrades_on_read_and_self_heals_on_save() {
         .iter()
         .find(|config| config.category_id == "tech")
         .expect("tech config still readable");
-    assert!(tech.allowed_tools.is_empty(), "坏 JSON 应降级为空列表");
+    assert_eq!(tech.allowed_tools, ["@business:none"]);
+    assert!(db.chat_turn_config("tech").is_err());
 
-    // 保存路径应自愈坏行：重写为默认值。
+    // 保存路径修复 JSON，但不得自动恢复工具权限。
     let mut repaired = configs.clone();
     let tech_config = repaired
         .iter_mut()
@@ -93,7 +151,7 @@ fn corrupt_config_json_degrades_on_read_and_self_heals_on_save() {
         .expect("tech config after save");
     assert_eq!(tech_saved.system_prompt, "repaired prompt");
 
-    // 再次读取确认坏行已被修复为可解析的默认工具列表。
+    // 再次读取确认坏行已被修复为明确禁用的工具列表。
     let raw_tools: String = db
         .conn()
         .expect("db conn")
@@ -103,10 +161,41 @@ fn corrupt_config_json_degrades_on_read_and_self_heals_on_save() {
             |row| row.get(0),
         )
         .expect("read repaired json");
-    assert!(
-        serde_json::from_str::<Vec<String>>(&raw_tools).is_ok(),
-        "保存后坏行必须被修复为合法 JSON"
+    assert_eq!(
+        serde_json::from_str::<Vec<String>>(&raw_tools).unwrap(),
+        ["@business:none"]
     );
+}
+
+#[test]
+fn repairing_other_categories_never_restores_corrupt_permissions() {
+    let (db, _dir) = test_db();
+    let other = db
+        .list_chat_category_agent_configs()
+        .unwrap()
+        .into_iter()
+        .find(|config| config.category_id == "life")
+        .unwrap();
+    for missing in [true, false] {
+        let conn = db.conn().unwrap();
+        conn.execute(
+            "UPDATE chat_category_agent_configs SET allowed_tools_json = 'invalid' WHERE category_id = 'tech'",
+            [],
+        ).unwrap();
+        if missing {
+            conn.execute(
+                "DELETE FROM chat_category_agent_configs WHERE category_id = 'work'",
+                [],
+            )
+            .unwrap();
+            db.list_chat_category_agent_configs().unwrap();
+        } else {
+            db.save_chat_category_agent_configs(std::slice::from_ref(&other))
+                .unwrap();
+        }
+        let (tools, _) = db.chat_turn_config("tech").unwrap();
+        assert_eq!(tools, ["@business:none"]);
+    }
 }
 
 #[test]
@@ -144,6 +233,40 @@ fn creating_category_creates_agent_config() {
     assert!(configs
         .iter()
         .any(|config| config.category_id == category.id));
+}
+
+#[test]
+fn corrupt_settings_block_new_custom_defaults_but_not_builtin_backfill() {
+    let (db, _dir) = test_db();
+    let mut settings = db.get_settings_v2().unwrap();
+    settings.chat.allowed_tools = vec!["@business:none".to_owned()];
+    db.save_settings_v2(&settings).unwrap();
+    let existing = db
+        .create_chat_category("旧分类", "Folder", "", None, None)
+        .unwrap();
+    db.conn()
+        .unwrap()
+        .execute_batch(
+            "UPDATE dispatcher_settings SET settings_json = '{broken' WHERE id = 'default';
+         DELETE FROM chat_category_agent_configs WHERE category_id = 'tech';",
+        )
+        .unwrap();
+
+    let error = db
+        .create_chat_category("损坏配置", "Folder", "", None, None)
+        .expect_err("不得因全局配置损坏创建全量权限分类");
+    assert!(error.to_string().contains("全局设置"));
+    assert!(!db
+        .list_chat_categories()
+        .unwrap()
+        .iter()
+        .any(|c| c.name == "损坏配置"));
+    let configs = db.list_chat_category_agent_configs().unwrap();
+    assert!(configs.iter().any(|c| c.category_id == "tech"));
+    assert_eq!(
+        db.chat_turn_config(&existing.id).unwrap().0,
+        ["@business:none"]
+    );
 }
 
 #[test]
@@ -202,7 +325,7 @@ fn session_resolves_its_category_agent_config() {
     };
     bind_thread("tech-s1", "chat", "tech", "");
     let config = db
-        .get_chat_session_category_agent_config("tech-s1")
+        .get_kernel_thread_category_config("tech-s1")
         .expect("get session category config")
         .expect("session has category config");
 
@@ -246,10 +369,7 @@ fn category_directories_are_normalized_and_shared_by_its_chat_sessions() {
             updated_at: "2026-01-01T00:00:00Z".to_string(),
         })
         .unwrap();
-        let config = db
-            .get_chat_session_category_agent_config(id)
-            .unwrap()
-            .unwrap();
+        let config = db.get_kernel_thread_category_config(id).unwrap().unwrap();
         assert_eq!(config.project_directories, expected);
     }
     db.upsert_kernel_thread_binding(&crate::agent::db::KernelThreadBinding {
@@ -264,7 +384,7 @@ fn category_directories_are_normalized_and_shared_by_its_chat_sessions() {
     })
     .unwrap();
     assert!(db
-        .get_chat_session_category_agent_config("proj-s1")
+        .get_kernel_thread_category_config("proj-s1")
         .unwrap()
         .is_none());
 }
@@ -316,9 +436,7 @@ fn corrupted_directory_json_fails_loudly_and_is_not_repaired_to_empty() {
         updated_at: "2026-01-01T00:00:00Z".to_string(),
     })
     .unwrap();
-    assert!(db
-        .get_chat_session_category_agent_config("corrupt-s1")
-        .is_err());
+    assert!(db.get_kernel_thread_category_config("corrupt-s1").is_err());
     other_config.system_prompt = "失败的更新".to_string();
     assert!(db
         .save_chat_category_agent_configs(&[other_config])

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { FolderOpen, Folder, LoaderCircle, MoreHorizontal, Trash2 } from "lucide-react";
 import type { ChatCategory, ChatSession } from "../../../types";
-import { formatRelativeTime } from "../../../utils";
+import { formatRelativeTime } from "../../../utils/format";
 import { cn } from "../../../lib/cn";
 import {
   DropdownMenu,
@@ -78,10 +78,10 @@ export const SidebarConversationItem = React.memo(function SidebarConversationIt
           <span className="truncate text-xs font-medium leading-4 text-foreground">
             <HighlightedSessionTitle title={trimmedTitle} query={searchQuery} />
           </span>
-          <span className="flex min-w-0 items-center gap-1.5 text-[10px] leading-4 text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5 text-2xs leading-4 text-muted-foreground">
             <span className="shrink-0 tabular-nums">{formatRelativeTime(session.updatedAt)}</span>
             {categoryLabel && (
-              <span className="truncate rounded bg-background/60 px-1 text-[10px] text-muted-foreground">
+              <span className="truncate rounded-xs bg-background/60 px-1 text-2xs text-muted-foreground">
                 {categoryLabel}
               </span>
             )}
@@ -125,7 +125,7 @@ export const SidebarConversationItem = React.memo(function SidebarConversationIt
                     <Folder aria-hidden="true" />
                     <span className="min-w-0 flex-1 truncate">{category.name}</span>
                     {session.category === category.id && (
-                      <span className="text-[10px] text-muted-foreground">当前</span>
+                      <span className="text-2xs text-muted-foreground">当前</span>
                     )}
                   </DropdownMenuItem>
                 ))}

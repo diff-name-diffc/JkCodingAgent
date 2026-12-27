@@ -1,6 +1,6 @@
 //! SSH 交互终端工具组（ssh_term_*）的域层：屏幕模型、会话与注册表。
 //!
-//! 设计文档：`docs/ssh-term-agent-2026-10-08.md`。核心原则「tmux 优先、avt 兜底」：
+//! 核心原则「tmux 优先、avt 兜底」：
 //! open 默认探测远端 tmux，存在则 attach-or-create（交互程序由远端 tmux daemon
 //! 保活，断连后同名 open 可恢复现场）；否则回退 russh PTY + avt 自建虚拟终端。
 
@@ -16,7 +16,9 @@ mod tmux_history;
 mod tests;
 
 pub(crate) use registry::{TermError, TermOpenParams, TermSessionRegistry, TmuxPreference};
-pub(crate) use screen::{DEFAULT_COLS, DEFAULT_ROWS};
+pub(crate) use screen::{DEFAULT_COLS, DEFAULT_ROWS, NEW_LINES_MAX_ROWS};
+/// 单次读屏等待上限，与 ssh_term_read 的参数定义共用。
+pub(crate) const MAX_WAIT_MS: u64 = 25_000;
 
 use chrono::{DateTime, Utc};
 
@@ -26,7 +28,7 @@ pub(crate) type TermId = String;
 /// tmux 会话名前缀：级联清理按此前缀识别 agent 遗留会话，避免误伤用户会话。
 pub(crate) const TMUX_SESSION_PREFIX: &str = "jkagent-";
 
-/// 最终发送（含粘贴包络/回车）的字符上限，不超过命令审查的 32000 字符预算。
+/// 最终发送（含粘贴包络/回车）的字符上限。
 /// 超限整次拒绝，不截断、不自动拆包。
 pub(crate) const TEXT_MAX_CHARS: usize = 32_000;
 
@@ -122,19 +124,19 @@ pub(crate) struct TermHandlePayload {
 }
 
 /// 校验 tmux 会话名：`jkagent-` 前缀 + `[A-Za-z0-9_-]{1,48}`，注入面封闭
-/// （模板命令 `tmux new -A -s <name>` 的唯一模型可控输入，设计文档 §7）。
+/// （模板命令 `tmux new -A -s <name>` 的唯一模型可控输入）。
 pub(crate) fn validate_tmux_session_name(name: &str) -> Result<(), String> {
     let rest = name.strip_prefix(TMUX_SESSION_PREFIX).ok_or_else(|| {
-        format!("tmuxSession 必须以 {TMUX_SESSION_PREFIX} 前缀开头（如 jkagent-install-nginx）")
+        format!("tmux_session 必须以 {TMUX_SESSION_PREFIX} 前缀开头（如 jkagent-install-nginx）")
     })?;
     if rest.is_empty() || rest.len() > 48 {
-        return Err("tmuxSession 前缀后的名称长度须为 1..48".into());
+        return Err("tmux_session 前缀后的名称长度须为 1..48".into());
     }
     if !rest
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
-        return Err("tmuxSession 仅允许字母、数字、-、_".into());
+        return Err("tmux_session 仅允许字母、数字、-、_".into());
     }
     Ok(())
 }

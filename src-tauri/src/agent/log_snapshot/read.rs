@@ -20,17 +20,18 @@ pub(crate) fn execute(
         return Err("日志代次文件大小与索引不一致，可能已损坏；请重新 update".into());
     }
     let mut result = if let Some(offset) = request.byte_offset {
-        read_bytes(store, generation, request, file, path, offset)?
+        read_bytes(generation, request, file, path, offset)?
     } else {
-        read_lines(store, generation, request, file, path)?
+        read_lines(generation, request, file, path)?
     };
     result.duration_ms = super::model::duration_ms(started.elapsed());
-    result.warnings = generation.manifest.warnings.clone();
+    result
+        .warnings
+        .extend(generation.manifest.warnings.iter().cloned());
     Ok(result)
 }
 
 fn read_bytes(
-    _store: &SnapshotStore,
     generation: &LoadedGeneration,
     request: LogReadRequest,
     file: super::model::SnapshotFile,
@@ -53,9 +54,13 @@ fn read_bytes(
     // max_bytes 窗口可能落在多字节 UTF-8 字符中间：error_len() 为 None 说明
     // 只是尾部字符不完整（不是内容本身无效），截掉半个字符并把 next_byte_offset
     // 对齐到字符边界，避免文本与下一页开头出现 U+FFFD 被当成日志原文。
+    let mut warnings = Vec::new();
     if let Err(error) = std::str::from_utf8(&bytes) {
-        if error.error_len().is_none() {
+        // 已到 EOF 时，最后一个字符残缺属于原文问题，不能把游标退回原位。
+        if error.error_len().is_none() && offset + (bytes.len() as u64) < file.size_bytes {
             bytes.truncate(error.valid_up_to());
+        } else {
+            warnings.push("当前字节窗口含无效或不完整的 UTF-8 数据，已用替换字符显示".into());
         }
     }
     let next_offset = offset + bytes.len() as u64;
@@ -64,7 +69,7 @@ fn read_bytes(
         snapshot_id: generation.manifest.snapshot_id.clone(),
         generation: generation.manifest.generation,
         duration_ms: 0,
-        warnings: Vec::new(),
+        warnings,
         file,
         lines: Vec::new(),
         text: Some(String::from_utf8_lossy(&bytes).into_owned()),
@@ -75,7 +80,6 @@ fn read_bytes(
 }
 
 fn read_lines(
-    _store: &SnapshotStore,
     generation: &LoadedGeneration,
     request: LogReadRequest,
     file: super::model::SnapshotFile,

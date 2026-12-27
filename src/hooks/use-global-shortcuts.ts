@@ -7,11 +7,11 @@ import {
   type ShortcutBinding,
 } from "../lib/keyboard-bindings";
 
-/** Radix 弹层打开态探测（UI-23 遗留 Mod 让路）：DOM 存在性判定，锚点单一出处。 */
+/** Radix 弹层打开态探测（Mod 让路）：DOM 存在性判定，锚点单一出处。 */
 const isRadixModalOpen = (): boolean => document.querySelector(RADIX_MODAL_OPEN_SELECTOR) != null;
 
 /**
- * 通用全局快捷键注册（UI-23d）：判定与让路规则全部走 lib/keyboard-bindings
+ * 通用全局快捷键注册：判定与让路规则全部走 lib/keyboard-bindings
  * 纯函数层（IME 组合期 / 终端与 Monaco 让路 / 输入目标豁免 / Radix 弹层打开时
  * Mod 组合键跨栈让路 / defaultPrevented 早退）。bindings 走 ref 存最新值，
  * effect 仅依赖 enabled——调用方传字面量数组不会导致 window 监听器每次渲染

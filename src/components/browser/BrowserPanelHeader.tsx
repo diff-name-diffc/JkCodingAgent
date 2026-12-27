@@ -16,7 +16,6 @@ export interface BrowserPanelHeaderProps {
   statusText: string;
   connected: boolean;
   busy: boolean;
-  automating: boolean;
   stopping: boolean;
   hasSession: boolean;
   canOpenCurrentUrl: boolean;
@@ -68,7 +67,6 @@ export function BrowserPanelHeader({
   statusText,
   connected,
   busy,
-  automating,
   stopping,
   hasSession,
   canOpenCurrentUrl,
@@ -81,7 +79,7 @@ export function BrowserPanelHeader({
   onToggleExpanded,
   onClose,
 }: BrowserPanelHeaderProps) {
-  const manualControlDisabled = !hasSession || busy || automating || stopping;
+  const manualControlDisabled = !hasSession || busy || stopping;
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-sidebar px-3 py-2">
       <div className="flex min-w-0 items-center gap-2">
@@ -98,7 +96,7 @@ export function BrowserPanelHeader({
         <HeaderIconButton
           label="返回上一页"
           onClick={onGoBack}
-          disabled={!hasSession || !connected || busy || automating || stopping}
+          disabled={!hasSession || !connected || busy || stopping}
         >
           <ArrowLeft className="size-3.5" aria-hidden="true" />
         </HeaderIconButton>
@@ -106,7 +104,7 @@ export function BrowserPanelHeader({
           <Power className="size-3.5" aria-hidden="true" />
         </HeaderIconButton>
         <HeaderIconButton
-          label={automating ? "停止自动化并关闭浏览器" : "关闭浏览器"}
+          label="关闭浏览器"
           onClick={onStop}
           disabled={!hasSession || busy || stopping}
         >

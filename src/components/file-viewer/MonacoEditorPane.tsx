@@ -6,8 +6,9 @@ import jsonWorker from "monaco-editor/languages/features/json/json.worker?worker
 import cssWorker from "monaco-editor/languages/features/css/css.worker?worker";
 import htmlWorker from "monaco-editor/languages/features/html/html.worker?worker";
 import tsWorker from "monaco-editor/languages/features/typescript/ts.worker?worker";
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useIsDarkTheme } from "../../hooks/useIsDarkTheme";
+import { readCodeTypography } from "../../lib/design-tokens";
 
 const MONACO_THEME_LIGHT = "jkcoding-light";
 const MONACO_THEME_DARK = "jkcoding-dark";
@@ -116,88 +117,25 @@ function ensureMonacoThemes(monacoInstance: Monaco) {
 
 ensureMonacoLoader();
 
-export interface MonacoEditorHandle {
-  /** Get current editor content without triggering React re-render */
-  getValue(): string;
-  /** Replace editor content (used when switching tabs) */
-  setValue(content: string, filePath: string, language: string): void;
-  /** Save current view state (scroll position, cursor, etc.) */
-  saveViewState(): MonacoTypes.editor.ICodeEditorViewState | null;
-  /** Restore a previously saved view state */
-  restoreViewState(state: MonacoTypes.editor.ICodeEditorViewState | null): void;
-}
-
-export const MonacoEditorPane = forwardRef<
-  MonacoEditorHandle,
-  {
-    active?: boolean;
-    initialValue: string;
-    filePath: string;
-    language: string;
-    onChange: (value: string) => void;
-  }
->(function MonacoEditorPane({ active = true, initialValue, filePath, language, onChange }, ref) {
+export function MonacoEditorPane({
+  active = true,
+  initialValue,
+  filePath,
+  language,
+  onChange,
+}: {
+  active?: boolean;
+  initialValue: string;
+  filePath: string;
+  language: string;
+  onChange: (value: string) => void;
+}) {
   const isDark = useIsDarkTheme();
+  const [typography] = useState(() => readCodeTypography("sm"));
   const editorRef = useRef<MonacoTypes.editor.IStandaloneCodeEditor | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
-
-  // Dispose listener on unmount
   const listenerRef = useRef<MonacoTypes.IDisposable | null>(null);
-
-  useImperativeHandle(
-    ref,
-    () => ({
-      getValue() {
-        return editorRef.current?.getValue() ?? "";
-      },
-      setValue(content: string, newPath: string, newLang: string) {
-        const editor = editorRef.current;
-        if (!editor) return;
-
-        // Dispose old model listener before switching
-        listenerRef.current?.dispose();
-
-        // Dispose old model if it's no longer referenced by any other editor
-        const oldModel = editor.getModel();
-
-        const monacoInstance = monaco;
-        // Reuse existing model for same URI, or create new one
-        const uri = monacoInstance.Uri.parse(`file://${newPath}`);
-        let model = monacoInstance.editor.getModel(uri);
-        if (model) {
-          // Model exists; update content only if different
-          if (model.getValue() !== content) {
-            model.setValue(content);
-          }
-          // Ensure language matches
-          monacoInstance.editor.setModelLanguage(model, newLang);
-        } else {
-          model = monacoInstance.editor.createModel(content, newLang, uri);
-        }
-        editor.setModel(model);
-
-        // Dispose old model after setting the new one (avoid disposing a reused model)
-        if (oldModel && oldModel !== model && !oldModel.isDisposed()) {
-          oldModel.dispose();
-        }
-
-        // Re-attach content change listener for the new model
-        listenerRef.current = editor.onDidChangeModelContent(() => {
-          onChangeRef.current(editor.getValue());
-        });
-      },
-      saveViewState() {
-        return editorRef.current?.saveViewState() ?? null;
-      },
-      restoreViewState(state: MonacoTypes.editor.ICodeEditorViewState | null) {
-        if (state) {
-          editorRef.current?.restoreViewState(state);
-        }
-      },
-    }),
-    [],
-  );
 
   const handleMount = useCallback((editor: MonacoTypes.editor.IStandaloneCodeEditor) => {
     editorRef.current = editor;
@@ -246,7 +184,6 @@ export const MonacoEditorPane = forwardRef<
           ensureMonacoThemes(monacoInstance);
         }}
         onMount={handleMount}
-        onChange={undefined}
         loading={
           <div className="flex h-full items-center justify-center bg-background text-xs text-muted-foreground">
             编辑器加载中…
@@ -257,12 +194,12 @@ export const MonacoEditorPane = forwardRef<
           minimap: { enabled: false },
           smoothScrolling: true,
           scrollBeyondLastLine: false,
-          fontFamily: "JetBrains Mono, monospace",
+          fontFamily: typography.fontFamily,
           fontLigatures: true,
-          fontSize: 13,
-          lineHeight: 22,
+          fontSize: typography.fontSize,
+          lineHeight: typography.lineHeight,
           wordWrap: "off",
-          padding: { top: 18, bottom: 24 },
+          padding: { top: typography.space * 4, bottom: typography.space * 6 },
           renderWhitespace: "selection",
           cursorBlinking: "smooth",
           cursorSmoothCaretAnimation: "on",
@@ -298,4 +235,4 @@ export const MonacoEditorPane = forwardRef<
       />
     </div>
   );
-});
+}

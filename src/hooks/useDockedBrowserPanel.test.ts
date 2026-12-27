@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolveDockedPanelDefaultWidth } from "./useDockedBrowserPanel";
 
-/** UI-15a：停靠面板默认宽解析——比例路径保持历史行为，像素锚定路径供
+/** 停靠面板默认宽解析——比例路径保持兼容，像素锚定路径供
  * 固定区间规格（架构助手 320–400px）使用，两者统一受 min/maxRatio 钳制。 */
 describe("resolveDockedPanelDefaultWidth", () => {
   it("未传 defaultWidthPx 时沿用视口比例默认（浏览器面板历史行为）", () => {

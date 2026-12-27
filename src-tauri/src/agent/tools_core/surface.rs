@@ -1,76 +1,71 @@
-//! `SubmitTurn` 按需工具面控制策略（对齐 `tnbs.agent.v1.McpServer` 的 `enabled_tools` / `disabled_tools`）。
+//! 按需工具面控制策略（对应内核 `McpServer` 的 `enabled_tools` / `disabled_tools`）。
 //!
-//! 让调用方在发起回合时按业务分组 + 细粒度工具名精确控制暴露给内核的 MCP 工具面，
-//! 同时确保运行期调度器（`AllowlistHook`）与 `list_tools` 清单使用同一权威判定口径。
+//! 运行期 `AllowlistHook` 与 `SubmitTurn` 的工具过滤快照共用 `allows` 判定。
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
+use super::{business_tool_catalog, BusinessToolSpec, ToolGroup};
 
-use super::ToolGroup;
+/// 与设置页共用的保留值。历史空列表表示默认全量，显式清空不能重新开放工具。
+pub(crate) const BUSINESS_TOOLS_OFF: &str = "@business:none";
 
-/// `SubmitTurn` 时注入给 `tnbs.agent.v1.McpServer` 的工具过滤快照。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// 保存的旧分类和项目可能仍指向改名前的备忘录工具。只映射语义等价的操作。
+pub(crate) fn normalize_tool_names(names: &mut [String]) {
+    for name in names {
+        *name = match name.as_str() {
+            "ssh_memo_read" => "ssh_memo_get",
+            "ssh_memo_upsert" => "ssh_memo_upsert_section",
+            "ssh_memo_delete" => "ssh_memo_remove_section",
+            _ => continue,
+        }
+        .to_owned();
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpTurnToolFilter {
-    /// 对应 proto `McpServer.enabled_tools`（空表示不限白名单，仅按 `disabled_tools` 排除）。
     pub enabled_tools: Vec<String>,
-    /// 对应 proto `McpServer.disabled_tools`。
     pub disabled_tools: Vec<String>,
 }
 
-/// 按需工具面策略：按业务分组启用，并支持显式追加/禁用单个工具。
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// 允许的业务分组为空且 `explicit_tools` 也为空时表示全量工具面；仅设置
+/// `explicit_tools` 时按最小权限只放行这些工具。`disabled_tools` 始终优先。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolSurfacePolicy {
-    /// 允许的业务分组集合；为空时表示**全部业务分组**（除非同时设置了 `explicit_tools`）。
-    #[serde(default)]
     pub enabled_groups: BTreeSet<ToolGroup>,
-    /// 额外显式允许的工具名（跨分组按需点选）。
-    #[serde(default)]
     pub explicit_tools: BTreeSet<String>,
-    /// 显式禁用的工具名（优先级最高，覆盖分组与显式允许）。
-    #[serde(default)]
     pub disabled_tools: BTreeSet<String>,
 }
 
 impl ToolSurfacePolicy {
-    /// 全量业务工具面（所有分组均启用）。
+    /// 仅提取仍注册的业务工具，外部 MCP 与历史下线工具不影响业务默认值。
+    pub fn for_selection(kind: &str, names: &[String]) -> Option<Self> {
+        if !matches!(kind, "chat" | "project") || names.iter().any(|n| n == BUSINESS_TOOLS_OFF) {
+            return None;
+        }
+        Some(Self::from_tools(
+            names
+                .iter()
+                .filter(|name| {
+                    business_tool_catalog()
+                        .iter()
+                        .any(|spec| spec.name == name.as_str())
+                })
+                .cloned(),
+        ))
+    }
+
     pub fn all() -> Self {
         Self::default()
     }
 
-    /// 仅启用指定业务分组。
-    pub fn from_groups(groups: impl IntoIterator<Item = ToolGroup>) -> Self {
-        Self {
-            enabled_groups: groups.into_iter().collect(),
-            explicit_tools: BTreeSet::new(),
-            disabled_tools: BTreeSet::new(),
-        }
-    }
-
-    /// 仅启用指定工具名集合（精准最小权限工具面）。
     pub fn from_tools(tools: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
-            enabled_groups: BTreeSet::new(),
             explicit_tools: tools.into_iter().map(Into::into).collect(),
-            disabled_tools: BTreeSet::new(),
+            ..Self::default()
         }
     }
 
-    /// 追加单个禁用工具（fail-closed：禁用始终优先）。
-    pub fn disable(mut self, tool_name: impl Into<String>) -> Self {
-        self.disabled_tools.insert(tool_name.into());
-        self
-    }
-
-    /// 追加单个允许工具。
-    pub fn allow(mut self, tool_name: impl Into<String>) -> Self {
-        self.explicit_tools.insert(tool_name.into());
-        self
-    }
-
-    /// 判定某工具（及其所属分组）是否处于当前回合工具面内。
     pub fn allows(&self, group: ToolGroup, tool_name: &str) -> bool {
         if self.disabled_tools.contains(tool_name) {
             return false;
@@ -79,21 +74,19 @@ impl ToolSurfacePolicy {
             return true;
         }
         if self.enabled_groups.is_empty() {
-            // 仅设置了 explicit_tools 而未选任何 group → 按最小权限只放行 explicit_tools。
             return self.explicit_tools.is_empty();
         }
         self.enabled_groups.contains(&group)
     }
 
-    /// 计算面向 `SubmitTurn` 的 `McpTurnToolFilter`（`enabled_tools` / `disabled_tools`）。
-    pub fn to_mcp_filter(&self, catalog: &[(ToolGroup, &'static str)]) -> McpTurnToolFilter {
+    pub fn to_mcp_filter(&self, catalog: &[BusinessToolSpec]) -> McpTurnToolFilter {
         let mut enabled_tools = Vec::new();
         let mut disabled_tools = Vec::new();
-        for &(group, name) in catalog {
-            if self.allows(group, name) {
-                enabled_tools.push(name.to_string());
+        for spec in catalog {
+            if self.allows(spec.group, spec.name) {
+                enabled_tools.push(spec.name.to_string());
             } else {
-                disabled_tools.push(name.to_string());
+                disabled_tools.push(spec.name.to_string());
             }
         }
         McpTurnToolFilter {

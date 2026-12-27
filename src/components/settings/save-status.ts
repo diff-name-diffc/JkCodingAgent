@@ -1,5 +1,5 @@
 /**
- * 设置自动保存的持续状态派生（UI-21）。
+ * 设置自动保存的持续状态派生。
  *
  * store 已暴露 loading / dirty(=pending||saving) / saveError，
  * `aggregateSaveStatuses` 把全局管线与各页注册源收敛成头部指示器的单一语义
@@ -13,7 +13,7 @@
 export type SaveStatus = "loading" | "saving" | "saved" | "error" | "unsaved";
 
 /**
- * 保存源的模式（UI-21 遗留领取，供 save-sources 注册表使用）：
+ * 保存源的模式（供 save-sources 注册表使用）：
  * - auto：debounce 自动保存——dirty 语义为「保存中」（等待中的 timer 或进行中的保存）；
  * - manual：手动保存——dirty 语义为「未保存的修改」，指示器显示「未保存」
  *   而非谎报「保存中」。
@@ -30,7 +30,7 @@ export interface SaveSourceStatusInput {
 
 /**
  * 聚合全局管线（primary，auto 语义）与各页注册源（save-sources）为头部指示器的
- * 单一状态（UI-21 遗留领取）。优先级：loading > error > saving > unsaved > saved。
+ * 单一状态。优先级：loading > error > saving > unsaved > saved。
  *
  * - 任一源失败即 error：失败不被「保存中」掩盖；
  * - saving：全局 dirty（=pending||saving）或任一 auto 源 dirty 或任一源保存进行中；

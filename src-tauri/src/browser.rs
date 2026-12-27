@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 mod cleanup;
 mod paths;
@@ -23,8 +22,7 @@ use profile::{
 };
 pub(crate) use url::normalize_browser_url;
 
-/// 全局浏览器选项（app_config 表 `browser` 键）。机器级用户偏好，
-/// 不随项目走；v33 前存放在项目 config.toml 的 [browser] 段。
+/// 全局浏览器选项（app_config 表 `browser` 键），机器级用户偏好，不随项目走。
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct BrowserConfig {
     #[serde(default = "default_browser_enabled")]
@@ -124,8 +122,5 @@ pub struct BrowserProfileCandidate {
     path: String,
     user_data_root: String,
 }
-
-/// 浏览器探索事件以运行标识隔离，调用方负责投影到统一子智能体轨迹。
-pub type BrowserAgentEventCallback = Arc<dyn Fn(Value) + Send + Sync>;
 
 pub(crate) mod commands;

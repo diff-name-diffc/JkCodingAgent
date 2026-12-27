@@ -1,19 +1,14 @@
-//! `sync_directory` 执行与 SSH 审计落盘（审查门禁由 `SshSecurityReviewHook` 前置完成）。
+//! `sync_directory` 执行与 SSH 审计落盘。
 
 use serde_json::Value;
 
-use crate::agent::command_history::{self, CommandHistoryStatus};
 use crate::agent::tool_error::ToolError;
 use crate::agent::tools_core::{BusinessToolDeps, ToolOutput};
 use crate::shared::path::resolve_path;
 use crate::ssh_tool::sync::{SyncDirectory, SyncResult};
-use crate::ssh_tool::{SshAuditRecord, SshAuditReview};
+use crate::ssh_tool::SshAuditRecord;
 
-pub(crate) async fn run(
-    deps: &BusinessToolDeps,
-    args: &Value,
-    review: Option<SshAuditReview>,
-) -> Result<ToolOutput, ToolError> {
+pub(crate) async fn run(deps: &BusinessToolDeps, args: &Value) -> Result<ToolOutput, ToolError> {
     let mut request: SyncDirectory = serde_json::from_value(args.clone())
         .map_err(|e| ToolError::new(format!("错误：sync_directory 参数无效：{e}")))?;
     request
@@ -33,7 +28,6 @@ pub(crate) async fn run(
         .ok_or_else(|| ToolError::new("错误：源目录路径包含非 UTF-8 字符"))?
         .to_string();
     request.source = source_str;
-    let command_desc = request.command_description();
 
     let server = deps
         .ssh_manager
@@ -45,30 +39,8 @@ pub(crate) async fn run(
         .ssh_manager
         .sync_directory(server, request.clone(), source, None)
         .await;
-    let record = sync_audit_record(
-        &deps.session_root,
-        &deps.workspace_id,
-        &request,
-        command_desc.clone(),
-        review,
-        &result,
-    );
+    let record = sync_audit_record(&deps.session_root, &deps.workspace_id, &request, &result);
     let audit_error = deps.ssh_manager.append_sync_audit(record).await.err();
-
-    command_history::record(
-        &deps.workspace_id,
-        "sync_directory",
-        &request.ssh_profile,
-        &command_desc,
-        CommandHistoryStatus::Executed,
-        &match &result {
-            Ok(r) => format!(
-                "rsync exit={:?} cancelled={} dry_run={}",
-                r.exit_code, r.cancelled, r.dry_run
-            ),
-            Err(e) => format!("失败：{e}"),
-        },
-    );
 
     match result {
         Ok(mut r) => {
@@ -86,8 +58,6 @@ fn sync_audit_record(
     workspace: &std::path::Path,
     workspace_id: &str,
     request: &SyncDirectory,
-    command: String,
-    review: Option<SshAuditReview>,
     result: &Result<SyncResult, String>,
 ) -> SshAuditRecord {
     let output = result.as_ref().ok();
@@ -98,7 +68,7 @@ fn sync_audit_record(
         session_title: String::new(),
         server_id: request.ssh_profile.clone(),
         session_id: workspace_id.to_string(),
-        command,
+        command: request.command_description(),
         exit_code: output.and_then(|r| r.exit_code),
         stdout: output
             .map(|r| r.stdout.chars().take(8000).collect())
@@ -110,7 +80,6 @@ fn sync_audit_record(
         truncated: output.is_some_and(|r| {
             r.truncated || r.stdout.chars().count() > 8000 || r.stderr.chars().count() > 8000
         }),
-        review,
         interactive_blocked: false,
         prompt_hint: None,
         elevated: false,

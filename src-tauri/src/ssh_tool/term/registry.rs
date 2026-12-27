@@ -3,6 +3,8 @@
 //! SSH 启动握手与 tmux 探测/恢复由 startup 模块负责；这里只登记已成功启动
 //! 的终端，并维护关闭、配额与清理语义。
 
+mod cleanup;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,11 +18,11 @@ use crate::ssh_tool::{SshSessionKey, SshSessionManager};
 
 const PER_SERVER_LIMIT: usize = 4;
 const GLOBAL_LIMIT: usize = 16;
-/// 空闲回收：30 分钟无工具调用（设计文档 §6，对齐连接池口径）。
+/// 空闲回收：30 分钟无工具调用（对齐连接池口径）。
 const IDLE_REAP_SECS: u64 = 30 * 60;
 /// open 后等待首屏（提示符 / tmux UI / 立即退出）的窗口。
 const FIRST_SCREEN_WAIT_MS: u64 = 2_000;
-/// cols / rows 夹紧区间（设计文档 §4.1）。
+/// cols / rows 夹紧区间。
 const COLS_RANGE: (usize, usize) = (40, 200);
 const ROWS_RANGE: (usize, usize) = (10, 60);
 
@@ -35,7 +37,7 @@ pub(crate) struct TermOpenParams {
     pub(crate) session_id: String,
     pub(crate) cols: usize,
     pub(crate) rows: usize,
-    /// 审查后的交互命令；tmux 模式仅在新建远端会话时执行。
+    /// 终端启动命令；tmux 模式仅在新建远端会话时执行。
     pub(crate) command: Option<String>,
     pub(crate) tmux: TmuxPreference,
     pub(crate) tmux_session: Option<String>,
@@ -82,40 +84,17 @@ impl TermSessionRegistry {
             validate_tmux_session_name(name).map_err(TermError::Open)?;
             if matches!(params.tmux, TmuxPreference::Off) {
                 return Err(TermError::Open(
-                    "tmux=off 不能与 tmuxSession 同时使用；恢复现场请使用 tmux=auto".into(),
+                    "tmux=off 不能与 tmux_session 同时使用；恢复现场请使用 tmux=auto".into(),
                 ));
             }
         }
 
-        // 配额（锁内只读计数 + 采快照；报错文案在锁外渲染——quota 文案生成
-        // 需要遍历会话表，parking_lot Mutex 不可重入，锁内再 lock 会自锁死等）。
-        let quota_error = {
-            let inner = self.inner.lock();
-            let per_server = inner
-                .values()
-                .filter(|term| term.meta.server_id == params.server_id)
-                .count();
-            // Some(Some(id)) = 单服务器超限；Some(None) = 全局超限；None = 未超限。
-            let exceeded = if per_server >= PER_SERVER_LIMIT {
-                Some(Some(params.server_id.clone()))
-            } else if inner.len() >= GLOBAL_LIMIT {
-                Some(None)
-            } else {
-                None
-            };
-            exceeded.map(|scope| {
-                let filter_id = scope.as_deref();
-                let infos: Vec<_> = inner
-                    .values()
-                    .filter(|term| filter_id.is_none_or(|id| term.meta.server_id == id))
-                    .map(|term| term.info())
-                    .collect();
-                TermError::QuotaExceeded(render_quota_message(&infos))
-            })
-        };
-        if let Some(error) = quota_error {
-            return Err(error);
-        }
+        check_open(
+            &self.inner.lock(),
+            &params.server_id,
+            &params.session_id,
+            params.tmux_session.as_deref(),
+        )?;
 
         let server = manager
             .server_config_async(params.server_id.clone())
@@ -167,37 +146,33 @@ impl TermSessionRegistry {
                 TermError::Open(format!("{message}；远端会话 {name} 可能仍在，请先查询状态"))
             });
         }
-        // 配额复检与登记同锁原子完成：前置检查与这里的网络握手窗口（可达
-        // 20s）之间，其它 server 的并发 open 不受 SshServer 资源声明互斥约束，
-        // 可能已把配额占用满——此时释放本地资源（channel）并报配额超限，
-        // 而不是让登记突破上限。
-        let quota_error = {
+        // 握手期间其它对话可能已占用配额或同名 tmux。复检与登记必须同锁完成。
+        let registration = {
             let mut inner = self.inner.lock();
-            let server_id = session.meta.server_id.clone();
-            let per_server = inner
-                .values()
-                .filter(|term| term.meta.server_id == server_id)
-                .count();
-            let exceeded = if per_server >= PER_SERVER_LIMIT {
-                Some(Some(server_id))
-            } else if inner.len() >= GLOBAL_LIMIT {
-                Some(None)
-            } else {
+            let meta = &session.meta;
+            check_open(
+                &inner,
+                &meta.server_id,
+                &meta.session_id,
+                meta.tmux_session.as_deref(),
+            )
+            .map(|()| {
                 inner.insert(term_id.clone(), session.clone());
-                None
-            };
-            exceeded.map(|scope| {
-                let filter_id = scope.as_deref();
-                let infos: Vec<_> = inner
-                    .values()
-                    .filter(|term| filter_id.is_none_or(|id| term.meta.server_id == id))
-                    .map(|term| term.info())
-                    .collect();
-                TermError::QuotaExceeded(render_quota_message(&infos))
             })
         };
-        if let Some(error) = quota_error {
+        if let Err(error) = registration {
             session.close_channel().await;
+            if started.command_started {
+                return Err(super::startup::command_state_unknown(
+                    payload.tmux_session.as_deref().unwrap_or_default(),
+                    "远端已启动，终端登记时发生配额或会话冲突",
+                ));
+            }
+            if params.command.is_some() && payload.tmux_session.is_none() {
+                return Err(TermError::ExternalStateUnknown(
+                    "远端命令已发出，但终端登记时配额已满，结果未知，禁止自动重跑".into(),
+                ));
+            }
             return Err(error);
         }
 
@@ -285,7 +260,6 @@ impl TermSessionRegistry {
         term_id: &str,
         kill_tmux: bool,
     ) -> Result<TermHandlePayload, TermError> {
-        self.reap_idle().await;
         let session = self.get(term_id)?;
         // 远端 kill 成功（或目标已不存在）才移除本地句柄；其它失败保留登记
         // 以便重试。tmux 会话常随其中进程退出而自动消亡，此时 kill-session
@@ -319,7 +293,7 @@ impl TermSessionRegistry {
                 Some(format!("tmux 会话 {name} 已终止，远端现场已回收"))
             }
             (Some(name), None) => Some(format!(
-                "终端已断开；tmux 会话 {name} 中仍在运行的程序可用同名 tmuxSession 重新连接"
+                "终端已断开；tmux 会话 {name} 中仍在运行的程序可用同名 tmux_session 重新连接"
             )),
             (None, _) => Some("裸终端已关闭，不支持断连保活或同名恢复".into()),
         };
@@ -343,67 +317,18 @@ impl TermSessionRegistry {
             .collect()
     }
 
-    /// 送审用终端现场（send 审查上下文）；会话不存在时 None。
-    pub(crate) fn screen_context_of(&self, term_id: &str) -> Option<String> {
-        self.get(term_id)
-            .ok()
-            .map(|session| session.screen_context())
+    #[cfg(test)]
+    pub(super) async fn peek_screen(&self, term_id: &str) -> Result<String, TermError> {
+        Ok(self.get(term_id)?.read_payload(0, None).await.screen)
     }
 
-    /// term_id → server_id 映射（claims.rs 的 Ssh 资源解析用）。
-    pub(crate) fn server_of(&self, term_id: &str) -> Option<String> {
+    /// 终端 ID 在注册后不复用，只有创建它的对话可取得服务端信息。
+    pub(crate) fn server_for(&self, session_id: &str, term_id: &str) -> Option<String> {
         self.inner
             .lock()
             .get(term_id)
+            .filter(|term| term.meta.session_id == session_id)
             .map(|term| term.meta.server_id.clone())
-    }
-
-    /// 级联关闭某聊天会话的全部终端（session_delete / 清空消息 / 项目删除）。
-    /// tmux 会话一并 kill（远端资源不残留，对齐「不能只清本地」纪律）；
-    /// 再经审计反查回收「已失联」的 tmux 孤儿（注册表已移除但远端还活着）——
-    /// 审计仅保留最近 100 条（全局修剪窗口），被修剪的旧记录查不到，孤儿
-    /// 回收按设计 best-effort 接受该窗口；连接不可达容忍失败。
-    pub(crate) async fn close_session_terms(&self, manager: &SshSessionManager, session_id: &str) {
-        let mut handled: std::collections::HashSet<String> = Default::default();
-        let targets: Vec<Arc<TermSession>> = {
-            let inner = self.inner.lock();
-            inner
-                .values()
-                .filter(|term| term.meta.session_id == session_id)
-                .cloned()
-                .collect()
-        };
-        for term in targets {
-            match self.close(&term.meta.term_id, true).await {
-                Ok(_) => {
-                    if let Some(name) = &term.meta.tmux_session {
-                        handled.insert(name.clone());
-                    }
-                }
-                Err(error) => {
-                    eprintln!("级联终止 SSH 终端 {} 失败：{error:?}", term.meta.term_id);
-                    // 删除聊天仍须释放本地句柄；远端失败留给下方审计反查重试。
-                    term.close_channel().await;
-                    self.inner.lock().remove(&term.meta.term_id);
-                }
-            }
-        }
-        // 孤儿回收：审计反查该会话历史 open 过的 tmux 会话名，跳过刚处理的。
-        let Ok(log) = manager.load_audit_async().await else {
-            return;
-        };
-        for record in &log.records {
-            if record.session_id != session_id {
-                continue;
-            }
-            let Some(name) = extract_tmux_session_name(&record.command) else {
-                continue;
-            };
-            if !handled.insert(name.clone()) {
-                continue;
-            }
-            kill_tmux_orphan(manager, &record.server_id, &name, session_id).await;
-        }
     }
 
     fn get(&self, term_id: &str) -> Result<Arc<TermSession>, TermError> {
@@ -436,8 +361,38 @@ impl TermSessionRegistry {
     }
 }
 
+fn check_open(
+    sessions: &HashMap<TermId, Arc<TermSession>>,
+    server_id: &str,
+    session_id: &str,
+    tmux_name: Option<&str>,
+) -> Result<(), TermError> {
+    let on_server = |term: &&Arc<TermSession>| term.meta.server_id == server_id;
+    if tmux_name.is_some()
+        && sessions.values().filter(on_server).any(|term| {
+            term.meta.session_id != session_id && term.meta.tmux_session.as_deref() == tmux_name
+        })
+    {
+        return Err(TermError::Open("同名 tmux 会话正在其他对话中使用".into()));
+    }
+    let server_full = sessions.values().filter(on_server).count() >= PER_SERVER_LIMIT;
+    if !server_full && sessions.len() < GLOBAL_LIMIT {
+        return Ok(());
+    }
+    // 配额按服务器/全局统计，错误详情只展示当前对话的句柄。
+    let infos: Vec<_> = sessions
+        .values()
+        .filter(|term| term.meta.session_id == session_id && (!server_full || on_server(term)))
+        .map(|term| term.info())
+        .collect();
+    Err(TermError::QuotaExceeded(render_quota_message(&infos)))
+}
+
 /// 配额报错文案：附现有会话清单引导模型先 close。
 fn render_quota_message(infos: &[super::TermInfo]) -> String {
+    if infos.is_empty() {
+        return format!("终端配额已满（每服务器 ≤{PER_SERVER_LIMIT}、全局 ≤{GLOBAL_LIMIT}）。请在其他对话关闭不再使用的终端后重试。");
+    }
     let listing = infos
         .iter()
         .map(|info| {
@@ -449,82 +404,10 @@ fn render_quota_message(infos: &[super::TermInfo]) -> String {
         .collect::<Vec<_>>()
         .join("; ");
     format!(
-        "错误：终端会话配额超限（每服务器 ≤{PER_SERVER_LIMIT}、全局 ≤{GLOBAL_LIMIT}）。现有会话：{listing}。请先 ssh_term_close 释放，或 ssh_term_open 传同名 tmuxSession 复用远端现场。"
+        "终端会话配额超限（每服务器 ≤{PER_SERVER_LIMIT}、全局 ≤{GLOBAL_LIMIT}）。现有会话：{listing}。请先 ssh_term_close 释放，或 ssh_term_open 传同名 tmux_session 复用远端现场。"
     )
-}
-
-/// 从审计 command 串提取 tmux 会话名：匹配 `ssh_term_open tmux new -A -s <name>`。
-fn extract_tmux_session_name(command: &str) -> Option<String> {
-    const MARKER: &str = "tmux new -A -s ";
-    let start = command.find(MARKER)? + MARKER.len();
-    let rest = &command[start..];
-    let end = rest.find(' ').unwrap_or(rest.len());
-    let name = &rest[..end];
-    validate_tmux_session_name(name)
-        .ok()
-        .map(|()| name.to_string())
-}
-
-/// 经服务器连接 kill 一个失联的 tmux 孤儿会话（模板命令免审，best-effort）。
-async fn kill_tmux_orphan(
-    manager: &SshSessionManager,
-    server_id: &str,
-    name: &str,
-    session_id: &str,
-) {
-    let Ok(server) = manager.server_config_async(server_id.to_string()).await else {
-        return;
-    };
-    let Ok(connection) = manager
-        .connection_for(
-            SshSessionKey {
-                server_id: server_id.to_string(),
-                session_id: session_id.to_string(),
-            },
-            &server,
-        )
-        .await
-    else {
-        return;
-    };
-    if let Err(error) = async {
-        run_template_command(&connection, &format!("tmux kill-session -t ={name}"))
-            .await?
-            .ensure_success("回收孤儿 tmux 会话")
-    }
-    .await
-    {
-        eprintln!("回收 tmux 会话 {name} 失败：{error}");
-    }
 }
 
 fn new_term_id() -> TermId {
     format!("term_{}", uuid::Uuid::new_v4().simple())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::extract_tmux_session_name;
-
-    #[test]
-    fn extracts_name_from_open_audit_command() {
-        assert_eq!(
-            extract_tmux_session_name("ssh_term_open tmux new -A -s jkagent-install (80x24)"),
-            Some("jkagent-install".to_string())
-        );
-        assert_eq!(
-            extract_tmux_session_name("ssh_term_open tmux new -A -s jkagent-a_b-1 (120x40)"),
-            Some("jkagent-a_b-1".to_string())
-        );
-        // 无尾部尺寸标注也能提取（取到串尾）。
-        assert_eq!(
-            extract_tmux_session_name("tmux new -A -s jkagent-x"),
-            Some("jkagent-x".to_string())
-        );
-        assert_eq!(
-            extract_tmux_session_name("ssh_term_open shell (80x24)"),
-            None
-        );
-        assert_eq!(extract_tmux_session_name("ssh_term_close detach"), None);
-    }
 }

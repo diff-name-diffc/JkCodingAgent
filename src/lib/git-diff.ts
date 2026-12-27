@@ -1,5 +1,5 @@
 /**
- * Unified diff 文本解析（UI-17 从 GitDiffViewer 迁出的纯函数）。
+ * Unified diff 文本解析（纯函数）。
  *
  * 输入为 `git diff` 输出（后端三模式合一返回的原始文本），输出结构化
  * 文件/hunk/行树；重命名、二进制、新建/删除等扩展元信息以布尔/字段

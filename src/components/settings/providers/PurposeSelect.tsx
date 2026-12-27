@@ -47,9 +47,7 @@ export function PurposeSelect({
     : undefined;
 
   const rawConfig: DispatcherModelConfig | undefined = settings
-    ? def.kind === "review"
-      ? settings.review?.modelConfig
-      : getPurposeConfigs(settings, def.kind).find((config) => config.active)
+    ? getPurposeConfigs(settings, def.kind).find((config) => config.active)
     : undefined;
 
   const staleConfig = !boundEntry && rawConfig?.libraryId ? rawConfig : undefined;
@@ -101,7 +99,7 @@ export function PurposeSelect({
           type="button"
           variant="link"
           size="sm"
-          className="h-auto px-0 text-xs"
+          className="px-0"
           onClick={() => onNavigateProviders(category)}
         >
           前往「模型服务」添加
@@ -127,7 +125,7 @@ export function PurposeSelect({
             <SelectItem value={STALE}>
               <span className="flex min-w-0 flex-col gap-0.5 py-0.5">
                 <span className="truncate font-medium">{staleLabel}</span>
-                <span className="text-[11px] font-normal text-warning">
+                <span className="text-2xs font-normal text-warning">
                   条目已停用或不在模型库中；改选「未配置」或其它模型可清除
                 </span>
               </span>
@@ -143,11 +141,7 @@ export function PurposeSelect({
               <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <span className="truncate">{entryLabel(entry)}</span>
                 {modelCapabilityTags(entry.model, entry.contextWindow).map((tag) => (
-                  <Badge
-                    key={tag}
-                    variant="outline"
-                    className="px-1.5 py-0 text-[10px] font-normal"
-                  >
+                  <Badge key={tag} variant="outline" className="px-1.5 py-0 text-2xs font-normal">
                     {tag}
                   </Badge>
                 ))}

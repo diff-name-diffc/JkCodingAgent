@@ -185,21 +185,28 @@ export function projectKernelRenderEntries(
   const segments: Segment[] = [];
   const pendingInputs: Extract<KernelBlock, { type: "userInput" }>[] = [];
   let cur: Segment | null = null;
+  let turnId = "";
 
   for (const block of blocks) {
-    if (block.type === "user" && block.originKind !== "steer") {
-      if (cur && (cur.lead || cur.blocks.length > 0)) segments.push(cur);
-      cur = { key: block.id, lead: block, blocks: [] };
-      continue;
-    }
     if (userInputBlockPending(block)) {
       pendingInputs.push(block);
+      continue;
+    }
+    // 续跑等回合可能没有新的用户消息。按回合边界切分，前插旧页不会吞掉已有结论。
+    const lead = block.type === "user" && block.originKind !== "steer";
+    if (cur && (lead || (block.turnId && turnId && block.turnId !== turnId))) {
+      segments.push(cur);
+      cur = null;
+    }
+    turnId = block.turnId || (cur ? turnId : "");
+    if (lead) {
+      cur = { key: block.id, lead: block, blocks: [] };
       continue;
     }
     if (!cur) cur = { key: block.id, lead: null, blocks: [] };
     cur.blocks.push(block);
   }
-  if (cur && (cur.lead || cur.blocks.length > 0)) segments.push(cur);
+  if (cur) segments.push(cur);
 
   const entries: KernelRenderEntry[] = [];
   segments.forEach((seg, idx) => {
@@ -246,6 +253,21 @@ export function projectKernelRenderEntries(
 
     if (conclusion) {
       entries.push({ kind: "conclusion", key: `conclusion:${conclusion.id}`, block: conclusion });
+    }
+    for (const summary of seg.blocks) {
+      if (summary.type !== "turnSummary" || !summary.message?.trim()) continue;
+      if (summary.status !== "failed" && summary.status !== "cancelled") continue;
+      entries.push({
+        kind: "block",
+        key: summary.id,
+        block: {
+          type: "notice",
+          id: summary.id,
+          turnId: summary.turnId,
+          level: summary.status === "failed" ? "error" : "info",
+          message: summary.message,
+        },
+      });
     }
   });
 

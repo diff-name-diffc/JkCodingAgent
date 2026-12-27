@@ -49,7 +49,7 @@ export function ModelSelector({
         title="尚未配置可用模型，点击前往设置"
       >
         <Settings2 className="size-3.5" aria-hidden="true" />
-        <span className="max-w-[140px] truncate">配置模型</span>
+        <span className="max-w-36 truncate">配置模型</span>
       </Button>
     );
   }
@@ -62,7 +62,7 @@ export function ModelSelector({
           size="sm"
           disabled={disabled}
           className={cn(
-            "group h-7 max-w-[220px] gap-1.5 rounded-md px-2 text-xs font-medium text-foreground-secondary hover:text-foreground data-[state=open]:bg-muted",
+            "group h-7 max-w-56 gap-1.5 rounded-md px-2 text-xs font-medium text-foreground-secondary hover:text-foreground data-[state=open]:bg-muted",
             className,
           )}
           aria-label={`选择模型，当前 ${activeLabel || "未配置模型"}`}
@@ -75,7 +75,7 @@ export function ModelSelector({
           />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-[230px]">
+      <DropdownMenuContent align="start" className="min-w-60">
         <DropdownMenuLabel>{menuLabel}</DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup value={activeEntryId} onValueChange={onSelect}>

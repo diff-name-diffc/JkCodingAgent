@@ -30,12 +30,6 @@ const PURPOSE_GROUPS: Array<{
     description: "普通聊天会话使用的对话与摘要模型。",
     kinds: ["chatChat", "chatSummary"],
   },
-  {
-    id: "ssh",
-    title: "SSH 安全审查",
-    description: "SSH 命令执行前的安全门禁所使用的模型。",
-    kinds: ["review"],
-  },
 ];
 
 export function PurposesPage({
@@ -63,7 +57,7 @@ export function PurposesPage({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="@container space-y-6">
       <p className="text-xs leading-5 text-muted-foreground">
         为每个功能绑定模型库中的条目（按 <code className="font-mono">libraryId</code>{" "}
         引用，模型库更新后自动跟随）。模型在「模型服务」页统一维护。
@@ -77,7 +71,7 @@ export function PurposesPage({
           <button
             key={group.id}
             type="button"
-            className="h-7 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="h-control-sm pointer-coarse:min-h-control-touch rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             onClick={() => jumpTo(`${idPrefix}-${group.id}`)}
           >
             {group.title}
@@ -101,10 +95,7 @@ export function PurposesPage({
             {group.kinds.map((kind) => {
               const def = PURPOSE_DEFS.find((item) => item.kind === kind)!;
               return (
-                <div
-                  key={kind}
-                  className="grid grid-cols-1 items-center gap-3 p-4 md:grid-cols-[minmax(0,1fr)_minmax(220px,300px)]"
-                >
+                <div key={kind} className="grid grid-cols-1 items-center gap-3 p-4 @xl:grid-cols-2">
                   <div className="min-w-0 space-y-1">
                     <h4 className="m-0 text-xs font-semibold text-foreground">{def.title}</h4>
                     <p className="text-xs leading-5 text-muted-foreground">{def.description}</p>

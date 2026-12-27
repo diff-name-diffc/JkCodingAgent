@@ -8,16 +8,13 @@ import sys
 protocol_stdout = sys.stdout
 sys.stdout = sys.stderr
 
-import bootstrap  # noqa: E402,F401
-from diagnostics import exception_diagnostic  # noqa: E402
-from runtime import BrowserRuntime  # noqa: E402
+import bootstrap  # noqa: F401
+from diagnostics import exception_diagnostic
+from runtime import BrowserRuntime
 
 
 def write(value):
-    protocol_stdout.write(
-        json.dumps(bootstrap.redact_value(value), ensure_ascii=False, allow_nan=False)
-        + "\n"
-    )
+    protocol_stdout.write(json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n")
     protocol_stdout.flush()
 
 
@@ -31,13 +28,9 @@ async def main():
             method = request["method"]
             params = request.get("params") or {}
             if not isinstance(params, dict):
-                raise ValueError("params 必须是 JSON 对象")
+                raise TypeError("params 必须是 JSON 对象")
             if method == "start":
                 result = await runtime.start(params)
-            elif method == "explore":
-                result = await runtime.explore(params)
-            elif method == "cancel":
-                result = await runtime.cancel(str(params["runId"]))
             elif method == "close":
                 result = await runtime.close()
             elif method == "status":
@@ -49,18 +42,12 @@ async def main():
             else:
                 result = await runtime.manual(method, params)
             write({"id": request_id, "ok": True, "result": result})
-        except Exception as error:
-            params = request.get("params")
-            config = params.get("model") if isinstance(params, dict) else None
-            secret = str(config.get("apiKey") or "") if isinstance(config, dict) else ""
-            if secret:
-                bootstrap.register_secret(secret)
-            message = exception_diagnostic(error)
+        except Exception as error:  # noqa: BLE001 — JSONL 协议边界须回执所有处理异常，保持会话存活
             write(
                 {
                     "id": request_id,
                     "ok": False,
-                    "error": message,
+                    "error": exception_diagnostic(error),
                     "errorType": type(error).__name__,
                 }
             )
@@ -75,17 +62,17 @@ async def main():
             try:
                 line = await reader.readline()
             except ValueError:
-                # 单行超过 2 MiB 上限：丢弃该行并回执错误，不能让读循环退出
-                # （超长 systemPrompt/task 不应杀掉整条浏览器会话）。
-                write({"id": None, "ok": False, "error": "请求行超过 2 MiB 上限，已丢弃"})
+                write(
+                    {"id": None, "ok": False, "error": "请求行超过 2 MiB 上限，已丢弃"}
+                )
                 continue
             if not line:
                 break
             try:
                 request = json.loads(line)
                 if not isinstance(request, dict):
-                    raise ValueError("请求必须是 JSON 对象")
-            except (ValueError, UnicodeDecodeError) as error:
+                    raise TypeError("请求必须是 JSON 对象")
+            except (TypeError, ValueError, UnicodeDecodeError) as error:
                 write({"id": None, "ok": False, "error": str(error)})
                 continue
             job = asyncio.create_task(handle(request))

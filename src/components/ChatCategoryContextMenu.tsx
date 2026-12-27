@@ -22,7 +22,7 @@ export function ChatCategoryContextMenu({
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
-        <ContextMenu.Content className="z-[400] min-w-40 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md animate-fade-in">
+        <ContextMenu.Content className="z-popover min-w-40 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md animate-fade-in">
           <ContextMenu.Item onSelect={onRename} className={ITEM_CLASS}>
             <Pencil className="size-3.5" aria-hidden="true" /> 重命名
           </ContextMenu.Item>

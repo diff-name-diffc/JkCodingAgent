@@ -1,5 +1,5 @@
 /**
- * keyboard-bindings.ts — 全局快捷键纯判定层（UI-23a）。
+ * keyboard-bindings.ts — 全局快捷键纯判定层。
  *
  * 从 use-chat-shortcuts 抽出并扩展，node 环境可测：
  *   - isMacPlatform：Mod 键的平台映射（macOS=Cmd，其余=Ctrl）；
@@ -15,7 +15,7 @@
  *          裁决（默认 true：应用级快捷键在编辑器内仍可触发）；
  *       ④ 输入目标（input/textarea/contentEditable）内不劫持非 Mod 键；
  *       ⑤ Radix 弹层（设置 Dialog / Sheet / 下拉菜单 / Select）打开时 Mod
- *          组合键跨栈让路（UI-23 遗留登记）——命令面板/切区不应压在模态弹层
+ *          组合键跨栈让路——命令面板/切区不应压在模态弹层
  *          底下触发；探测函数注入式传入，node 环境缺省恒 false。
  *
  * DOM 只经 `target.closest(selector)` 结构化访问，测试用字面量桩即可。
@@ -74,12 +74,12 @@ export interface ShortcutBinding extends ShortcutModifiers {
 }
 
 /** 终端容器选择器（xterm.js 根节点）。 */
-export const TERMINAL_CONTAINER_SELECTOR = ".xterm";
+const TERMINAL_CONTAINER_SELECTOR = ".xterm";
 /** 代码编辑器容器选择器（Monaco 根节点）。 */
-export const CODE_EDITOR_CONTAINER_SELECTOR = ".monaco-editor";
+const CODE_EDITOR_CONTAINER_SELECTOR = ".monaco-editor";
 /**
- * Radix 打开态弹层的 DOM 锚点（UI-23b Escape 让路与 UI-23 遗留 Mod 让路共用
- * 单一出处）：Dialog/AlertDialog Content 带 role=dialog/alertdialog + data-state，
+ * Radix 打开态弹层的 DOM 锚点（Escape 与 Mod 让路共用单一出处）：
+ * Dialog/AlertDialog Content 带 role=dialog/alertdialog + data-state，
  * DropdownMenu 带 role=menu，Select 带 role=listbox。Popover（非 modal）同样命中
  * ——与 Escape 让路既有副作用范围一致，保守可接受。命令面板等已迁移至 Radix Dialog，同样通过 data-state 命中。
  */
@@ -100,7 +100,7 @@ export function isMacPlatform(
 }
 
 /**
- * 输入法组合期判定（唯一实现，B-25 收敛）：组件 onKeyDown 的 React 合成事件
+ * 输入法组合期判定（React 合成事件与原生事件共用）：组件 onKeyDown 的 React 合成事件
  * 与 window 原生监听事件都可传入。macOS 中文输入法在确认候选时，部分场景下
  * 会把 Enter 暴露成 keyCode 229 / Process。组合期任何全局快捷键都不应触发
  * （含 Mod 组合）。
@@ -135,7 +135,7 @@ export function matchesBinding(
 }
 
 /** 焦点是否在可输入目标内（input/textarea/contentEditable）。 */
-export function isTypingTarget(target: EventTargetLike | null | undefined): boolean {
+function isTypingTarget(target: EventTargetLike | null | undefined): boolean {
   if (!target) return false;
   return Boolean(
     target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable,
@@ -143,10 +143,7 @@ export function isTypingTarget(target: EventTargetLike | null | undefined): bool
 }
 
 /** 焦点目标是否位于指定选择器的祖先容器内。 */
-export function isInsideContainer(
-  target: EventTargetLike | null | undefined,
-  selector: string,
-): boolean {
+function isInsideContainer(target: EventTargetLike | null | undefined, selector: string): boolean {
   if (!target || typeof target.closest !== "function") return false;
   return target.closest(selector) != null;
 }
@@ -181,7 +178,7 @@ export function shouldSkipBinding(
   }
   // 输入目标内不劫持裸键（保留既有豁免语义）。
   if (!binding.mod && isTypingTarget(target)) return true;
-  // Radix 弹层打开时 Mod 组合键跨栈让路（UI-23 遗留）：设置 Dialog/Sheet/下拉/
+  // Radix 弹层打开时 Mod 组合键跨栈让路：设置 Dialog/Sheet/下拉/
   // Select 压在工作区上时，Mod+K/1..4/J 等组合键不应穿透触发底层动作。Escape
   // 由各弹层自身的关闭处理接管，不在全局快捷键中拦截。
   if (binding.mod && isRadixModalOpen()) return true;

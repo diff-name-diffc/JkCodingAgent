@@ -76,9 +76,6 @@ is_running() {
 
 if is_running; then
   echo "提示：JKCodingAgent 正在运行，安装时会先温和退出（未保存状态由应用自身退出流程处理）。"
-fi
-
-if is_running; then
   osascript -e 'tell application "JKCodingAgent" to quit' >/dev/null 2>&1 || true
   for _ in 1 2 3 4 5 6 7 8; do
     is_running || break

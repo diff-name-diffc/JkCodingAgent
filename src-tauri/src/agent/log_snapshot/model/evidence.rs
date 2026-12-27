@@ -6,7 +6,6 @@ use std::time::Instant;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SnapshotMetrics {
     pub total_duration_ms: u64,
-    pub review_duration_ms: u64,
     pub download_duration_ms: u64,
     pub index_duration_ms: u64,
     pub publish_duration_ms: u64,
@@ -115,6 +114,13 @@ mod tests {
             SourceMetrics::new(Utc::now(), Instant::now(), 90),
         );
         assert_eq!(changed.source_changed, Some(true));
+    }
+
+    #[test]
+    fn interrupted_legacy_state_loads_as_unfinished_and_is_never_written_back() {
+        let state: UpdateState = serde_json::from_str(r#""reviewing""#).unwrap();
+        assert!(!state.terminal());
+        assert_eq!(serde_json::to_value(state).unwrap(), "queued");
     }
 
     #[test]

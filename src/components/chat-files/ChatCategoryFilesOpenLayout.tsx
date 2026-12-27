@@ -160,7 +160,7 @@ export function ChatCategoryFilesOpenLayout({
           <FolderOpen className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span className="shrink-0 text-xs font-semibold text-foreground">文件</span>
           <span
-            className="min-w-0 truncate rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
+            className="min-w-0 truncate rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground"
             title={`分类 · ${categoryName}`}
           >
             {categoryName}
@@ -195,7 +195,7 @@ export function ChatCategoryFilesOpenLayout({
           title={selectedRoot ?? undefined}
         >
           <Folder className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-          <span className="flex min-w-0 flex-1 items-baseline font-mono text-[10px]">
+          <span className="flex min-w-0 flex-1 items-baseline font-mono text-2xs">
             {crumb ? (
               <>
                 {crumb.parent && (
@@ -203,7 +203,7 @@ export function ChatCategoryFilesOpenLayout({
                     {crumb.parent}/
                   </span>
                 )}
-                <span className="max-w-[62%] shrink-0 overflow-hidden truncate font-medium text-foreground">
+                <span className="max-w-3/5 shrink-0 overflow-hidden truncate font-medium text-foreground">
                   {crumb.name}
                 </span>
               </>
@@ -275,7 +275,7 @@ export function ChatCategoryFilesOpenLayout({
 
         {showTree && (
           <div
-            className="flex min-h-6 shrink-0 items-center justify-center gap-1.5 border-t border-border-subtle px-2 text-[10px] text-muted-foreground"
+            className="flex min-h-6 shrink-0 items-center justify-center gap-1.5 border-t border-border-subtle px-2 text-2xs text-muted-foreground"
             title="选中文件后复制，可直接粘贴到访达或其它应用；粘贴会把剪贴板文件复制进选中目录"
           >
             <span>{MOD_KEY}C 复制</span>

@@ -58,6 +58,63 @@
   --r-4: 12px;
   --r-5: 16px;
   --r-pill: 9999px;
+  /* Tailwind 数值工具与组件几何共享一把尺，跟随用户默认字号缩放。 */
+  --space-1: 0.25rem;
+  --space-0-5: calc(0.5 * var(--space-1));
+  --space-1-5: calc(1.5 * var(--space-1));
+  --space-2: calc(2 * var(--space-1));
+  --space-3: calc(3 * var(--space-1));
+  --space-3-5: calc(3.5 * var(--space-1));
+  --space-4: calc(4 * var(--space-1));
+  --space-6: calc(6 * var(--space-1));
+  --space-8: calc(8 * var(--space-1));
+  --font-size-2xs: 0.6875rem;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.8125rem;
+  --font-size-md: 0.875rem;
+  --font-size-base: 1rem;
+  --font-size-lg: 1.125rem;
+  --font-size-xl: 1.25rem;
+  --font-size-2xl: 1.5rem;
+  --font-size-body: var(--font-size-sm);
+  --line-height-body: 1.5;
+  --line-height-prose-heading: 1.28;
+  --line-height-code: 1.65;
+  --leading-content: 1.7;
+  --control-h-xs: var(--space-6);
+  --control-h-sm: calc(7 * var(--space-1));
+  --control-h-md: var(--space-8);
+  --control-h-lg: calc(9 * var(--space-1));
+  --control-h-xl: calc(10 * var(--space-1));
+  --control-h-touch: calc(11 * var(--space-1));
+  --size-icon-xs: var(--space-3);
+  --size-icon-sm: var(--space-3-5);
+  --size-icon-md: var(--space-4);
+  --size-icon-lg: calc(5 * var(--space-1));
+  --size-icon-xl: var(--space-6);
+  --size-switch-thumb-offset: calc(4.5 * var(--space-1));
+  --size-menu-viewport-max: calc(100vw - 2 * var(--space-4));
+  --size-dialog-sm: min(420px, var(--size-menu-viewport-max));
+  --size-dialog-md: min(540px, var(--size-menu-viewport-max));
+  --size-dialog-lg: min(640px, var(--size-menu-viewport-max));
+  --size-dialog-xl: min(880px, var(--size-menu-viewport-max));
+  --size-dialog-settings: min(1040px, var(--size-menu-viewport-max));
+  --size-dialog-settings-h: min(760px, calc(100dvh - 3rem));
+  --size-dialog-settings-max-h: 90dvh;
+  --size-dialog-preview: min(1280px, 94vw);
+  --size-dialog-max-h: min(88dvh, 900px);
+  --size-lightbox-max-h: 92dvh;
+  --size-image-inline-max-h: 520px;
+  --size-image-viewport-max-h: 84dvh;
+  --size-sheet: var(--size-dialog-sm);
+  --size-drawer: min(300px, calc(100vw - 8rem));
+  --size-toast: min(380px, var(--size-menu-viewport-max));
+  --size-chat-column: 55rem;
+  --size-overlay-safe: calc(100% - 1.5rem);
+  --size-command-list-max-h: min(60dvh, 460px);
+  --size-memo-body-max-h: 55dvh;
+  --size-table-min-width: 30rem;
+  --blur-overlay: 2px;
   --font-sans:
     -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC",
     "Microsoft YaHei", sans-serif;
@@ -179,6 +236,23 @@
 }
 
 @layer base {
+  /* 工作台预算与 CSS 共用的窗口尺寸，供 JS 直接读取 rem。 */
+  :root {
+    --size-rail: 4.5rem;
+    --size-nav-collapsed: 2.5rem;
+    --size-window-toolbar: 2.25rem;
+  }
+  @media (width < 37.5rem) {
+    :root {
+      --size-rail: 3.5rem;
+    }
+  }
+  @media (pointer: coarse) {
+    :root {
+      --size-nav-collapsed: 3rem;
+      --size-window-toolbar: 3rem;
+    }
+  }
   *,
   *::before,
   *::after {
@@ -201,8 +275,8 @@
     background: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
-    font-size: 13px;
-    line-height: 1.5;
+    font-size: var(--font-size-body);
+    line-height: var(--line-height-body);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -217,7 +291,7 @@
   button:disabled {
     cursor: not-allowed;
   }
-  input,
+  input:not([type="checkbox"], [type="radio"]),
   textarea,
   select {
     border: 0;
@@ -231,6 +305,7 @@
   }
   input[type="checkbox"],
   input[type="radio"] {
+    margin: 0;
     accent-color: var(--primary);
   }
   input::placeholder,
@@ -307,8 +382,8 @@
       scrollbar-width: auto;
     }
     ::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
+      width: var(--space-1-5);
+      height: var(--space-1-5);
     }
     ::-webkit-scrollbar-track {
       background: transparent;

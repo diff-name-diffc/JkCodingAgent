@@ -1,7 +1,7 @@
 import type { SaveSourceMode } from "./save-status";
 
 /**
- * 设置各页保存状态的统一注册表（UI-21 遗留领取）。
+ * 设置各页保存状态的统一注册表。
  *
  * 头部 SaveStatusIndicator 此前只反映 use-aha-settings 全局管线的状态；
  * SSH 服务器页与 MCP 页各自持有 400ms debounce 本地保存管线，保存进度
@@ -30,7 +30,7 @@ export interface SaveSourceStatus {
 
 export interface RegisteredSaveSource extends SaveSourceStatus {
   /** 立即落盘（清 debounce timer 后保存）；错误由源自身 toast/内联呈现。 */
-  flush: () => Promise<void>;
+  flush: () => Promise<boolean>;
 }
 
 type Subscriber = () => void;
@@ -57,7 +57,7 @@ function sameStatus(a: SaveSourceStatus, b: SaveSourceStatus): boolean {
 }
 
 /** 注册一个保存源；返回注销函数（页面卸载时调用）。 */
-export function registerSaveSource(id: string, flush: () => Promise<void>): () => void {
+export function registerSaveSource(id: string, flush: RegisteredSaveSource["flush"]): () => void {
   sources.set(id, { mode: "auto", dirty: false, saving: false, hasError: false, flush });
   notify();
   return () => {
@@ -68,9 +68,13 @@ export function registerSaveSource(id: string, flush: () => Promise<void>): () =
 }
 
 /** 推送保存源最新快照；未注册（或与当前快照同值）时为 no-op。 */
-export function publishSaveSource(id: string, status: SaveSourceStatus): void {
+export function publishSaveSource(
+  id: string,
+  status: SaveSourceStatus,
+  owner?: RegisteredSaveSource["flush"],
+): void {
   const source = sources.get(id);
-  if (!source || sameStatus(source, status)) return;
+  if (!source || (owner && owner !== source.flush) || sameStatus(source, status)) return;
   sources.set(id, { ...source, ...status });
   notify();
 }
@@ -88,14 +92,18 @@ export function getSaveSourcesSnapshot(): RegisteredSaveSource[] {
 
 /** 关闭弹窗的脏检查：任一注册源仍在保存中/有未保存修改。 */
 export function hasDirtySaveSources(): boolean {
-  return snapshot.some((source) => source.dirty || source.saving);
+  return snapshot.some((source) => source.dirty || source.saving || source.hasError);
 }
 
-/** 并行 flush 所有 dirty 源（关闭前落盘）；saving 中的源由自身管线收敛。 */
-export async function flushAllSaveSources(): Promise<void> {
-  await Promise.all(
+/** 等待每个源的在途请求与补存，失败或等待期间出现新修改时保留弹窗。 */
+export async function flushAllSaveSources(): Promise<boolean> {
+  const results = await Promise.allSettled(
     getSaveSourcesSnapshot()
-      .filter((source) => source.dirty)
-      .map((source) => source.flush()),
+      .filter((source) => source.dirty || source.saving || source.hasError)
+      .map(async (source) => source.flush()),
   );
+  for (const result of results) {
+    if (result.status === "rejected") console.error("设置保存源异常", result.reason);
+  }
+  return results.every((r) => r.status === "fulfilled" && r.value) && !hasDirtySaveSources();
 }

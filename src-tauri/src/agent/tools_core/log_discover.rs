@@ -2,10 +2,8 @@
 
 use serde_json::{json, Value};
 
-use crate::agent::command_history::{self, CommandHistoryStatus};
 use crate::agent::log_snapshot::model::{ssh_session_id, LogSource};
 use crate::agent::log_snapshot::update::validate_text_file;
-use crate::agent::ssh_review::command_gate::{authorize_ssh_command, SshCommandGateRequest};
 use crate::agent::tool_error::ToolError;
 use crate::agent::tools_core::{BusinessToolDeps, ToolOutput};
 use crate::shared::path::{boolish_arg, resolve_path, string_arg, string_array_arg, u64_arg};
@@ -13,16 +11,8 @@ use crate::ssh_tool::SshExecResult;
 
 pub(crate) async fn run(deps: &BusinessToolDeps, args: &Value) -> Result<ToolOutput, ToolError> {
     let server_id = string_arg(args, "server_id");
-    let remote_files: Vec<String> = string_array_arg(args, "remote_files")
-        .unwrap_or_default()
-        .into_iter()
-        .take(8)
-        .collect();
-    let local_files: Vec<String> = string_array_arg(args, "local_files")
-        .unwrap_or_default()
-        .into_iter()
-        .take(8)
-        .collect();
+    let remote_files: Vec<String> = string_array_arg(args, "remote_files").unwrap_or_default();
+    let local_files: Vec<String> = string_array_arg(args, "local_files").unwrap_or_default();
     if server_id.is_none() && !remote_files.is_empty() {
         return Err(ToolError::new("错误：remote_files 需要同时提供 server_id"));
     }
@@ -41,7 +31,7 @@ pub(crate) async fn run(deps: &BusinessToolDeps, args: &Value) -> Result<ToolOut
                 .validate()
                 .map_err(|e| ToolError::new(format!("错误：{e}")))?;
             let stat_command = remote_stat_command(&source)?;
-            match execute_remote(deps, args, server, &stat_command, sudo, timeout).await {
+            match execute_remote(deps, server, &stat_command, sudo, timeout).await {
                 Ok(result) if result.exit_code == 0 && !result.external_state_unknown => {
                     let size = result
                         .stdout
@@ -74,7 +64,7 @@ pub(crate) async fn run(deps: &BusinessToolDeps, args: &Value) -> Result<ToolOut
     if let Some(server) = server_id.filter(|_| boolish_arg(args, "include_docker").unwrap_or(true))
     {
         let command = "docker ps -a --no-trunc --format '{{json .}}'";
-        match execute_remote(deps, args, &server, command, sudo, timeout).await {
+        match execute_remote(deps, &server, command, sudo, timeout).await {
             Ok(result) if result.exit_code == 0 && !result.external_state_unknown => {
                 let lines: Vec<&str> = result.stdout.lines().collect();
                 containers_truncated = lines.len() > 200 || result.truncated;
@@ -173,32 +163,13 @@ fn remote_stat_command(source: &LogSource) -> Result<String, ToolError> {
 
 async fn execute_remote(
     deps: &BusinessToolDeps,
-    args: &Value,
     server_id: &str,
     command: &str,
     sudo: bool,
     timeout: Option<u64>,
 ) -> Result<SshExecResult, ToolError> {
     let session_id = ssh_session_id(&deps.workspace_id, "discovery");
-    let review = authorize_ssh_command(SshCommandGateRequest {
-        manager: &deps.ssh_manager,
-        workspace: &deps.session_root,
-        workspace_id: &deps.workspace_id,
-        session_title: "",
-        server_id,
-        session_id: &session_id,
-        tool_name: "ssh_log_discover",
-        command,
-        stdin: None,
-        elevate: sudo,
-        args,
-        screen_context: None,
-        review_context: &deps.review_context,
-        cancel_rx: None,
-    })
-    .await?;
-    let result = deps
-        .ssh_manager
+    deps.ssh_manager
         .execute(
             deps.session_root.clone(),
             deps.workspace_id.clone(),
@@ -209,18 +180,8 @@ async fn execute_remote(
             None,
             timeout,
             None,
-            review,
             sudo,
         )
         .await
-        .map_err(|failure| ToolError::new(format!("错误：{}", failure.message)))?;
-    command_history::record(
-        &deps.workspace_id,
-        "ssh_log_discover",
-        server_id,
-        command,
-        CommandHistoryStatus::Executed,
-        &format!("exit={} truncated={}", result.exit_code, result.truncated),
-    );
-    Ok(result)
+        .map_err(|failure| ToolError::new(format!("错误：{}", failure.message)))
 }

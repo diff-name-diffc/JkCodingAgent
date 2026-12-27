@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use serde_json::json;
 use tokio::sync::{watch, RwLock};
 
 mod local;
@@ -22,14 +21,11 @@ use super::model::{
     SNAPSHOT_SCHEMA_VERSION,
 };
 use super::store::SnapshotStore;
-use crate::agent::command_history::{self, CommandHistoryStatus};
-use crate::agent::review_gate::ToolReviewContext;
-use crate::agent::ssh_review::command_gate::{authorize_ssh_command, SshCommandGateRequest};
 use crate::ssh_tool::SshSessionManager;
 use local::{copy_local_file, resolve_local_sources};
 use metrics::StageClock;
 use remote::parse_fingerprints;
-use support::{check_work, remaining_secs, set_stage, tool_failure};
+use support::{check_work, remaining_secs, set_stage};
 
 #[derive(Clone)]
 pub(crate) struct UpdateContext {
@@ -37,7 +33,6 @@ pub(crate) struct UpdateContext {
     pub session_root: PathBuf,
     pub extra_allowed_dirs: Vec<PathBuf>,
     pub ssh_manager: SshSessionManager,
-    pub review_context: ToolReviewContext,
 }
 
 pub(crate) struct UpdateJob {
@@ -196,45 +191,7 @@ async fn execute_update_inner(
     .map_err(UpdateFailure::failed)?;
     check_work(reporter, deadline)?;
 
-    set_stage(&store, reporter, clock, UpdateState::Reviewing).await?;
-    let review_args = json!({
-        "snapshot_id": &job.snapshot_id,
-        "generation": job.generation,
-        "sources": &sources,
-        "since": job.options.since.as_deref(),
-        "until": job.options.until.as_deref(),
-        "tail": job.options.tail,
-    });
     let session_id = ssh_session_id(&context.workspace_id, &job.snapshot_id);
-    let mut approvals = Vec::with_capacity(sources.len());
-    for source in &sources {
-        let approval = if let Some(command) = source.remote_command(&window) {
-            let server_id = source.server_id().unwrap_or_default();
-            authorize_ssh_command(SshCommandGateRequest {
-                manager: &context.ssh_manager,
-                workspace: &context.session_root,
-                workspace_id: &context.workspace_id,
-                session_title: "",
-                server_id,
-                session_id: &session_id,
-                tool_name: "ssh_log_snapshot_update",
-                command: &command,
-                stdin: None,
-                elevate: source.sudo(),
-                args: &review_args,
-                screen_context: None,
-                review_context: &context.review_context,
-                cancel_rx: Some(reporter.cancel()),
-            })
-            .await
-            .map_err(tool_failure)?
-        } else {
-            None
-        };
-        approvals.push(approval);
-        check_work(reporter, deadline)?;
-    }
-
     set_stage(&store, reporter, clock, UpdateState::Syncing).await?;
     let staging = blocking({
         let store = store.clone();
@@ -290,31 +247,16 @@ async fn execute_update_inner(
                             String::new(),
                             source.server_id().unwrap_or_default().to_string(),
                             session_id.clone(),
-                            command.clone(),
+                            command,
                             destination.clone(),
                             remaining,
                             remaining_secs(deadline),
                             Some(reporter.cancel()),
-                            approvals[index].clone(),
                             source.sudo(),
                             reporter.raw_counter(),
                         )
                         .await
                         .map_err(|failure| UpdateFailure::failed(failure.message))?;
-                    command_history::record(
-                        &context.workspace_id,
-                        "ssh_log_snapshot_update",
-                        source.server_id().unwrap_or_default(),
-                        &command,
-                        CommandHistoryStatus::Executed,
-                        &format!(
-                            "snapshot={} generation={} bytes={} exit={}",
-                            job.snapshot_id,
-                            job.generation,
-                            result.bytes_written,
-                            result.execution.exit_code
-                        ),
-                    );
                     // 取消优先于退出码判定：用户主动 cancel 应落 Cancelled 态而非
                     // 失败（与 copy_local_file 的本地取消语义一致）。
                     if result.execution.cancelled {

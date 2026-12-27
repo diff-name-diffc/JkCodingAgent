@@ -59,7 +59,7 @@ function McpStatusButton({
   return (
     <button
       type="button"
-      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      className="inline-flex h-control-sm pointer-coarse:min-h-control-touch shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       onClick={onOpen}
       title={title}
     >
@@ -80,12 +80,11 @@ function CategoryBadge({ category }: { category: ChatHeaderCategory }) {
   const Icon = resolveCategoryIcon(category.icon);
   const tint = hexWithAlpha(category.color, "18");
   const border = hexWithAlpha(category.color, "45");
-  const style =
-    tint && border ? { color: category.color, background: tint, borderColor: border } : undefined;
+  const style = tint && border ? { background: tint, borderColor: border } : undefined;
   return (
     <Badge
       variant="outline"
-      className="max-w-40 gap-1 px-2 font-medium"
+      className="max-w-24 gap-1 px-2 font-medium text-foreground @md:max-w-40"
       style={style}
       title={`当前分类：${category.name}`}
     >
@@ -125,22 +124,27 @@ export function PlainChatHeader({
 }: CommonHeaderProps & { title: string | null; category?: ChatHeaderCategory | null }) {
   const displayTitle = title?.trim() || "新对话";
   return (
-    <header className="flex min-h-14 items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
-      <div className="flex min-w-0 items-center gap-2.5">
-        {category && <CategoryBadge category={category} />}
-        <h1 className="min-w-0 truncate text-sm font-semibold text-foreground" title={displayTitle}>
-          {displayTitle}
-        </h1>
+    <header className="@container px-4 sm:px-6">
+      <div className="flex min-h-14 flex-wrap items-center gap-x-2.5 gap-y-1 py-2 @md:flex-nowrap">
+        <div className="flex min-w-0 grow basis-32 items-center gap-2.5 @md:basis-auto">
+          {category && <CategoryBadge category={category} />}
+          <h1
+            className="min-w-0 truncate text-sm font-semibold text-foreground"
+            title={displayTitle}
+          >
+            {displayTitle}
+          </h1>
+        </div>
         <RunStateIndicator isLoading={isLoading} isStopping={isStopping} />
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
-        <McpStatusButton
-          mcpStatus={mcpStatus}
-          mcpChecking={mcpChecking}
-          onOpen={onOpenMcpStatus}
-          title="查看全局 MCP 状态"
-        />
-        <SettingsAction />
+        <div className="ms-auto flex shrink-0 items-center gap-1">
+          <McpStatusButton
+            mcpStatus={mcpStatus}
+            mcpChecking={mcpChecking}
+            onOpen={onOpenMcpStatus}
+            title="查看全局 MCP 状态"
+          />
+          <SettingsAction />
+        </div>
       </div>
     </header>
   );
@@ -164,8 +168,8 @@ export function ProjectChatHeader({
 }) {
   const displayTitle = sessionTitle?.trim() || "新会话";
   return (
-    <header className="flex min-h-14 items-center justify-between gap-3 px-4 py-2 sm:px-5">
-      <div className="min-w-0 flex-1">
+    <header className="flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2 sm:px-5">
+      <div className="min-w-0 grow basis-48">
         <div className="flex min-w-0 items-center gap-2">
           <h1
             className="min-w-0 truncate text-sm font-semibold text-foreground"
@@ -176,11 +180,11 @@ export function ProjectChatHeader({
           <RunStateIndicator isLoading={isLoading} isStopping={isStopping} />
         </div>
         {(projectName || branchName) && (
-          <div className="mt-0.5 flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+          <div className="mt-0.5 flex min-w-0 items-center gap-2 text-2xs text-muted-foreground">
             {projectName && <span className="max-w-40 truncate">{projectName}</span>}
             {branchName && (
               <span
-                className="inline-flex max-w-48 items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground-secondary"
+                className="inline-flex max-w-48 items-center gap-1 truncate rounded-xs bg-muted px-1.5 py-0.5 font-mono text-2xs text-foreground-secondary"
                 title={`当前分支：${branchName}`}
               >
                 <GitBranch className="size-3 shrink-0" aria-hidden="true" />
@@ -190,7 +194,7 @@ export function ProjectChatHeader({
           </div>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="ms-auto flex flex-wrap items-center justify-end gap-1">
         <McpStatusButton
           mcpStatus={mcpStatus}
           mcpChecking={mcpChecking}

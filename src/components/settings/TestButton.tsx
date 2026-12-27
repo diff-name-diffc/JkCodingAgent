@@ -94,7 +94,7 @@ export function TestButton({
             />
           </button>
           {expanded && (
-            <pre className="chat-scroll m-0 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-destructive/25 bg-destructive/5 p-2.5 font-mono text-[11px] leading-4 text-destructive">
+            <pre className="chat-scroll m-0 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-destructive/25 bg-destructive/5 p-2.5 font-mono text-2xs leading-4 text-destructive">
               {state.message}
             </pre>
           )}

@@ -1,17 +1,30 @@
 //! 聊天分类的智能体配置读写。
 
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, TransactionBehavior};
 
 use super::ChatCategoryAgentConfig;
 use crate::agent::chat_directories::normalize_project_directories;
-use crate::agent::db::schema::{
-    backfill_chat_category_agent_configs_tx, default_chat_category_agent_config_tx,
-};
+use crate::agent::db::schema::{backfill_chat_category_agent_configs_tx, current_category_prompt};
 use crate::agent::db::util::now;
 use crate::agent::db::DispatcherDb;
+use crate::agent::tools_core::surface::{normalize_tool_names, BUSINESS_TOOLS_OFF};
 
 impl DispatcherDb {
+    /// 回合与业务调用只读取目标分类。权限损坏必须报错，不能按「空列表 = 全量」处理。
+    pub(crate) fn chat_turn_config(&self, category_id: &str) -> Result<(Vec<String>, String)> {
+        let (raw, prompt): (String, String) = self.conn()?.query_row(
+            "SELECT allowed_tools_json, system_prompt FROM chat_category_agent_configs WHERE category_id = ?1",
+            [category_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).with_context(|| format!("无法读取聊天分类 {category_id} 的工具配置"))?;
+        let mut tools: Vec<String> = serde_json::from_str(&raw).with_context(|| {
+            format!("聊天分类 {category_id} 的工具配置已损坏，请在设置中重新选择")
+        })?;
+        normalize_tool_names(&mut tools);
+        Ok((tools, current_category_prompt(category_id, prompt)))
+    }
+
     pub fn list_chat_category_agent_configs(&self) -> Result<Vec<ChatCategoryAgentConfig>> {
         // 常规路径：无锁只读，不再为读取开 Immediate 写事务。
         let conn = self.conn()?;
@@ -94,44 +107,6 @@ impl DispatcherDb {
             .context("commit save chat category agent configs")?;
         Ok(saved)
     }
-
-    pub fn get_chat_session_category_agent_config(
-        &self,
-        session_id: &str,
-    ) -> Result<Option<ChatCategoryAgentConfig>> {
-        // 常规路径：无锁只读。
-        let conn = self.conn()?;
-        let config = read_chat_session_category_agent_config(&conn, session_id)?;
-        if config.is_some() {
-            return Ok(config);
-        }
-        // 仅当“会话挂了分类但配置行缺失”时才补行；无分类会话保持纯读不拿写锁。
-        let has_category: bool = conn
-            .query_row(
-                "SELECT EXISTS(
-                     SELECT 1
-                     FROM kernel_threads t
-                     INNER JOIN chat_categories c ON c.id = t.category_id
-                     WHERE t.thread_id = ?1 AND t.kind = 'chat' AND t.category_id != ''
-                 )",
-                params![session_id],
-                |row| row.get(0),
-            )
-            .context("check chat session category")?;
-        if !has_category {
-            return Ok(None);
-        }
-        drop(conn);
-        let mut conn = self.conn()?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .context("begin backfill chat session category agent config")?;
-        backfill_chat_category_agent_configs_tx(&tx)?;
-        repair_corrupt_chat_category_agent_configs_tx(&tx)?;
-        tx.commit()
-            .context("commit backfill chat session category agent config")?;
-        read_chat_session_category_agent_config(&conn, session_id)
-    }
 }
 
 fn read_chat_category_agent_configs(conn: &Connection) -> Result<Vec<ChatCategoryAgentConfig>> {
@@ -148,24 +123,7 @@ fn read_chat_category_agent_configs(conn: &Connection) -> Result<Vec<ChatCategor
         .context("list chat category agent configs")
 }
 
-fn read_chat_session_category_agent_config(
-    conn: &Connection,
-    session_id: &str,
-) -> Result<Option<ChatCategoryAgentConfig>> {
-    conn.query_row(
-        "SELECT c.id, c.name, cfg.allowed_tools_json, cfg.system_prompt, cfg.created_at, cfg.updated_at, cfg.project_directories_json
-         FROM kernel_threads t
-         INNER JOIN chat_categories c ON c.id = t.category_id
-         INNER JOIN chat_category_agent_configs cfg ON cfg.category_id = c.id
-         WHERE t.thread_id = ?1 AND t.kind = 'chat' AND t.category_id != ''",
-        params![session_id],
-        map_chat_category_agent_config,
-    )
-    .optional()
-    .context("get chat session category agent config")
-}
-
-/// 写路径自愈：把 JSON 已损坏的配置行重置为默认值。
+/// 写路径自愈：损坏的列表按显式禁用修复，避免补行或保存其他分类时恢复权限。
 ///
 /// 与 `backfill_chat_category_agent_configs_tx`（只补缺失行）互补：
 /// backfill 修不了已存在的坏行，这里按字段判断并只覆盖损坏的字段。
@@ -186,9 +144,12 @@ fn repair_corrupt_chat_category_agent_configs_tx(tx: &rusqlite::Transaction<'_>)
     }
     drop(stmt);
 
+    if corrupt.is_empty() {
+        return Ok(());
+    }
+    let ts = now();
+    let allowed_tools_json = serde_json::to_string(&[BUSINESS_TOOLS_OFF])?;
     for category_id in corrupt {
-        let ts = now();
-        let (allowed_tools_json, _) = default_chat_category_agent_config_tx(tx, &category_id)?;
         tx.execute(
             "UPDATE chat_category_agent_configs
              SET allowed_tools_json = ?1, updated_at = ?2
@@ -196,7 +157,7 @@ fn repair_corrupt_chat_category_agent_configs_tx(tx: &rusqlite::Transaction<'_>)
             params![allowed_tools_json, ts, category_id],
         )
         .with_context(|| format!("repair corrupt allowed_tools for category {category_id}"))?;
-        eprintln!("警告：聊天分类 {category_id} 的 allowed_tools JSON 损坏，已重置为默认值");
+        eprintln!("警告：聊天分类 {category_id} 的 allowed_tools JSON 损坏，已禁用业务工具");
     }
     Ok(())
 }
@@ -205,12 +166,11 @@ fn parse_category_json_list(category_id: &str, field: &str, raw: &str) -> Vec<St
     match serde_json::from_str::<Vec<String>>(raw) {
         Ok(value) => value,
         Err(error) => {
-            // 单行坏数据不得拖垮全局：降级为空列表并记录日志，
-            // 持久化的默认值由写路径的 repair 负责重写。
+            // 单行坏数据不得拖垮全局：展示与写路径修复后的状态保持一致。
             eprintln!(
-                "警告：聊天分类 {category_id} 的 {field} 解析失败（{error}），本次按空列表处理"
+                "警告：聊天分类 {category_id} 的 {field} 解析失败（{error}），本次禁用业务工具"
             );
-            Vec::new()
+            vec![BUSINESS_TOOLS_OFF.into()]
         }
     }
 }
@@ -220,8 +180,9 @@ fn map_chat_category_agent_config(
 ) -> rusqlite::Result<ChatCategoryAgentConfig> {
     let category_id: String = row.get(0)?;
     let allowed_tools_json: String = row.get(2)?;
-    let allowed_tools =
+    let mut allowed_tools =
         parse_category_json_list(&category_id, "allowed_tools_json", &allowed_tools_json);
+    normalize_tool_names(&mut allowed_tools);
     let project_directories_json: String = row.get(6)?;
     let project_directories = serde_json::from_str::<Vec<String>>(&project_directories_json)
         .map_err(|error| {
@@ -234,12 +195,13 @@ fn map_chat_category_agent_config(
                 )),
             )
         })?;
+    let system_prompt = current_category_prompt(&category_id, row.get(3)?);
     Ok(ChatCategoryAgentConfig {
         category_id,
         category_name: row.get(1)?,
         allowed_tools,
         project_directories,
-        system_prompt: row.get(3)?,
+        system_prompt,
         created_at: row.get(4)?,
         updated_at: row.get(5)?,
     })

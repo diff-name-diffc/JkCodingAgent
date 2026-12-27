@@ -3,7 +3,6 @@
 //! 只处理静态配置的形状校验与归一化（不发起连接）：
 //! 传输类型推断与别名归一、字段完整性、cwd 作用域规则、工具规范名与去重。
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,7 +15,7 @@ const DEFAULT_MCP_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 解析单个服务器配置。`cwd_base` 为相对 cwd 的解析基准：
 /// 项目作用域传项目根；全局作用域传 `None`，相对 cwd 判为无效配置。
-pub(super) fn resolve_server_config(
+pub(crate) fn resolve_server_config(
     cwd_base: Option<&Path>,
     server_name: &str,
     config: McpServerConfig,
@@ -34,6 +33,7 @@ pub(super) fn resolve_server_config(
         "stdio" => {
             let command = config
                 .command
+                .filter(|cmd| !cmd.trim().is_empty())
                 .ok_or_else(|| format!("MCP server '{server_name}' 缺少 command 字段"))?;
             let cwd = match config.cwd.as_deref() {
                 Some(raw) => Some(resolve_cwd(cwd_base, server_name, raw)?),
@@ -51,9 +51,7 @@ pub(super) fn resolve_server_config(
             })
         }
         "streamable_http" => {
-            let url = config
-                .url
-                .ok_or_else(|| format!("MCP server '{server_name}' 缺少 url 字段"))?;
+            let url = http_url(server_name, config.url)?;
             Ok(ResolvedMcpServerConfig {
                 transport_label: "streamable_http".to_string(),
                 transport: ResolvedMcpTransport::StreamableHttp {
@@ -66,10 +64,9 @@ pub(super) fn resolve_server_config(
         "unix_socket_http" => {
             let socket_path = config
                 .socket_path
+                .filter(|path| !path.trim().is_empty())
                 .ok_or_else(|| format!("MCP server '{server_name}' 缺少 socketPath 字段"))?;
-            let url = config
-                .url
-                .ok_or_else(|| format!("MCP server '{server_name}' 缺少 url 字段"))?;
+            let url = http_url(server_name, config.url)?;
             Ok(ResolvedMcpServerConfig {
                 transport_label: "unix_socket_http".to_string(),
                 transport: ResolvedMcpTransport::UnixSocketHttp {
@@ -84,6 +81,18 @@ pub(super) fn resolve_server_config(
             "MCP server '{server_name}' 使用了不支持的 transport: {transport}"
         )),
     }
+}
+
+fn http_url(server_name: &str, value: Option<String>) -> Result<String, String> {
+    let url = value.as_deref().unwrap_or_default().trim();
+    if !reqwest::Url::parse(url)
+        .is_ok_and(|v| matches!(v.scheme(), "http" | "https") && v.has_host())
+    {
+        return Err(format!(
+            "MCP 服务器 {server_name} 需要有效的 HTTP 或 HTTPS 地址"
+        ));
+    }
+    Ok(url.to_owned())
 }
 
 /// 解析服务器 `cwd`：绝对路径原样使用；相对路径仅项目作用域可解析
@@ -141,27 +150,20 @@ pub(super) fn normalize_transport_name(value: &str) -> String {
 }
 
 /// MCP 动态工具 canonical 名前缀：canonical 名形如 `mcp__{server}__{tool}`，
-/// agent 侧（工具面装配、审查豁免）据此前缀识别 MCP 工具，必须与此处同源。
+/// agent 侧装配工具面时据此前缀识别 MCP 工具，必须与此处同源。
 pub(crate) const MCP_TOOL_NAME_PREFIX: &str = "mcp__";
 
-pub(crate) fn resolve_mcp_tool(
-    server_name: &str,
-    tool: Tool,
-    used_names: &mut HashMap<String, usize>,
-) -> ResolvedMcpTool {
+pub(crate) fn tool_prefix(server_name: &str) -> String {
+    format!(
+        "{MCP_TOOL_NAME_PREFIX}{}__",
+        sanitize_tool_name(server_name)
+    )
+}
+
+pub(crate) fn resolve_mcp_tool(server_name: &str, tool: Tool) -> ResolvedMcpTool {
+    // enabled_tools 要求原名。清洗工具名会丢失大小写、标点，并令不同工具共享授权。
     let original_name = tool.name.to_string();
-    let canonical_base = format!(
-        "{MCP_TOOL_NAME_PREFIX}{}__{}",
-        sanitize_tool_name(server_name),
-        sanitize_tool_name(&original_name)
-    );
-    let index = used_names.entry(canonical_base.clone()).or_insert(0);
-    *index += 1;
-    let canonical_name = if *index == 1 {
-        canonical_base
-    } else {
-        format!("{canonical_base}__{index}")
-    };
+    let canonical_name = format!("{}{original_name}", tool_prefix(server_name));
 
     ResolvedMcpTool {
         canonical_name,

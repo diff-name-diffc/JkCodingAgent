@@ -269,8 +269,9 @@ pub(crate) fn ssh_session_id(workspace_id: &str, snapshot_id: &str) -> String {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum UpdateState {
+    // 旧版中断的更新按未完成任务恢复，由 manager 标记为失败。
+    #[serde(alias = "reviewing")]
     Queued,
-    Reviewing,
     Syncing,
     Indexing,
     Publishing,

@@ -36,7 +36,7 @@ export function HomeChatPage() {
     checking: mcpChecking,
     refresh: refreshMcpStatus,
   } = useGlobalMcpStatus(true);
-  // 分类级工具门禁（镜像后端 build_plain_chat_agent 的叠加语义）：
+  // 分类级 MCP 可见性（与 turn_config 的分类工具白名单口径一致）：
   // 会话挂分类 → 用分类配置的 allowedTools；无分类 → 回退设置级
   // settings.chat.allowedTools。仅其中的 mcp__ 名字决定 MCP 可见性。
   const { settings, chatCategoryConfigs } = useAhaSettingsStore();
@@ -67,7 +67,7 @@ export function HomeChatPage() {
   );
   const [showBrowserPanel, setShowBrowserPanel] = useState(false);
   const browserPanel = useDockedBrowserPanel("nezha.chat.browserPanelWidth");
-  // 浏览器面板宽度把手键盘化（UI-23c）：右停靠面板，ArrowLeft 加宽（invert）。
+  // 浏览器面板宽度把手键盘化：右停靠面板，ArrowLeft 加宽（invert）。
   const browserResizerKeyboard = useSplitterKeyboard({
     orientation: "vertical",
     mode: "px",

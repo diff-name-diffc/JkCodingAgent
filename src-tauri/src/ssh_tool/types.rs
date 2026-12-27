@@ -51,9 +51,6 @@ pub struct SshServerConfig {
     pub description: String,
     #[serde(default)]
     pub tags: Vec<String>,
-    /// 执行命令前是否经过安全审查 AI 评估（默认开启）。
-    #[serde(default = "default_review_enabled")]
-    pub review_enabled: bool,
     #[serde(default = "default_timeout_secs")]
     pub default_timeout_secs: u64,
     #[serde(default = "default_max_output_bytes")]
@@ -120,20 +117,6 @@ pub struct SshAuditLog {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SshAuditReview {
-    /// 审查是否通过
-    pub allowed: bool,
-    /// 审查原因（拒绝时为拦截理由，通过时通常为空）
-    #[serde(default)]
-    pub reason: String,
-    /// AI 审查未自动放行、经用户弹窗确认后放行（结构化标记：区别于审查直接
-    /// 通过，按 allowed 统计拦截事件时可据此识别「曾被拦截」的事实）
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub user_approved: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct SshAuditRecord {
     pub created_at: String,
     pub workspace_path: String,
@@ -152,20 +135,13 @@ pub struct SshAuditRecord {
     /// 终止时尾部命中的提示符类别（只读诊断；None 表示没有）。
     #[serde(default)]
     pub prompt_hint: Option<String>,
-    /// 是否以 sudo 提权执行（拦截记录为 false）。
+    /// 是否请求以 sudo 提权执行。
     #[serde(default)]
     pub elevated: bool,
     pub error: Option<String>,
-    /// 命令执行前的安全审查结论；None 表示未审查（未配置审查 AI 或服务器关闭审查）。
-    #[serde(default)]
-    pub review: Option<SshAuditReview>,
 }
 
 fn default_enabled() -> bool {
-    true
-}
-
-fn default_review_enabled() -> bool {
     true
 }
 

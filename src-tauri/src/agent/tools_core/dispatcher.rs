@@ -2,8 +2,10 @@
 //!
 //! 职责：
 //! - 维护按 `ToolGroup` 归类的唯一工具注册表
-//! - 与 `ToolSurfacePolicy` 配合输出按需 `list_tools` / `McpTurnToolFilter`
+//! - 与 `ToolSurfacePolicy` 配合输出按需 `list_tools`
 //! - 所有工具调用必经 `ToolHook` 管线（`before_call` → handler → `on_error` / `after_call`）
+
+mod arguments;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -13,11 +15,10 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::hooks::{
-    AllowlistHook, AuditLogHook, HookDecision, PathSandboxHook, SshSecurityReviewHook,
-    ToolCallContext, ToolHook,
+    AllowlistHook, AuditLogHook, HookDecision, PathSandboxHook, ToolCallContext, ToolHook,
 };
-use super::surface::{McpTurnToolFilter, ToolSurfacePolicy};
-use super::{BusinessToolDeps, BusinessToolSpec, ToolGroup, ToolOutput};
+use super::surface::ToolSurfacePolicy;
+use super::{BusinessToolDeps, BusinessToolSpec, ToolOutput};
 use crate::agent::tool_error::ToolError;
 
 pub type ToolHandlerFuture =
@@ -46,12 +47,11 @@ impl ToolDispatcher {
         }
     }
 
-    /// 构造包含全部业务分组 + 标准 Hook 链（Allowlist / Audit / PathSandbox / SshReview）的默认调度器。
+    /// 构造包含全部业务分组 + 标准 Hook 链（Allowlist / PathSandbox / AuditLog）的默认调度器。
     pub fn with_default_groups(surface: ToolSurfacePolicy) -> Self {
         let mut dispatcher = Self::new(surface.clone());
         dispatcher.register_hook(Arc::new(AllowlistHook::new(surface)));
         dispatcher.register_hook(Arc::new(PathSandboxHook));
-        dispatcher.register_hook(Arc::new(SshSecurityReviewHook));
         dispatcher.register_hook(Arc::new(AuditLogHook));
         super::groups::register_all_groups(&mut dispatcher);
         dispatcher
@@ -62,6 +62,11 @@ impl ToolDispatcher {
         spec: BusinessToolSpec,
         handler: impl Fn(ToolCallContext) -> ToolHandlerFuture + Send + Sync + 'static,
     ) {
+        assert!(
+            !self.tools.contains_key(spec.name),
+            "重复注册业务工具：{}",
+            spec.name
+        );
         self.tools.insert(
             spec.name.to_string(),
             RegisteredTool {
@@ -73,10 +78,6 @@ impl ToolDispatcher {
 
     pub fn register_hook(&mut self, hook: Arc<dyn ToolHook>) {
         self.hooks.push(hook);
-    }
-
-    pub fn surface_policy(&self) -> &ToolSurfacePolicy {
-        &self.surface
     }
 
     /// 全量已注册工具（不受当前 `surface` 过滤影响）。
@@ -96,25 +97,6 @@ impl ToolDispatcher {
             .collect()
     }
 
-    /// 按业务分组列出工具规格。
-    pub fn specs_by_group(&self, group: ToolGroup) -> Vec<BusinessToolSpec> {
-        self.tools
-            .values()
-            .filter(|entry| entry.spec.group == group)
-            .map(|entry| entry.spec.clone())
-            .collect()
-    }
-
-    /// 计算 `SubmitTurn` 所需的 `McpTurnToolFilter`。
-    pub fn mcp_turn_filter(&self) -> McpTurnToolFilter {
-        let catalog: Vec<(ToolGroup, &'static str)> = self
-            .tools
-            .values()
-            .map(|entry| (entry.spec.group, entry.spec.name))
-            .collect();
-        self.surface.to_mcp_filter(&catalog)
-    }
-
     /// 统一调度执行入口：必经 Hook 管线。
     pub async fn dispatch(
         &self,
@@ -129,44 +111,30 @@ impl ToolDispatcher {
 
         let mut ctx = ToolCallContext::new(tool_name.to_string(), entry.spec.group, deps, args);
 
+        if let Err(error) = arguments::check(&entry.spec.input_schema, &ctx.args) {
+            return self.finish(&ctx, Err(error)).await;
+        }
         for hook in &self.hooks {
-            match hook.before_call(&mut ctx).await {
-                HookDecision::Continue => {}
-                HookDecision::MutateArgs(new_args) => {
-                    ctx.args = new_args;
-                }
-                HookDecision::Deny(err) => {
-                    for h in &self.hooks {
-                        h.on_error(&ctx, &err).await;
-                    }
-                    let mut denied = Err(err);
-                    for h in self.hooks.iter().rev() {
-                        h.after_call(&ctx, &mut denied).await;
-                    }
-                    return denied;
-                }
+            if let HookDecision::Deny(error) = hook.before_call(&mut ctx).await {
+                return self.finish(&ctx, Err(error)).await;
             }
         }
+        let result = (entry.handler)(ctx.clone()).await;
+        self.finish(&ctx, result).await
+    }
 
-        let handler = entry.handler.clone();
-        // 注意：handler 消费 ctx；为 after_call/on_error 保留轻量上下文快照。
-        let meta_ctx = ToolCallContext {
-            tool_name: ctx.tool_name.clone(),
-            group: ctx.group,
-            deps: ctx.deps.clone(),
-            args: ctx.args.clone(),
-            started_at: ctx.started_at,
-            ssh_review: ctx.ssh_review.clone(),
-        };
-        let mut result = handler(ctx).await;
-
+    async fn finish(
+        &self,
+        ctx: &ToolCallContext,
+        mut result: Result<ToolOutput, ToolError>,
+    ) -> Result<ToolOutput, ToolError> {
         if let Err(ref error) = result {
             for hook in &self.hooks {
-                hook.on_error(&meta_ctx, error).await;
+                hook.on_error(ctx, error).await;
             }
         }
         for hook in self.hooks.iter().rev() {
-            hook.after_call(&meta_ctx, &mut result).await;
+            hook.after_call(ctx, &mut result).await;
         }
         result
     }

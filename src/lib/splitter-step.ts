@@ -1,5 +1,5 @@
 /**
- * splitter-step.ts — 分隔条键盘步进纯函数（UI-23c）。
+ * splitter-step.ts — 分隔条键盘步进纯函数。
  *
  * 统一 5 条工作区分隔条的方向键语义：
  *   - ratio 型（0..1 占比，如会话↔编辑区 splitter）：小步 0.02、Shift 大步 0.1
@@ -15,10 +15,10 @@
 export type SplitterOrientation = "vertical" | "horizontal";
 export type SplitterMode = "ratio" | "px";
 
-export const SPLITTER_RATIO_STEP = 0.02;
-export const SPLITTER_RATIO_LARGE_STEP = 0.1;
-export const SPLITTER_PX_STEP = 8;
-export const SPLITTER_PX_LARGE_STEP = 48;
+const SPLITTER_RATIO_STEP = 0.02;
+const SPLITTER_RATIO_LARGE_STEP = 0.1;
+const SPLITTER_PX_STEP = 8;
+const SPLITTER_PX_LARGE_STEP = 48;
 
 /**
  * 方向键 → 值增量。正向键（垂直=ArrowRight / 水平=ArrowUp）为 +1，
@@ -36,7 +36,7 @@ export function splitterKeyDelta(
   return null;
 }
 
-export interface NextSplitterValueOptions {
+interface NextSplitterValueOptions {
   current: number;
   /** 值增量方向（splitterKeyDelta 的输出）。 */
   delta: 1 | -1;

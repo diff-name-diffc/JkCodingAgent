@@ -1,5 +1,5 @@
 //! avt 只维护屏幕；此处补齐受限的终端协议应答与粘贴模式跟踪。
-//! 协议依据：https://invisible-island.net/xterm/ctlseqs/ctlseqs.html
+//! 协议依据：<https://invisible-island.net/xterm/ctlseqs/ctlseqs.html>
 
 const CSI_MAX_BYTES: usize = 32;
 const PENDING_MAX_BYTES: usize = 16 * 1024;

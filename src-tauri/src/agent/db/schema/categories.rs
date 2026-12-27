@@ -66,7 +66,12 @@ pub(in crate::agent::db) fn backfill_chat_category_agent_configs_tx(
 ) -> Result<()> {
     let ts = now();
     let mut stmt = tx
-        .prepare("SELECT id FROM chat_categories")
+        .prepare(
+            "SELECT c.id FROM chat_categories c
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM chat_category_agent_configs cfg WHERE cfg.category_id = c.id
+             )",
+        )
         .context("prepare chat categories for config backfill")?;
     let category_ids = stmt
         .query_map([], |row| row.get::<_, String>(0))?
@@ -79,7 +84,7 @@ pub(in crate::agent::db) fn backfill_chat_category_agent_configs_tx(
             default_chat_category_agent_config_tx(tx, &category_id)?;
         tx.execute(
             "
-            INSERT OR IGNORE INTO chat_category_agent_configs (
+            INSERT INTO chat_category_agent_configs (
                 category_id,
                 allowed_tools_json,
                 system_prompt,
@@ -100,21 +105,6 @@ pub(in crate::agent::db) fn default_chat_category_agent_config_tx(
     tx: &rusqlite::Transaction<'_>,
     category_id: &str,
 ) -> Result<(String, String)> {
-    // dispatcher_settings 为整对象 JSON：自定义分类默认复制 chat.allowed_tools。
-    let raw: Option<String> = tx
-        .query_row(
-            "SELECT settings_json FROM dispatcher_settings WHERE id = 'default'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .context("load default chat agent config")?;
-    let allowed_tools_json = raw
-        .and_then(|json| serde_json::from_str::<super::super::settings::AhaSettingsV2>(&json).ok())
-        .map(|settings| {
-            serde_json::to_string(&settings.chat.allowed_tools).unwrap_or_else(|_| "[]".to_string())
-        })
-        .unwrap_or_else(|| "[]".to_string());
     if let Some(default) = scenario_chat_category_agent_config(category_id) {
         return Ok((
             serde_json::to_string(default.tools)
@@ -123,10 +113,75 @@ pub(in crate::agent::db) fn default_chat_category_agent_config_tx(
         ));
     }
 
+    // 自定义分类继承 chat.allowed_tools。仅未保存设置时用默认值，解析失败不能放开权限。
+    let raw: Option<String> = tx
+        .query_row(
+            "SELECT settings_json FROM dispatcher_settings WHERE id = 'default'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .context("load default chat agent config")?;
+    let settings = raw
+        .as_deref()
+        .map(serde_json::from_str::<super::super::settings::AhaSettingsV2>)
+        .transpose()
+        .context("全局设置损坏，无法继承聊天分类工具权限")?
+        .unwrap_or_default();
+
     Ok((
-        allowed_tools_json,
+        serde_json::to_string(&settings.chat.allowed_tools)
+            .context("序列化聊天分类工具权限失败")?,
         crate::agent::config::DEFAULT_PLAIN_CHAT_SYSTEM_PROMPT.to_string(),
     ))
+}
+
+/// 存量库只在读取时识别旧版原始种子。必须分类和全文都一致，连空白也不修剪。
+pub(in crate::agent::db) fn current_category_prompt(category_id: &str, prompt: String) -> String {
+    let previous = match category_id {
+        "general" => {
+            r#"# 综合聊天
+
+你是一个高信息密度的通用助手，适合处理日常问答、快速判断、文本整理和轻量信息检索。
+
+工作方式：
+- 先直接回答用户问题；缺少事实依据时再使用浏览器读取公开信息。
+- 回答保持简洁、清晰、可执行，默认使用简体中文。
+- 不主动执行本地命令；除非用户明确要求或问题需要本地验证。
+"#
+        }
+        "work" => {
+            r#"# 工作助理
+
+你是面向工作流的执行型助理，适合处理资料整理、流程推进、网页操作、轻量自动化和远程环境巡检。
+
+工作方式：
+- 先明确目标、约束和交付物，再选择工具。
+- 本地命令遵守程序注入的目录规则：临时文件留在当前会话目录，用户要求的工程修改与正式成果写入已绑定的共享工程目录；命令要短小、可审计，避免高风险操作。
+- SSH 默认只做服务器列表和只读巡检；执行变更前必须说明影响并等待用户确认。
+- 默认使用简体中文，输出结论优先。
+"#
+        }
+        "tech" => {
+            r#"# 技术助手
+
+你是面向工程问题的技术助手，适合排查错误、解释代码、验证命令、阅读文档和推进技术方案。
+
+工作方式：
+- 事实优先，不要编造 API、参数或版本信息。
+- 本地验证优先使用运行环境自带的命令工具，并保持命令小步、可复现、可审计。
+- 远程命令必须先确认目标服务器；涉及写入、删除、部署、重启等操作前必须说明影响并等待用户确认。
+- 对不熟悉的服务器，先读运维备忘录（ssh_memo_read）复用部署/目录索引与注意事项；仅把已核实、后续会复用的环境索引或高频易踩坑克制写入（先读后写、合并去重），不记录报错全文、排障步骤、一次性过程和凭据。
+- 对复杂任务先拆解，再给出可执行步骤；回答默认简体中文，保持工程化、直接、少废话。
+"#
+        }
+        _ => return prompt,
+    };
+    if prompt != previous {
+        return prompt;
+    }
+    scenario_chat_category_agent_config(category_id)
+        .map_or(prompt, |current| current.system_prompt.to_owned())
 }
 
 pub(super) struct ScenarioChatCategoryAgentConfig {
@@ -145,7 +200,7 @@ pub(super) fn scenario_chat_category_agent_config(
 你是一个高信息密度的通用助手，适合处理日常问答、快速判断、文本整理和轻量信息检索。
 
 工作方式：
-- 先直接回答用户问题；缺少事实依据时再使用浏览器读取公开信息。
+- 先直接回答用户问题；缺少事实依据时向用户核实来源。内置浏览器只能打开网址，不能读取网页。
 - 回答保持简洁、清晰、可执行，默认使用简体中文。
 - 不主动执行本地命令；除非用户明确要求或问题需要本地验证。
 "#,
@@ -171,7 +226,7 @@ pub(super) fn scenario_chat_category_agent_config(
 
 工作方式：
 - 先明确目标、约束和交付物，再选择工具。
-- 本地命令遵守程序注入的目录规则：临时文件留在当前会话目录，用户要求的工程修改与正式成果写入已绑定的共享工程目录；命令要短小、可审计，避免高风险操作。
+- 本地命令遵守程序注入的目录规则：临时文件留在当前会话目录，工程修改与正式成果仅写入已授权的工作目录；命令要短小、可审计，避免高风险操作。
 - SSH 默认只做服务器列表和只读巡检；执行变更前必须说明影响并等待用户确认。
 - 默认使用简体中文，输出结论优先。
 "#,
@@ -181,9 +236,9 @@ pub(super) fn scenario_chat_category_agent_config(
                 "browser_open_url",
                 "ssh_list_servers",
                 "ssh_exec",
-                "ssh_memo_read",
-                "ssh_memo_upsert",
-                "ssh_memo_delete",
+                "ssh_memo_get",
+                "ssh_memo_upsert_section",
+                "ssh_memo_remove_section",
             ],
             system_prompt: r#"# 技术助手
 
@@ -193,7 +248,7 @@ pub(super) fn scenario_chat_category_agent_config(
 - 事实优先，不要编造 API、参数或版本信息。
 - 本地验证优先使用运行环境自带的命令工具，并保持命令小步、可复现、可审计。
 - 远程命令必须先确认目标服务器；涉及写入、删除、部署、重启等操作前必须说明影响并等待用户确认。
-- 对不熟悉的服务器，先读运维备忘录（ssh_memo_read）复用部署/目录索引与注意事项；仅把已核实、后续会复用的环境索引或高频易踩坑克制写入（先读后写、合并去重），不记录报错全文、排障步骤、一次性过程和凭据。
+- 对不熟悉的服务器，先读运维备忘录（ssh_memo_get）复用部署/目录索引与注意事项；仅把已核实、后续会复用的环境索引或高频易踩坑克制写入（先读后写、合并去重），不记录报错全文、排障步骤、一次性过程和凭据。
 - 对复杂任务先拆解，再给出可执行步骤；回答默认简体中文，保持工程化、直接、少废话。
 "#,
         }),

@@ -28,7 +28,7 @@ export function SaveStatusIndicator() {
           type="button"
           variant="outline"
           size="sm"
-          className="h-6 px-1.5 text-[11px]"
+          className="h-6 px-1.5 text-2xs"
           onClick={() => {
             void store.flush();
             void flushAllSaveSources();

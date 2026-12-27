@@ -45,8 +45,7 @@ describe("resolveWorkspaceBudget 不变式", () => {
             expect(b.mainWidth).toBeGreaterThanOrEqual(0);
             expect(b.chatWidth).toBeGreaterThanOrEqual(0);
             expect(b.editorWidth).toBeGreaterThanOrEqual(0);
-            // 水平闭合：rail + nav + main + toolbar = viewport
-            expect(b.railWidth + b.navWidth + b.mainWidth + b.toolbarWidth).toBe(w);
+            expect(b.railWidth + b.navWidth + b.collapsedNavWidth + b.mainWidth).toBe(w);
             // 双栏时 chat + splitter + editor = main
             if (b.dualPane) {
               expect(b.chatWidth + b.splitterWidth + b.editorWidth).toBe(b.mainWidth);
@@ -81,14 +80,20 @@ describe("resolveWorkspaceBudget 降级树", () => {
   it("760px：导航临时收起，主区独占且不产生负宽", () => {
     const b = resolveWorkspaceBudget(base({ viewportWidth: 760 }));
     expect(b.navWidth).toBe(0);
-    expect(b.mainWidth).toBe(760 - DEFAULT_CHROME.railWidth - DEFAULT_CHROME.toolbarWidth);
+    expect(b.mainWidth).toBe(760 - DEFAULT_CHROME.railWidth - DEFAULT_CHROME.collapsedNavWidth);
     expect(b.degradations.map((d) => d.kind)).toEqual(["nav-collapsed"]);
   });
 
   it("620px：导航临时关闭，主区独占且不产生负宽", () => {
     const b = resolveWorkspaceBudget(base({ viewportWidth: 620 }));
     expect(b.navWidth).toBe(0);
-    expect(b.mainWidth).toBe(620 - DEFAULT_CHROME.railWidth - DEFAULT_CHROME.toolbarWidth);
+    expect(b.mainWidth).toBe(620 - DEFAULT_CHROME.railWidth - DEFAULT_CHROME.collapsedNavWidth);
+  });
+
+  it("收起导航后先扣除展开按钮栏，再判断是否能分屏", () => {
+    const options = base({ navOpen: false, dualPaneRequested: true });
+    expect(resolveWorkspaceBudget({ ...options, viewportWidth: 1099 }).dualPane).toBe(false);
+    expect(resolveWorkspaceBudget({ ...options, viewportWidth: 1100 }).dualPane).toBe(true);
   });
 
   it("矮窗口：终端高度被压缩以保住主区 320px 下限", () => {
@@ -107,7 +112,7 @@ describe("resolveWorkspaceBudget 降级树", () => {
         navWidthPref: 248,
         dualPaneRequested: true,
         editorRatioPref: 0.5,
-        chrome: { railWidth: 52, toolbarWidth: 0 },
+        chrome: { railWidth: 52 },
       }),
     );
     // 52 + 248 + main(1300) = 1600；双栏内 460≤chat/editor 且和为 1292
@@ -117,7 +122,7 @@ describe("resolveWorkspaceBudget 降级树", () => {
   });
 });
 
-describe("splitDualPaneWidths（UI-24a-4 拖拽瞬时宽度）", () => {
+describe("splitDualPaneWidths（拖拽瞬时宽度）", () => {
   it("中间占比：按 inner 分配，和不变", () => {
     const result = splitDualPaneWidths(700, 700, 0.5);
     expect(result.editorWidth).toBe(700);
@@ -159,9 +164,9 @@ describe("splitDualPaneWidths（UI-24a-4 拖拽瞬时宽度）", () => {
   });
 });
 
-describe("terminalDragBounds（UI-24 遗留⑥ 拖拽钳制边界）", () => {
+describe("terminalDragBounds（拖拽钳制边界）", () => {
   it("充足视口：上限收束到 terminalMaxHeight，下限 terminalMinHeight", () => {
-    // 1600 - 38 - 320 = 1242 ≥ 600 → max 由 terminalMaxHeight 决定
+    // 高窗口由 terminalMaxHeight 决定
     expect(terminalDragBounds(1600)).toEqual({
       min: 100,
       max: 600,
@@ -169,8 +174,8 @@ describe("terminalDragBounds（UI-24 遗留⑥ 拖拽钳制边界）", () => {
   });
 
   it("矮视口：上限被 minMainHeight 压到视口可用高，仍不低于下限", () => {
-    // 900 - 38(titlebar) - 320(minMain) = 542 → max = 542
-    expect(terminalDragBounds(900, DEFAULT_CHROME).max).toBe(542);
+    expect(terminalDragBounds(900, DEFAULT_CHROME).max).toBe(544);
+    expect(terminalDragBounds(900, { titlebarHeight: 48 }).max).toBe(532);
   });
 
   it("与 resolveWorkspaceBudget 垂直钳制同口径（无跳变）", () => {

@@ -3,11 +3,10 @@ import type { KernelTurnItem, KernelUserInputRequested } from "../types/kernel";
 import {
   createKernelChatState,
   type AgentBlock,
-  type KernelBlock,
   type ToolBlock,
   type UserInputBlock,
 } from "./chat-types";
-import { findAutoApproveOption, loadKernelTurnItems, reconcilePendingUserInput } from "./chat-load";
+import { loadKernelTurnItems, prependEarlierHistory, reconcilePendingUserInput } from "./chat-load";
 
 function item(id: string, turnId: string, partial: Partial<KernelTurnItem>): KernelTurnItem {
   return { id, turnId, timestamp: null, ...partial };
@@ -37,7 +36,7 @@ describe("loadKernelTurnItems（GetThread 历史回放）", () => {
     state.blocks = [
       {
         id: "tool:cmd-1",
-        turnId: "t1",
+        turnId: "t2",
         type: "tool",
         callId: "cmd-1",
         name: "shell",
@@ -140,7 +139,7 @@ describe("loadKernelTurnItems（GetThread 历史回放）", () => {
 
     const cmdFail = next.blocks[5] as ToolBlock;
     expect(cmdFail.status).toBe("error");
-    // 同 callId 的流式缓存参数优先于回放默认构造
+    // 同回合、同归属、同 callId 的流式缓存参数优先于回放默认构造
     expect(cmdFail.arguments).toBe('{"command":"echo cached"}');
 
     const fc = next.blocks[6] as ToolBlock;
@@ -150,7 +149,7 @@ describe("loadKernelTurnItems（GetThread 历史回放）", () => {
 
   it("回放 userInput 保留缓存的本地请求时间戳", () => {
     const state = createKernelChatState("th-1");
-    state.blocks = [userInputBlock("ui-1", "pending", 42_000)];
+    state.blocks = [{ ...userInputBlock("ui-1", "pending", 42_000), turnId: "t9" }];
     const turns = [
       item("i-ui", "t9", {
         userInput: {
@@ -184,6 +183,29 @@ describe("reconcilePendingUserInput", () => {
     kind: "approval",
   };
 
+  it("前插的历史审批不会与当前同名审批混淆或复活，保留丢帧标记", () => {
+    const active = userInputBlock("ui-1", "pending");
+    const current = {
+      ...createKernelChatState("th"),
+      blocks: [active],
+      turnId: active.turnId,
+      needsReload: true,
+      running: true,
+    };
+    const next = prependEarlierHistory(current, {
+      nextPageToken: null,
+      turns: [
+        item("old", "older", {
+          userInput: { ...pending, status: "pending", answer: null, selectedOptionId: null },
+        }),
+      ],
+    });
+    expect(next.blocks).toMatchObject([{ status: "cancelled" }, { status: "pending" }]);
+    expect(next.blocks[1]).toBe(active);
+    expect(next.blocks[0].id).not.toBe(active.id);
+    expect(next.needsReload).toBe(true);
+  });
+
   it("服务端无待处理时清除本地陈旧 pending，无变化时返回原引用", () => {
     const clean = createKernelChatState("th-1");
     expect(reconcilePendingUserInput(clean, null)).toBe(clean);
@@ -194,19 +216,21 @@ describe("reconcilePendingUserInput", () => {
     expect(stale.status).toBe("cancelled");
   });
 
-  it("匹配 callId 时原位更新并重置为 pending，未匹配时追加新卡片", () => {
+  it("同回合的 pending 使用查询时的剩余时间，未匹配时追加新卡片", () => {
     const base = createKernelChatState("th-1");
     const withExisting: typeof base = {
       ...base,
-      turnId: "t-7",
-      blocks: [userInputBlock("ui-1", "cancelled", 999)],
+      turnId: "t0",
+      blocks: [userInputBlock("ui-1", "pending", 999)],
     };
+    const now = Date.now();
     const updated = reconcilePendingUserInput(withExisting, pending);
     expect(updated.blocks).toHaveLength(1);
     const block = updated.blocks[0] as UserInputBlock;
     expect(block.status).toBe("pending");
     expect(block.question).toBe("新权限问题");
-    expect(block.requestedAtMs).toBe(999);
+    expect(block.requestedAtMs).toBeGreaterThanOrEqual(now);
+    expect(block.timeoutMs).toBe(30_000);
 
     const appended = reconcilePendingUserInput({ ...base, turnId: null }, pending);
     expect(appended.blocks).toHaveLength(1);
@@ -217,49 +241,17 @@ describe("reconcilePendingUserInput", () => {
       status: "pending",
     });
   });
-});
 
-describe("findAutoApproveOption（审批自动放行安全闸门）", () => {
-  const opt = (id: string, label: string, recommended = false) => ({
-    id,
-    label,
-    description: null,
-    recommended,
-  });
-
-  it("绝不选择 recommended 的拒绝项 option_1，优先明确的放行标签", () => {
-    const block: KernelBlock = {
-      ...userInputBlock("ui-a", "pending"),
-      kind: "approval",
-      options: [
-        opt("option_1", "拒绝执行（推荐）", true),
-        opt("option_2", "允许执行本次命令", false),
-      ],
-    };
-    expect(findAutoApproveOption(block)).toEqual({
-      id: "option_2",
-      label: "允许执行本次命令",
-    });
-  });
-
-  it("标签不含放行词时回退 option_2（非拒绝），否则 fail-closed 返回 null", () => {
-    const byId: KernelBlock = {
-      ...userInputBlock("ui-b", "pending"),
-      options: [opt("option_1", "拒绝", true), opt("option_2", "继续", false)],
-    };
-    expect(findAutoApproveOption(byId)?.id).toBe("option_2");
-
-    const allReject: KernelBlock = {
-      ...userInputBlock("ui-c", "pending"),
-      options: [opt("option_1", "拒绝执行", true), opt("option_2", "拒绝并终止", false)],
-    };
-    expect(findAutoApproveOption(allReject)).toBeNull();
-  });
-
-  it("非 approval 或非 pending 卡片一律返回 null", () => {
-    expect(findAutoApproveOption(userInputBlock("ui-d", "answered"))).toBeNull();
-    expect(
-      findAutoApproveOption({ ...userInputBlock("ui-e", "pending"), kind: "clarification" }),
-    ).toBeNull();
+  it("新请求不会覆盖历史同名审批，服务端未列出的陈旧 pending 一并清理", () => {
+    const base = createKernelChatState("th-1");
+    base.turnId = "t-7";
+    base.blocks = [userInputBlock("ui-1", "answered"), userInputBlock("stale", "pending")];
+    const next = reconcilePendingUserInput(base, pending);
+    expect(next.blocks).toMatchObject([
+      { turnId: "t0", status: "answered" },
+      { turnId: "t0", status: "cancelled" },
+      { turnId: "t-7", status: "pending" },
+    ]);
+    expect(new Set(next.blocks.map((b) => b.id)).size).toBe(3);
   });
 });

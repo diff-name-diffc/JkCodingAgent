@@ -1,6 +1,5 @@
 //! registry 纯函数单测：配置合并、新鲜度、解析、状态聚合与工具名规范化。
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -93,6 +92,7 @@ fn resolve_cwd_requires_absolute_paths_in_global_scope() {
 #[test]
 fn resolve_server_config_rejects_invalid_shapes() {
     let base = Path::new("/tmp/project");
+    assert!(resolve_server_config(None, "empty", server("  ")).is_err());
     let missing_command = McpServerConfig::default();
     assert!(resolve_server_config(Some(base), "a", missing_command).is_err());
 
@@ -110,6 +110,25 @@ fn resolve_server_config_rejects_invalid_shapes() {
         ..Default::default()
     };
     assert!(resolve_server_config(Some(base), "a", unknown_transport).is_err());
+}
+
+#[test]
+fn http_transport_rejects_invalid_url_and_duplicate_headers_without_exposing_values() {
+    let mut config = McpServerConfig {
+        url: Some("file:///private/secret".into()),
+        ..Default::default()
+    };
+    let error = resolve_server_config(None, "docs", config.clone()).unwrap_err();
+    assert!(error.contains("HTTP") && !error.contains("secret"));
+    config.url = Some("https://example.test/mcp".into());
+    config
+        .headers
+        .insert("Authorization".into(), "secret".into());
+    config
+        .headers
+        .insert("authorization".into(), "another".into());
+    let error = resolve_server_config(None, "docs", config).unwrap_err();
+    assert!(error.contains("重复") && !error.contains("secret"));
 }
 
 #[test]
@@ -165,7 +184,7 @@ fn aggregate_statuses_count_enabled_and_healthy() {
 }
 
 #[test]
-fn tool_names_are_sanitized_and_deduplicated() {
+fn only_server_prefix_is_normalized() {
     assert_eq!(sanitize_tool_name("My-Server.1"), "my_server_1");
     assert_eq!(sanitize_tool_name("___"), "tool");
 
@@ -176,9 +195,8 @@ fn tool_names_are_sanitized_and_deduplicated() {
         }))
         .unwrap()
     };
-    let mut used = HashMap::new();
-    let first = resolve_mcp_tool("srv", tool("read"), &mut used);
-    let second = resolve_mcp_tool("srv", tool("read"), &mut used);
+    let first = resolve_mcp_tool("srv", tool("read"));
+    let second = resolve_mcp_tool("Srv", tool("Read-File.v2"));
     assert_eq!(first.canonical_name, "mcp__srv__read");
-    assert_eq!(second.canonical_name, "mcp__srv__read__2");
+    assert_eq!(second.canonical_name, "mcp__srv__Read-File.v2");
 }

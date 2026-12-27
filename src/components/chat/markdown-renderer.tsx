@@ -20,7 +20,7 @@ import { normalizeMarkdownMath } from "../../lib/normalize-math";
 import { toast } from "../Toast";
 import { MarkdownImage } from "../markdown/MarkdownImage";
 import { MarkdownLink } from "../markdown/MarkdownLink";
-import { chatSafeSchema, chatUrlTransform } from "../markdown/sanitize-schema";
+import { markdownSafeSchema, markdownUrlTransform } from "../markdown/sanitize-schema";
 import { useDeferredContent } from "../markdown/use-deferred-content";
 import { StatusPill } from "../detail/StatusPill";
 import { useKatexCopy } from "./katex-copy";
@@ -56,10 +56,8 @@ function hasCodeFence(content: string): boolean {
 }
 
 /**
- * Positional index of every fenced code block in the message, keyed by code
- * hash (first occurrence wins — identical blocks share a run record). The
- * index must stay compatible with the python_runs table PK
- * (workspace_id, message_id, code_block_index).
+ * 消息内每个围栏代码块的序号索引：按代码哈希取首次出现序号（相同代码块共享
+ * 运行记录），序号对应 python_code_runs 表主键中的 code_block_index。
  */
 function indexCodeBlocks(content: string): Map<string, number> {
   const indexByHash = new Map<string, number>();
@@ -178,22 +176,22 @@ function PythonCodeRenderer({ code, isIncomplete, language }: CustomRendererProp
         {showRunButton && (
           <button
             type="button"
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium focus-visible:outline-2 focus-visible:outline-ring"
+            className="inline-flex h-control-xs items-center gap-1 rounded-xs px-2 text-2xs font-medium focus-visible:outline-2 focus-visible:outline-ring"
             onClick={() => onRunPython?.({ messageId: messageId!, codeBlockIndex, code, codeHash })}
             title="运行 Python 代码"
           >
-            <Play size={13} />
+            <Play className="size-icon-sm" />
             运行
           </button>
         )}
         {isRunning && (
           <button
             type="button"
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium opacity-70"
+            className="inline-flex h-control-xs items-center gap-1 rounded-xs px-2 text-2xs font-medium opacity-70"
             disabled
             title="正在执行…"
           >
-            <Play size={13} />
+            <Play className="size-icon-sm" />
             运行中…
           </button>
         )}
@@ -209,8 +207,7 @@ function PythonCodeRenderer({ code, isIncomplete, language }: CustomRendererProp
   );
 }
 
-// 模块级常量 so the memoized <Streamdown> never receives fresh
-// prop identities on re-render.
+// 模块级常量：避免 memo 化的 <Streamdown> 在重渲染时收到新引用。
 // 高亮走自研插件（shiki-code-plugin.ts）：shiki core 单实例 + 13 语言按需
 // 加载，双主题一次输出，streamdown 经 `dark:` 变体随 <html>.dark 纯 CSS 切换。
 const codePlugin = createChatCodePlugin();
@@ -226,20 +223,16 @@ const streamdownPlugins = {
   renderers: [{ language: ["python", "py"], component: PythonCodeRenderer }],
 };
 // streamdown 的 rehypePlugins prop 会整体替换默认插件链（raw → sanitize →
-// harden）。自定义链必须自带 rehypeRaw（缺失时 streamdown 会把 raw HTML
-// 降级为纯文本），sanitize 使用共享的 chatSafeSchema（含 chat-image:// 白名单）
-// ——默认 schema 的 src 白名单只有 http/https，会静默剥掉 chat-image:// 的
-// <img src>（Agent 生成图因此在聊天气泡里渲染不出来）。不引入 rehype-harden：
-// streamdown 默认 harden 配置为全放行（allowedProtocols:["*"] 等效空操作），
-// sanitize 才是真正的闸门。
-// ⚠️ 升级 streamdown 时必须复核其默认插件组成（raw/sanitize/harden 顺序与
-// schema 默认值），确认此假设仍然成立。
+// harden）。自定义链自带 rehypeRaw（缺失时 raw HTML 会被降级为纯文本），并用
+// markdownSafeSchema 替代默认 schema 以放行 chat-image:// 等内部图片协议；
+// 不引入默认全放行的 rehype-harden，由 sanitize 承担 URL/标签白名单闸门。
+// 升级 streamdown 时需复核其默认插件组成与 schema 假设。
 type StreamdownRehypePlugins = NonNullable<
   React.ComponentProps<typeof Streamdown>["rehypePlugins"]
 >;
 const streamdownRehypePlugins = [
   rehypeRaw,
-  [rehypeSanitize, chatSafeSchema],
+  [rehypeSanitize, markdownSafeSchema],
 ] as unknown as StreamdownRehypePlugins;
 const streamdownComponents: Components = {
   img: ({ src, alt }) => <MarkdownImage src={src} alt={alt} />,
@@ -254,7 +247,7 @@ const streamdownControls = {
 } as const;
 const streamdownLinkSafety = { enabled: false } as const;
 const DOCUMENT_PROSE_CLASS =
-  "text-[15px] leading-[1.8] [&_h1]:text-[1.75em] [&_h2]:text-[1.4em] [&_h3]:text-[1.2em]";
+  "text-md leading-content [&_h1]:text-2xl [&_h2]:text-xl [&_h3]:text-lg";
 const shikiTheme = [NEUTRAL_LIGHT_THEME, NEUTRAL_DARK_THEME] as [
   typeof NEUTRAL_LIGHT_THEME,
   typeof NEUTRAL_DARK_THEME,
@@ -296,7 +289,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       <div
         className={cn(
           "ai-streamdown text-foreground",
-          variant === "document" ? DOCUMENT_PROSE_CLASS : "text-[15px] leading-7",
+          variant === "document" ? DOCUMENT_PROSE_CLASS : "text-md leading-7",
           className,
         )}
       >
@@ -309,7 +302,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
     <div
       className={cn(
         "ai-streamdown text-foreground",
-        variant === "document" ? DOCUMENT_PROSE_CLASS : "text-[15px] leading-7",
+        variant === "document" ? DOCUMENT_PROSE_CLASS : "text-md leading-7",
         className,
       )}
       {...katexCopyProps}
@@ -325,7 +318,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           shikiTheme={shikiTheme}
           controls={streamdownControls}
           linkSafety={streamdownLinkSafety}
-          urlTransform={chatUrlTransform}
+          urlTransform={markdownUrlTransform}
         >
           {normalizedContent}
         </Streamdown>

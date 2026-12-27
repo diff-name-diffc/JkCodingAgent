@@ -1,7 +1,7 @@
 /**
  * 内核会话视图块模型（草稿块协议）。
  *
- * 参照 `rust-intro/docs/grpc-multi-client.md` §5.1 与参考工作台 `ui/src/chat.js`：
+ * 内核草稿块协议要点：
  * - `agentMessageDelta` 以 `(owner, itemId)` 建立草稿槽位（streaming=true，Markdown 流式渲染 + 光标）；
  * - 终态 `agentMessage`（rollout 落盘之后才广播）认领草稿并升级为 Markdown；
  * - 同一回合内按模型步聚合：`think → 工具活动 → 草稿正文`（think 与工具默认折叠）；
@@ -55,13 +55,42 @@ export interface ReasoningBlock extends BlockBase {
   summary: string[];
 }
 
-export type ToolStatus = "running" | "success" | "error";
+export type ToolStatus = "running" | "interactive" | "success" | "error" | "cancelled" | "unknown";
+
+/** 直播与回放共用内核状态口径。旧记录无结果字段，不能从输出推断执行成功。 */
+export function toolResultStatus(status: unknown, success: unknown): ToolStatus {
+  switch (status) {
+    case "cancelled":
+      return "cancelled";
+    case "unrecorded":
+      return "unknown";
+    case "failure":
+    case "failed":
+    case "error":
+    case "denied":
+    case "aborted":
+    case "rejected":
+    case "timeout":
+      return "error";
+  }
+  if (success === false) return "error";
+  return success === true || status === "success" || status === "completed" ? "success" : "unknown";
+}
+
+/** 网关可能在不同回合或子智能体内复用 callId。 */
+export function toolBlockId(
+  turnId: string,
+  subagentId: string | null | undefined,
+  callId: string,
+): string {
+  return `tool:${JSON.stringify([turnId, subagentId || null, callId])}`;
+}
 
 export interface ToolBlock extends BlockBase {
   type: "tool";
   callId: string;
   name: string;
-  /** 工具参数原文（JSON 字符串，流式增量累积）。 */
+  /** 工具参数原文（JSON 字符串，取自 toolCallBegin）。 */
   arguments: string;
   output: string | null;
   status: ToolStatus;
@@ -83,6 +112,7 @@ export interface SubagentBlock extends BlockBase {
   modelCalls: number | null;
   modelRequestAttempts: number | null;
   totalTokens: number | null;
+  usageIncomplete?: boolean;
   error: string | null;
 }
 
@@ -119,6 +149,7 @@ export interface TurnSummaryBlock extends BlockBase {
   type: "turnSummary";
   status: string;
   failedToolCalls: number;
+  message?: string | null;
 }
 
 export type KernelBlock =
@@ -146,7 +177,7 @@ export interface KernelChatState {
   running: boolean;
   /** 每打开一条事件流自增；草稿认领以 streamId 为界，不跨流串台。 */
   streamId: number;
-  /** 当前流已应用的事件序号集合（防止同一流内重放/重复推送）。 */
+  /** 当前流已应用的最大事件序号（防止同一流内重放/重复推送）。 */
   lastSequence: number;
   /** 当前流是否真正收到过事件（用于区分空闲线程的 WatchThread 空流）。 */
   streamHadEvents: boolean;
@@ -157,10 +188,17 @@ export interface KernelChatState {
   pendingSteers: KernelThreadInput[];
   activeContextTokens: number | null;
   totalTokens: number | null;
+  usageIncomplete: boolean;
   lastRun: KernelRunUsage | null;
-  /** 事件缓冲溢出（eventsDropped）：需要经 GetThread 重新对账。 */
+  /** 事件缓冲溢出（eventsDropped）：需要经 GetThreadPage 重新对账。 */
   needsReload: boolean;
   loaded: boolean;
+  /** 当前已展开范围最早一页的游标，新增回合不会改变其边界。 */
+  nextPageToken: string | null;
+  /** 按最新页判断历史是否需要分页，翻至第一页也不复位。 */
+  hasPagedHistory: boolean;
+  loadingHistory: boolean;
+  historyError: string | null;
   localSeq: number;
 }
 
@@ -178,11 +216,20 @@ export function createKernelChatState(threadId: string): KernelChatState {
     pendingSteers: [],
     activeContextTokens: null,
     totalTokens: null,
+    usageIncomplete: false,
     lastRun: null,
     needsReload: false,
     loaded: false,
+    nextPageToken: null,
+    hasPagedHistory: false,
+    loadingHistory: false,
+    historyError: null,
     localSeq: 0,
   };
+}
+
+export function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 export function str(value: unknown): string {
@@ -204,9 +251,26 @@ export function ownerOf(subagentId: string | undefined): string {
 /** 块在视图列表中的唯一 id：基础键冲突（跨回合复用 itemId）时追加序号。 */
 export function uniqueBlockId(state: KernelChatState, base: string): string {
   if (!state.blocks.some((block) => block.id === base)) return base;
-  return `${base}~${state.localSeq + 1}`;
+  const used = new Set(state.blocks.map((block) => block.id));
+  let suffix = state.localSeq + 1;
+  while (used.has(`${base}~${suffix}`)) suffix++;
+  return `${base}~${suffix}`;
 }
 
 export function userInputBlockPending(block: KernelBlock): block is UserInputBlock {
   return block.type === "userInput" && block.status === "pending";
+}
+
+export function bump(state: KernelChatState): KernelChatState {
+  return { ...state, localSeq: state.localSeq + 1 };
+}
+
+export function replaceAt(blocks: KernelBlock[], index: number, block: KernelBlock): KernelBlock[] {
+  const next = blocks.slice();
+  next[index] = block;
+  return next;
+}
+
+export function turnIdOf(state: KernelChatState): string {
+  return state.turnId ?? "";
 }

@@ -138,12 +138,12 @@ export function ModelEntryCard({
         !enabled && "bg-muted/25",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 @max-3xs:px-2">
+        <div className="flex min-w-32 grow basis-48 items-center gap-2">
           {editingAlias ? (
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <ProviderIcon url={entry.url} name={alias} size={22} />
+              <ProviderIcon url={entry.url} name={alias} />
               <Input
                 ref={aliasInputRef}
                 aria-label="模型显示名称"
@@ -167,7 +167,7 @@ export function ModelEntryCard({
           ) : (
             <button
               type="button"
-              className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className="flex min-w-0 flex-1 items-center gap-2.5 pointer-coarse:min-h-control-touch rounded-md py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               onClick={onToggleExpand}
               aria-expanded={expanded}
             >
@@ -178,7 +178,7 @@ export function ModelEntryCard({
                 )}
                 aria-hidden="true"
               />
-              <ProviderIcon url={entry.url} name={alias} size={22} />
+              <ProviderIcon url={entry.url} name={alias} />
               <span
                 className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground"
                 title={alias}
@@ -187,6 +187,9 @@ export function ModelEntryCard({
               </span>
             </button>
           )}
+        </div>
+
+        <div className="ms-auto flex flex-wrap items-center justify-end gap-2 @max-3xs:gap-1">
           {!editingAlias && (
             <Button
               type="button"
@@ -204,10 +207,7 @@ export function ModelEntryCard({
             </Button>
           )}
           <StatusBadge status={testStatus} />
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          {!enabled && <span className="text-[11px] text-muted-foreground">已停用</span>}
+          {!enabled && <span className="text-2xs text-muted-foreground">已停用</span>}
           <Tooltip>
             <TooltipTrigger asChild>
               <Switch
@@ -235,7 +235,7 @@ export function ModelEntryCard({
       </div>
 
       {usageTitles.length > 0 && (
-        <div className="border-t border-border-subtle bg-muted/25 px-3.5 py-1.5 text-[11px] text-foreground-secondary">
+        <div className="border-t border-border-subtle bg-muted/25 px-3.5 py-1.5 text-2xs text-foreground-secondary">
           已用于：{usageTitles.join("、")}
         </div>
       )}
@@ -276,7 +276,7 @@ export function ModelEntryCard({
           </div>
 
           {def.hasCapacityFields && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 @md:grid-cols-2">
               <div className="space-y-2">
                 <FieldLabel
                   label="输出预算（maxTokens）"

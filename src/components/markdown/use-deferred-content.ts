@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
-/** 流式段 markdown 解析节流窗口（聊天 streamdown 与遗留管线共用）。 */
-export const STREAM_THROTTLE_MS = 150;
+/** 流式段 Markdown 解析节流窗口（ms）。 */
+const STREAM_THROTTLE_MS = 150;
 
 /** 超过该长度的内容首帧先渲染纯文本占位，rAF 后再切换到完整 markdown。 */
-export const LARGE_TEXT_DEFER_THRESHOLD = 10_000;
+const LARGE_TEXT_DEFER_THRESHOLD = 10_000;
 
 /** 首帧是否降级为纯文本占位。只在挂载时求值一次（ready 后不再回退）。 */
 export function shouldDeferLargeRender(contentLength: number): boolean {
@@ -23,7 +23,7 @@ export function throttleSchedule(
   return elapsedMs >= throttleMs ? "immediate" : throttleMs - elapsedMs;
 }
 
-export interface DeferredContent {
+interface DeferredContent {
   /** 实际参与归一化/解析的内容（流式期间为节流后的快照）。 */
   effectiveContent: string;
   /** true 时应渲染纯文本占位而非完整 markdown（仅首次挂载大文本时出现）。 */
@@ -31,8 +31,7 @@ export interface DeferredContent {
 }
 
 /**
- * 聊天 markdown 渲染的输入整形（chat/markdown-renderer.tsx 与
- * chat/markdown-renderer.tsx 共用）：
+ * Streamdown 渲染的输入整形（供 chat/markdown-renderer.tsx 使用）：
  *
  * - 流式节流：`streaming=true` 时内容最多每 150ms 冲刷一次。用「上次冲刷
  *   时间戳」调度（leading + trailing）：定时器的触发时刻固定为

@@ -1,14 +1,5 @@
 import * as React from "react";
-import {
-  ArrowUp,
-  Loader2,
-  Paperclip,
-  SendHorizonal,
-  ShieldCheck,
-  ShieldOff,
-  Square,
-  X,
-} from "lucide-react";
+import { ArrowUp, Loader2, Paperclip, SendHorizonal, Square, X } from "lucide-react";
 import type { ImageSegment, ModelLibraryEntry } from "../../types";
 import { cn } from "../../lib/cn";
 import { isImeComposing } from "../../lib/keyboard-bindings";
@@ -41,8 +32,6 @@ export interface PromptInputProps {
   onConfigureModel: () => void;
   placeholder?: string;
   disabled?: boolean;
-  autoApprove?: boolean;
-  onToggleAutoApprove?: () => void;
   statsBar?: React.ReactNode;
   className?: string;
 }
@@ -69,8 +58,6 @@ export function PromptInput({
   onConfigureModel,
   placeholder = "输入消息…",
   disabled = false,
-  autoApprove = false,
-  onToggleAutoApprove,
   statsBar,
   className,
 }: PromptInputProps) {
@@ -124,11 +111,11 @@ export function PromptInput({
   return (
     <form
       onSubmit={handleSubmit}
-      className={cn("@container mx-auto w-full max-w-[880px]", className)}
+      className={cn("@container mx-auto w-full max-w-chat-column", className)}
     >
       <div
         className={cn(
-          "rounded-2xl border border-border bg-card px-3 pb-2 pt-2.5 shadow-sm transition-colors",
+          "rounded-xl border border-border bg-card px-3 pb-2 pt-2.5 shadow-sm transition-colors",
           "focus-within:border-primary focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring",
           disabled && "opacity-80",
         )}
@@ -173,7 +160,7 @@ export function PromptInput({
           placeholder={placeholder}
           disabled={disabled}
           rows={1}
-          className="min-h-11 max-h-[204px] w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-1 py-1.5 text-[15px] leading-6 text-foreground shadow-none [field-sizing:content] focus-visible:outline-none"
+          className="min-h-11 max-h-52 w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-1 py-1.5 text-md leading-6 text-foreground shadow-none [field-sizing:content] focus-visible:outline-none"
         />
 
         <div className="flex min-w-0 flex-wrap items-center gap-1 pt-1">
@@ -213,45 +200,12 @@ export function PromptInput({
               onSelect={onSelectModel}
               menuLabel={modelMenuLabel}
               onConfigureModel={onConfigureModel}
+              className="min-w-0 shrink @max-3xs:max-w-24 @max-3xs:gap-1 @max-3xs:px-1"
             />
           )}
 
-          {onToggleAutoApprove && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  aria-pressed={autoApprove}
-                  aria-label={autoApprove ? "关闭免审" : "开启免审"}
-                  onClick={onToggleAutoApprove}
-                  disabled={disabled}
-                  className={cn(
-                    "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50",
-                    autoApprove
-                      ? "bg-warning/10 font-medium text-warning hover:bg-warning/15"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                >
-                  {autoApprove ? (
-                    <ShieldCheck className="size-3.5" aria-hidden="true" />
-                  ) : (
-                    <ShieldOff className="size-3.5" aria-hidden="true" />
-                  )}
-                  <span>免审</span>
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>
-                {autoApprove
-                  ? "已开启免审：自动放行本会话的高危命令审批（不影响澄清提问）"
-                  : "免审已关闭：高危命令需手动确认后执行（点击开启本会话免审）"}
-              </TooltipContent>
-            </Tooltip>
-          )}
-
-          <div className="min-w-2 flex-1" />
-
           {mode === "stop" ? (
-            <div className="flex items-center gap-1.5">
+            <div className="ms-auto flex items-center gap-1.5">
               {onSteer && (
                 <Button
                   type="button"
@@ -294,7 +248,7 @@ export function PromptInput({
             <Button
               type="submit"
               size="icon"
-              className="size-8 rounded-full"
+              className="ms-auto size-control-md rounded-full"
               aria-label="发送消息"
               disabled={!canSend}
               title="发送（Enter）"
@@ -305,18 +259,18 @@ export function PromptInput({
         </div>
       </div>
 
-      <div className="mt-1.5 flex min-w-0 items-center justify-between gap-3 px-1 text-[11px] leading-4 text-muted-foreground">
+      <div className="mt-1.5 flex min-w-0 items-center justify-between gap-3 px-1 text-2xs leading-4 text-muted-foreground">
         <div className="min-w-0 flex-1">{statsBar}</div>
         <div className="hidden shrink-0 items-center gap-2 @md:flex" aria-hidden="true">
           <span className="inline-flex items-center gap-1">
-            <kbd className="rounded border border-border-subtle bg-muted px-1 font-sans text-[10px] leading-4 text-muted-foreground">
+            <kbd className="rounded-xs border border-border-subtle bg-muted px-1 font-sans text-2xs leading-4 text-muted-foreground">
               Enter
             </kbd>
             {mode === "stop" ? "发送纠偏" : "发送"}
           </span>
           <span>·</span>
           <span className="inline-flex items-center gap-1">
-            <kbd className="rounded border border-border-subtle bg-muted px-1 font-sans text-[10px] leading-4 text-muted-foreground">
+            <kbd className="rounded-xs border border-border-subtle bg-muted px-1 font-sans text-2xs leading-4 text-muted-foreground">
               Shift + Enter
             </kbd>
             换行

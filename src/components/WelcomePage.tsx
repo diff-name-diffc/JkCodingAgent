@@ -1,11 +1,12 @@
 import { lazy, Suspense, useDeferredValue, useMemo, useState } from "react";
 import { ArrowUpRight, FolderOpen, FolderPlus, Search, SearchX, Trash2, X } from "lucide-react";
 import type { Project } from "../types";
-import { formatRelativeTime, shortenPath } from "../utils";
+import { formatRelativeTime } from "../utils/format";
+import { shortenPath } from "../utils/filePaths";
 import { cn } from "../lib/cn";
 import { ProjectAvatar } from "./ProjectAvatar";
 import { AppRail } from "./shell/AppRail";
-import { HOME_PANE_UNMOUNTED, nextHomePaneKeepAlive } from "./home-view-state";
+import { KEEP_ALIVE_PANE_CLOSED, nextKeepAlivePaneState } from "../lib/keep-alive-pane";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { EmptyState } from "./ui/empty-state";
@@ -94,9 +95,9 @@ export function WelcomePage({
 
   const archActive = view === "architecture";
   const [archKeepAlive, setArchKeepAlive] = useState(() =>
-    nextHomePaneKeepAlive(HOME_PANE_UNMOUNTED, archActive),
+    nextKeepAlivePaneState(KEEP_ALIVE_PANE_CLOSED, archActive ? "open" : "hide"),
   );
-  const nextArch = nextHomePaneKeepAlive(archKeepAlive, archActive);
+  const nextArch = nextKeepAlivePaneState(archKeepAlive, archActive ? "open" : "hide");
   if (nextArch.mounted !== archKeepAlive.mounted || nextArch.visible !== archKeepAlive.visible) {
     setArchKeepAlive(nextArch);
   }
@@ -135,7 +136,7 @@ export function WelcomePage({
           )}
 
           {view === "projects" && (
-            <main className="min-w-0 flex-1 overflow-y-auto bg-background px-6 py-6 sm:px-10 sm:py-8">
+            <main className="min-w-0 flex-1 overflow-y-auto bg-background px-4 py-6 sm:px-6 sm:py-8 lg:px-10 short-height:py-4">
               <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
                 <header className="flex flex-wrap items-end justify-between gap-4">
                   <div className="min-w-0 space-y-1.5">
@@ -166,7 +167,7 @@ export function WelcomePage({
                         {query.trim() ? `${filtered.length} / ${projects.length}` : projects.length}
                       </Badge>
                     </div>
-                    <div className="relative flex h-9 w-full min-w-0 items-center rounded-md border border-control-border bg-input px-2.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring sm:w-72">
+                    <div className="relative flex h-control-lg pointer-coarse:h-12 w-full min-w-0 items-center rounded-md border border-control-border bg-input px-2.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring sm:w-72">
                       <Search
                         className="size-3.5 shrink-0 text-muted-foreground"
                         aria-hidden="true"
@@ -182,14 +183,14 @@ export function WelcomePage({
                             setQuery("");
                           }
                         }}
-                        className="min-w-0 flex-1 bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                        className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
                       />
                       {query && (
                         <button
                           type="button"
                           aria-label="清除项目搜索"
                           onClick={() => setQuery("")}
-                          className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                          className="flex size-control-xs pointer-coarse:size-control-touch shrink-0 items-center justify-center rounded-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                         >
                           <X className="size-3" aria-hidden="true" />
                         </button>
@@ -221,17 +222,17 @@ export function WelcomePage({
                             title={p.path}
                           >
                             <span className="flex w-full min-w-0 items-start gap-3 p-4 pb-3 pr-12">
-                              <ProjectAvatar name={p.name} size={38} />
+                              <ProjectAvatar name={p.name} size="lg" />
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate text-sm font-semibold text-foreground">
                                   {p.name}
                                 </span>
-                                <span className="mt-1 block truncate font-mono text-[11px] text-muted-foreground">
+                                <span className="mt-1 block truncate font-mono text-2xs text-muted-foreground">
                                   {shortenPath(p.path)}
                                 </span>
                               </span>
                             </span>
-                            <span className="flex w-full items-center justify-between border-t border-border-subtle px-4 py-2.5 text-[11px] text-muted-foreground">
+                            <span className="flex w-full items-center justify-between border-t border-border-subtle px-4 py-2.5 text-2xs text-muted-foreground">
                               <span className="tabular-nums">
                                 {formatRelativeTime(new Date(p.lastOpenedAt).toISOString())}
                               </span>
@@ -243,7 +244,7 @@ export function WelcomePage({
                           </button>
                           <button
                             type="button"
-                            className="absolute right-2.5 top-2.5 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                            className="absolute right-2.5 top-2.5 pointer-coarse:top-1 pointer-coarse:right-1 flex size-control-sm pointer-coarse:size-control-touch items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                             onClick={() => onDeleteProject(p.id)}
                             title="删除项目"
                             aria-label={`删除项目 ${p.name}`}

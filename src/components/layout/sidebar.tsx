@@ -2,6 +2,7 @@ import * as React from "react";
 import { FolderPlus, PanelLeftClose, PanelLeftOpen, Search, SquarePen, X } from "lucide-react";
 import type { ChatCategory, ChatSession } from "../../types";
 import { useUIStore } from "../../stores/ui-store";
+import { SidebarLayoutOverrideContext } from "./sidebar-layout-context";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { ScrollArea } from "../ui/scroll-area";
@@ -60,8 +61,11 @@ export function Sidebar({
   onRetry,
   searchActive = false,
 }: SidebarProps) {
-  const collapsed = useUIStore((s) => s.sidebarCollapsed);
-  const toggleSidebar = useUIStore((s) => s.toggleSidebar);
+  const storeCollapsed = useUIStore((s) => s.sidebarCollapsed);
+  const storeToggleSidebar = useUIStore((s) => s.toggleSidebar);
+  const layoutOverride = React.useContext(SidebarLayoutOverrideContext);
+  const collapsed = layoutOverride ? layoutOverride.collapsed : storeCollapsed;
+  const toggleSidebar = layoutOverride ? layoutOverride.onToggle : storeToggleSidebar;
   const persistedExpandedCategoriesRef = React.useRef(loadExpandedCategories());
   const [expandedCategories, setExpandedCategories] = React.useState<Set<string>>(
     () => persistedExpandedCategoriesRef.current ?? new Set(),
@@ -187,7 +191,7 @@ export function Sidebar({
             新对话
           </Button>
         )}
-        <div className="flex h-9 items-center rounded-md border border-control-border bg-input px-2.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
+        <div className="flex h-control-lg pointer-coarse:h-12 items-center rounded-md border border-control-border bg-input px-2.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
           <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input
             value={searchValue}
@@ -195,14 +199,14 @@ export function Sidebar({
             onKeyDown={handleSearchKeyDown}
             placeholder="搜索会话"
             aria-label="搜索会话"
-            className="min-w-0 flex-1 bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+            className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
           {searchValue && (
             <button
               type="button"
               aria-label="清除会话搜索"
               onClick={() => onSearchChange("")}
-              className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              className="flex size-control-xs pointer-coarse:size-control-touch shrink-0 items-center justify-center rounded-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
             >
               <X className="size-3" aria-hidden="true" />
             </button>
@@ -233,7 +237,7 @@ export function Sidebar({
             >
               <p className="text-xs font-medium text-destructive">会话加载失败</p>
               <p
-                className="mt-1 line-clamp-3 break-all text-[11px] leading-4 text-muted-foreground"
+                className="mt-1 line-clamp-3 break-all text-2xs leading-4 text-muted-foreground"
                 title={error}
               >
                 {error}
@@ -246,25 +250,28 @@ export function Sidebar({
             </div>
           )}
 
-          {!loading && !error && sessions.length === 0 && (
-            <div className="px-3 py-10 text-center">
-              <p className="text-xs text-muted-foreground">
-                {searchValue ? `没有找到包含“${searchValue}”的会话` : "还没有会话"}
-              </p>
-              {!searchValue && onNewConversation && (
-                <Button variant="outline" size="sm" className="mt-3" onClick={onNewConversation}>
-                  开始新对话
-                </Button>
-              )}
-            </div>
-          )}
+          {!loading &&
+            !error &&
+            sessions.length === 0 &&
+            (Boolean(searchValue) || groupedCategories.length === 0) && (
+              <div className="px-3 py-10 text-center">
+                <p className="text-xs text-muted-foreground">
+                  {searchValue ? `没有找到包含“${searchValue}”的会话` : "还没有会话"}
+                </p>
+                {!searchValue && onNewConversation && (
+                  <Button variant="outline" size="sm" className="mt-3" onClick={onNewConversation}>
+                    开始新对话
+                  </Button>
+                )}
+              </div>
+            )}
 
           {!error && searchActive ? (
             <section aria-label="会话搜索结果">
-              <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] font-medium text-muted-foreground">
+              <div className="mb-1.5 flex items-center gap-1.5 px-2 text-2xs font-medium text-muted-foreground">
                 <Search className="size-3" aria-hidden="true" />
                 <span>搜索结果</span>
-                <Badge variant="neutral" className="ml-auto px-1.5 py-0 text-[10px] tabular-nums">
+                <Badge variant="neutral" className="ml-auto px-1.5 py-0 text-2xs tabular-nums">
                   {sessions.length}
                 </Badge>
               </div>

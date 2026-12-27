@@ -78,7 +78,8 @@ export function CommandPalette({
       }}
     >
       <DialogContent
-        className="top-[13dvh] w-[min(600px,calc(100vw-2rem))] translate-y-0 gap-0 overflow-hidden p-0"
+        size="lg"
+        className="top-24 translate-y-0 gap-0 overflow-hidden p-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           inputRef.current?.focus();
@@ -97,13 +98,13 @@ export function CommandPalette({
             placeholder="搜索会话或输入动作…"
             className="h-8 border-0 bg-transparent px-0 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           />
-          <kbd className="shrink-0 rounded border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+          <kbd className="shrink-0 rounded-xs border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
             Esc
           </kbd>
         </div>
 
         <div
-          className="chat-scroll max-h-[min(60dvh,460px)] overflow-y-auto p-2"
+          className="chat-scroll max-h-command-list overflow-y-auto p-2"
           ref={listRef}
           onKeyDown={handleListKeyDown}
         >
@@ -158,7 +159,7 @@ export function CommandPalette({
 function CommandSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="mb-2 last:mb-0">
-      <h3 className="px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">{title}</h3>
+      <h3 className="px-2.5 py-1.5 text-2xs font-medium text-muted-foreground">{title}</h3>
       <div className="space-y-0.5">{children}</div>
     </section>
   );
@@ -192,13 +193,13 @@ function CommandButton({
       <span className={cn("min-w-0 flex-1", !icon && "pl-1")}>
         <span className="block truncate text-xs font-medium text-foreground">{label}</span>
         {meta && (
-          <span className="mt-0.5 block truncate text-[11px] font-normal text-muted-foreground">
+          <span className="mt-0.5 block truncate text-2xs font-normal text-muted-foreground">
             {meta}
           </span>
         )}
       </span>
       {shortcut && (
-        <kbd className="shrink-0 rounded border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+        <kbd className="shrink-0 rounded-xs border border-border-subtle bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
           {shortcut}
         </kbd>
       )}

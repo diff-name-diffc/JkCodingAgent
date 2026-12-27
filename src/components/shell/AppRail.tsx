@@ -33,20 +33,18 @@ export function AppRail({ space, onSpaceChange, onNavigateHome }: AppRailProps) 
 
   return (
     <aside
-      className="flex h-full w-[72px] shrink-0 flex-col border-r border-border-subtle bg-sidebar"
+      className="flex h-full w-rail shrink-0 flex-col border-r border-border-subtle bg-sidebar"
       aria-label="应用导航"
     >
       <div className="flex h-16 shrink-0 items-center justify-center">
         <img
           src={appLogo}
           alt="JKCodingAgent"
-          width={32}
-          height={32}
           className="size-8 rounded-lg border border-border-subtle object-cover shadow-xs"
         />
       </div>
 
-      <nav className="flex-1 px-2" aria-label="主导航">
+      <nav className="min-h-0 flex-1 overflow-y-auto px-2 max-sm:px-1" aria-label="主导航">
         <ul className="space-y-1">
           {ENTRIES.map(({ key, label, shortLabel, icon: Icon }) => {
             const active = activeKey === key;
@@ -55,7 +53,7 @@ export function AppRail({ space, onSpaceChange, onNavigateHome }: AppRailProps) 
                 <button
                   type="button"
                   className={cn(
-                    "flex h-14 w-full flex-col items-center justify-center gap-1.5 rounded-lg text-[11px] font-medium leading-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                    "flex h-14 w-full flex-col items-center justify-center gap-1.5 rounded-lg text-2xs font-medium leading-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                     active
                       ? "bg-primary-soft text-primary"
                       : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -64,7 +62,7 @@ export function AppRail({ space, onSpaceChange, onNavigateHome }: AppRailProps) 
                   aria-label={label}
                   aria-current={active ? "page" : undefined}
                 >
-                  <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
+                  <Icon className="size-icon-lg" strokeWidth={1.8} aria-hidden="true" />
                   <span>{shortLabel}</span>
                 </button>
               </li>
@@ -73,13 +71,14 @@ export function AppRail({ space, onSpaceChange, onNavigateHome }: AppRailProps) 
         </ul>
       </nav>
 
-      <div className="border-t border-border-subtle p-2">
+      <div className="border-t border-border-subtle p-2 max-sm:px-1">
         <button
           type="button"
-          className="flex h-12 w-full flex-col items-center justify-center gap-1 rounded-lg text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="flex h-12 w-full flex-col items-center justify-center gap-1 rounded-lg text-2xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          aria-label="设置"
           onClick={() => openAppSettings()}
         >
-          <Settings size={18} strokeWidth={1.8} aria-hidden="true" />
+          <Settings className="size-icon-lg" strokeWidth={1.8} aria-hidden="true" />
           <span>设置</span>
         </button>
       </div>

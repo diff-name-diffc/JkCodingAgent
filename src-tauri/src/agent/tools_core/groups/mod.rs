@@ -2,7 +2,7 @@
 //!
 //! 明确排除内核（`tnbs-agent`）已原生具备的能力（本地 shell/代码执行、本地文件读写/补丁、PTC）。
 
-mod browser;
+pub(super) mod browser;
 mod log;
 mod media;
 mod ssh;

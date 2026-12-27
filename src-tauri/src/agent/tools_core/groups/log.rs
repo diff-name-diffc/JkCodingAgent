@@ -60,7 +60,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     session_root: ctx.deps.session_root.clone(),
                     extra_allowed_dirs: ctx.deps.extra_allowed_dirs.clone(),
                     ssh_manager: ctx.deps.ssh_manager.clone(),
-                    review_context: ctx.deps.review_context.clone(),
                 };
                 let status = ctx
                     .deps
@@ -147,6 +146,10 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
             Box::pin(async move {
                 let snapshot_id = string_arg(&ctx.args, "snapshot_id")
                     .ok_or_else(|| ToolError::new("错误：缺少必填参数 snapshot_id"))?;
+                if ctx.args.get("pattern").is_some() && ctx.args.get("patterns").is_some() {
+                    return Err(ToolError::new("错误：pattern 和 patterns 只能提供其一")
+                        .with_code("invalid_args"));
+                }
                 let patterns =
                     string_list_arg(&ctx.args, "pattern", "patterns").map_err(ToolError::new)?;
                 let match_mode = match string_arg(&ctx.args, "match_mode").as_deref() {
@@ -166,7 +169,11 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .args
                     .get("file_ids")
                     .and_then(serde_json::Value::as_array)
-                    .map(|arr| arr.iter().filter_map(serde_json::Value::as_u64).collect())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(crate::shared::path::integer_u64)
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let query = LogSearchRequest {
                     snapshot_id,

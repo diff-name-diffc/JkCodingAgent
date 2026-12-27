@@ -1,5 +1,5 @@
 /**
- * Git 分支上下文纯函数（UI-11）。
+ * Git 分支上下文纯函数。
  * 数据形状 `GitBranchInfo` 见 types/infrastructure.ts（与后端 `git_list_branches` 返回一致）。
  */
 import type { GitBranchInfo } from "../types/infrastructure";

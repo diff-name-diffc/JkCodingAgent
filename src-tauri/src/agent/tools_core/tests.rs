@@ -2,17 +2,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::dispatcher::ToolDispatcher;
-use super::hooks::{
-    HookDecision, PathSandboxHook, SshSecurityReviewHook, ToolCallContext, ToolHook,
-};
+use super::hooks::{HookDecision, PathSandboxHook, ToolCallContext, ToolHook};
 use super::surface::ToolSurfacePolicy;
 use super::{business_tool_catalog, BusinessToolDeps, BusinessToolSpec, ToolGroup, ToolOutput};
 use crate::agent::db::DispatcherDb;
 use crate::agent::log_snapshot::LogSnapshotManager;
-use crate::agent::review_gate::ToolReviewContext;
 use crate::agent::tool_error::ToolError;
 use crate::agent::tool_policy::ToolTimeoutDefaults;
 use crate::mcp_tools_server::BusinessToolsMcpServer;
@@ -31,7 +28,6 @@ fn make_deps(dir: &TempDirGuard) -> Arc<BusinessToolDeps> {
         ssh_manager,
         log_snapshots: LogSnapshotManager::new(),
         term_registry: TermSessionRegistry::new(),
-        review_context: ToolReviewContext::disabled(),
         tool_timeouts: ToolTimeoutDefaults::default(),
         app_handle: None,
     })
@@ -94,17 +90,25 @@ fn catalog_groups_are_complete_and_exclude_kernel_builtin_tools() {
     }
 }
 
+fn group_policy(group: ToolGroup) -> ToolSurfacePolicy {
+    ToolSurfacePolicy {
+        enabled_groups: [group].into_iter().collect(),
+        ..ToolSurfacePolicy::default()
+    }
+}
+
 #[test]
 fn surface_policy_filters_groups_and_builds_submit_turn_mcp_filter() {
-    let policy = ToolSurfacePolicy::from_groups([ToolGroup::Ssh, ToolGroup::SshTerm])
-        .disable("ssh_exec")
-        .allow("browser_open_url");
+    let policy = ToolSurfacePolicy {
+        enabled_groups: [ToolGroup::Ssh, ToolGroup::SshTerm].into_iter().collect(),
+        explicit_tools: ["browser_open_url".to_string()].into_iter().collect(),
+        disabled_tools: ["ssh_exec".to_string()].into_iter().collect(),
+    };
 
-    let dispatcher = ToolDispatcher::with_default_groups(policy);
+    let dispatcher = ToolDispatcher::with_default_groups(policy.clone());
     let visible: Vec<&str> = dispatcher.visible_specs().iter().map(|s| s.name).collect();
-    let filter = dispatcher.mcp_turn_filter();
+    let filter = policy.to_mcp_filter(business_tool_catalog());
 
-    // 9 ssh - 1 disabled(ssh_exec) + 6 ssh_term + 1 explicit(browser_open_url) = 15
     assert_eq!(visible.len(), 15);
     assert!(!visible.contains(&"ssh_exec"));
     assert!(visible.contains(&"ssh_list_servers"));
@@ -112,6 +116,7 @@ fn surface_policy_filters_groups_and_builds_submit_turn_mcp_filter() {
     assert!(visible.contains(&"browser_open_url"));
     assert!(!visible.contains(&"generate_image"));
 
+    assert_eq!(filter.enabled_tools.len(), visible.len());
     assert_eq!(filter.enabled_tools.len() + filter.disabled_tools.len(), 25);
     assert!(filter.disabled_tools.contains(&"ssh_exec".to_string()));
     assert!(filter
@@ -128,7 +133,6 @@ fn surface_policy_explicit_tools_uses_least_privilege() {
 }
 
 struct RecordingHook {
-    mutate_to: Option<Value>,
     deny: bool,
     on_error_calls: AtomicUsize,
     after_calls: AtomicUsize,
@@ -136,16 +140,9 @@ struct RecordingHook {
 
 #[async_trait]
 impl ToolHook for RecordingHook {
-    fn name(&self) -> &'static str {
-        "recording"
-    }
-
     async fn before_call(&self, _ctx: &mut ToolCallContext) -> HookDecision {
         if self.deny {
             return HookDecision::Deny(ToolError::new("错误：被 hook 拦截").with_code("hook_deny"));
-        }
-        if let Some(val) = self.mutate_to.clone() {
-            return HookDecision::MutateArgs(val);
         }
         HookDecision::Continue
     }
@@ -164,19 +161,16 @@ impl ToolHook for RecordingHook {
 }
 
 #[tokio::test]
-async fn dispatcher_runs_hooks_for_mutate_and_deny() {
+async fn dispatcher_runs_hooks_and_short_circuits_denied_calls() {
     let dir = TempDirGuard::new("tools-core-hooks");
     let deps = make_deps(&dir);
-    let handler_ran = Arc::new(AtomicBool::new(false));
     let mut dispatcher = ToolDispatcher::new(ToolSurfacePolicy::all());
     let hook = Arc::new(RecordingHook {
-        mutate_to: Some(json!({ "value": "mutated" })),
         deny: false,
         on_error_calls: AtomicUsize::new(0),
         after_calls: AtomicUsize::new(0),
     });
     dispatcher.register_hook(hook.clone());
-    let ran_flag = handler_ran.clone();
     dispatcher.register_tool(
         BusinessToolSpec {
             name: "echo",
@@ -184,26 +178,28 @@ async fn dispatcher_runs_hooks_for_mutate_and_deny() {
             description: "echo test",
             input_schema: json!({ "type": "object" }),
         },
-        move |ctx| {
-            ran_flag.store(true, Ordering::SeqCst);
-            Box::pin(async move { Ok(ToolOutput::text(ctx.args["value"].as_str().unwrap_or(""))) })
+        |ctx| {
+            let text = ctx.args["value"].as_str().unwrap_or("").to_string();
+            Box::pin(async move {
+                Ok(ToolOutput {
+                    text,
+                    images: Vec::new(),
+                })
+            })
         },
     );
 
     let out = dispatcher
-        .dispatch(deps.clone(), "echo", json!({ "value": "raw" }))
+        .dispatch(deps.clone(), "echo", json!({ "value": "original" }))
         .await
-        .expect("mutated call should succeed");
-    assert_eq!(out.text, "mutated");
-    assert!(handler_ran.load(Ordering::SeqCst));
+        .expect("allowed call should succeed");
+    assert_eq!(out.text, "original");
     assert_eq!(hook.after_calls.load(Ordering::SeqCst), 1);
     assert_eq!(hook.on_error_calls.load(Ordering::SeqCst), 0);
 
-    // Deny 短路 handler 并触发 on_error + after_call。
     let ran2 = Arc::new(AtomicBool::new(false));
     let mut deny_dispatcher = ToolDispatcher::new(ToolSurfacePolicy::all());
     let deny_hook = Arc::new(RecordingHook {
-        mutate_to: None,
         deny: true,
         on_error_calls: AtomicUsize::new(0),
         after_calls: AtomicUsize::new(0),
@@ -219,7 +215,12 @@ async fn dispatcher_runs_hooks_for_mutate_and_deny() {
         },
         move |_| {
             ran2_flag.store(true, Ordering::SeqCst);
-            Box::pin(async { Ok(ToolOutput::text("should not run")) })
+            Box::pin(async {
+                Ok(ToolOutput {
+                    text: "should not run".to_string(),
+                    images: Vec::new(),
+                })
+            })
         },
     );
 
@@ -237,8 +238,7 @@ async fn dispatcher_runs_hooks_for_mutate_and_deny() {
 async fn allowlist_and_path_sandbox_hooks_enforce_boundaries() {
     let dir = TempDirGuard::new("tools-core-sandbox");
     let deps = make_deps(&dir);
-    let dispatcher =
-        ToolDispatcher::with_default_groups(ToolSurfacePolicy::from_groups([ToolGroup::Browser]));
+    let dispatcher = ToolDispatcher::with_default_groups(group_policy(ToolGroup::Browser));
 
     let disabled_err = dispatcher
         .dispatch(deps.clone(), "ssh_list_servers", json!({}))
@@ -263,7 +263,8 @@ fn mcp_server_for_surface_exposes_only_selected_tools() {
     let deps = make_deps(&dir);
     let server = BusinessToolsMcpServer::for_surface(
         deps,
-        ToolSurfacePolicy::from_groups([ToolGroup::SshTerm]),
+        dir.path().to_path_buf(),
+        group_policy(ToolGroup::SshTerm),
     );
     let tools = server.tools_list();
     assert_eq!(tools.len(), 6);
@@ -291,7 +292,8 @@ async fn mcp_http_host_is_stateless_and_returns_no_session_id() {
     let deps = make_deps(&dir);
     let server = BusinessToolsMcpServer::for_surface(
         deps,
-        ToolSurfacePolicy::from_groups([ToolGroup::SshTerm]),
+        dir.path().to_path_buf(),
+        group_policy(ToolGroup::SshTerm),
     );
     let host = BusinessMcpHttpHost::start(server)
         .await
@@ -351,6 +353,10 @@ async fn mcp_http_host_is_stateless_and_returns_no_session_id() {
     // 3. 与内核同配置的 rmcp 客户端（reinit_on_expired_session = false）可正常握手并列出工具
     let mut options = StreamableHttpClientTransportConfig::with_uri(host.url().to_string());
     options.reinit_on_expired_session = false;
+    options = options.custom_headers(std::collections::HashMap::from([(
+        http::header::AUTHORIZATION,
+        host.token().parse().unwrap(),
+    )]));
     let service = TestClient
         .serve(StreamableHttpClientTransport::from_config(options))
         .await
@@ -365,47 +371,28 @@ async fn mcp_http_host_is_stateless_and_returns_no_session_id() {
 }
 
 #[tokio::test]
-async fn review_hook_branches_validate_locally_and_delegate_tmux_to_preflight() {
-    let dir = TempDirGuard::new("tools-core-review-hook-branches");
+async fn handlers_validate_terminal_ownership_and_sync_destination() {
+    let dir = TempDirGuard::new("tools-core-arguments");
     let deps = make_deps(&dir);
-    let review_hook = SshSecurityReviewHook;
-    let path_hook = PathSandboxHook;
-
-    // ssh_tmux_install 不在 Hook 内盲审假字符串，留给 handler 只读预检后再审真实脚本。
-    let mut tmux_ctx = ToolCallContext::new(
-        "ssh_tmux_install".to_string(),
-        ToolGroup::Ssh,
-        deps.clone(),
-        json!({ "server_id": "srv-1" }),
-    );
-    assert!(matches!(
-        review_hook.before_call(&mut tmux_ctx).await,
-        HookDecision::Continue
-    ));
-
-    // ssh_term_send 的 term_id 不存在时本地直接拒绝，不进入远程发送。
-    let mut send_ctx = ToolCallContext::new(
-        "ssh_term_send".to_string(),
-        ToolGroup::SshTerm,
-        deps.clone(),
-        json!({ "term_id": "term_missing", "text": "ls\r" }),
-    );
-    match review_hook.before_call(&mut send_ctx).await {
-        HookDecision::Deny(err) => assert_eq!(err.code.as_deref(), Some("term_not_found")),
-        _ => panic!("missing terminal must be denied locally"),
-    }
-
-    // sync_directory 非法目标路径在 Hook 参数校验阶段拒绝。
-    let mut sync_ctx = ToolCallContext::new(
-        "sync_directory".to_string(),
-        ToolGroup::Ssh,
-        deps.clone(),
-        json!({ "ssh_profile": "srv-1", "source": ".", "destination": "/" }),
-    );
-    assert!(matches!(
-        review_hook.before_call(&mut sync_ctx).await,
-        HookDecision::Deny(_)
-    ));
+    let dispatcher = ToolDispatcher::with_default_groups(ToolSurfacePolicy::all());
+    let err = dispatcher
+        .dispatch(
+            deps.clone(),
+            "ssh_term_send",
+            json!({ "term_id": "term_missing", "text": "ls\r" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code.as_deref(), Some("term_not_found"));
+    let err = dispatcher
+        .dispatch(
+            deps.clone(),
+            "sync_directory",
+            json!({ "ssh_profile": "srv-1", "source": ".", "destination": "/" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("非根目录"), "{err}");
 
     // edit_image 的 chat-image:// 引用交给 handler 解析，不被本地路径沙箱误伤。
     let mut edit_ctx = ToolCallContext::new(
@@ -415,7 +402,7 @@ async fn review_hook_branches_validate_locally_and_delegate_tmux_to_preflight() 
         json!({ "image_path": "chat-image://00000000-0000-0000-0000-000000000000", "prompt": "x" }),
     );
     assert!(matches!(
-        path_hook.before_call(&mut edit_ctx).await,
+        PathSandboxHook.before_call(&mut edit_ctx).await,
         HookDecision::Continue
     ));
 }

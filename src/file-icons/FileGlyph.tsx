@@ -1,3 +1,4 @@
+import { cn } from "../lib/cn";
 import { resolveFilePresentation } from "./resolveFilePresentation";
 import { getSetiIconSvgMarkup } from "./setiIconRegistry";
 import type { FilePresentation } from "./types";
@@ -8,7 +9,6 @@ export function FileGlyph({
   path,
   extension,
   isDir = false,
-  size = 20,
   className,
 }: {
   presentation?: FilePresentation;
@@ -16,7 +16,6 @@ export function FileGlyph({
   path?: string;
   extension?: string;
   isDir?: boolean;
-  size?: number;
   className?: string;
 }) {
   const resolved =
@@ -32,23 +31,11 @@ export function FileGlyph({
 
   return (
     <span
-      className={className}
-      style={{
-        width: size,
-        height: size,
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-      }}
+      className={cn("inline-flex size-icon-md shrink-0 items-center justify-center", className)}
     >
       <span
         aria-hidden="true"
-        style={{
-          width: "100%",
-          height: "100%",
-          display: "block",
-        }}
+        className="block size-full"
         dangerouslySetInnerHTML={{ __html: iconMarkup }}
       />
     </span>

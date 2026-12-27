@@ -1,31 +1,14 @@
 import type { BrowserFrameEvent } from "../../types";
 
-export interface PreviewScope {
-  sessionId: string;
-  toolCallId: string | null;
-}
+const DEFAULT_MAX_ENTRIES = 24;
+const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
 
-function scopeKey(scope: PreviewScope): string {
-  return JSON.stringify([scope.sessionId, scope.toolCallId]);
-}
-
-export function frameMatches(scope: PreviewScope, frame: BrowserFrameEvent): boolean {
-  return (
-    scope.sessionId === frame.sessionId &&
-    (scope.toolCallId === null || (scope.toolCallId === frame.toolCallId && Boolean(frame.runId)))
-  );
-}
-
-export function validPreviewFrame(frame: BrowserFrameEvent): boolean {
+function validPreviewFrame(frame: BrowserFrameEvent): boolean {
   return (
     typeof frame.sessionId === "string" &&
+    frame.sessionId.length > 0 &&
     typeof frame.streamId === "string" &&
     frame.streamId.length > 0 &&
-    ((frame.runId === null && frame.toolCallId === null) ||
-      (typeof frame.runId === "string" &&
-        frame.runId.length > 0 &&
-        typeof frame.toolCallId === "string" &&
-        frame.toolCallId.length > 0)) &&
     Number.isSafeInteger(frame.sequence) &&
     frame.sequence > 0 &&
     Number.isSafeInteger(frame.capturedAt) &&
@@ -39,75 +22,41 @@ export function validPreviewFrame(frame: BrowserFrameEvent): boolean {
   );
 }
 
-interface Entry {
-  scope: PreviewScope;
-  frame: BrowserFrameEvent | null;
-  frozen: boolean;
-}
-
-/** 只缓存最近观察到的画面，供收起/重开恢复；绝不进入聊天状态或轨迹数据库。 */
+/** 每个会话只保留最近一帧供重开面板恢复，不进入聊天状态或持久化存储。 */
 export class PreviewFrames {
-  private entries = new Map<string, Entry>();
+  private entries = new Map<string, BrowserFrameEvent>();
 
   constructor(
-    private readonly limit = 24,
-    private readonly maxBytes = 16 * 1024 * 1024,
+    private readonly limit = DEFAULT_MAX_ENTRIES,
+    private readonly maxBytes = DEFAULT_MAX_BYTES,
   ) {}
 
-  get(scope: PreviewScope): BrowserFrameEvent | null {
-    return this.entries.get(scopeKey(scope))?.frame ?? null;
-  }
-
-  freeze(scope: PreviewScope): void {
-    if (!scope.toolCallId) return;
-    const key = scopeKey(scope);
-    const entry = this.entries.get(key) ?? { scope, frame: null, frozen: false };
-    entry.frozen = true;
-    this.entries.delete(key);
-    this.entries.set(key, entry);
-    this.trim();
+  get(sessionId: string): BrowserFrameEvent | null {
+    return this.entries.get(sessionId) ?? null;
   }
 
   receive(frame: BrowserFrameEvent): void {
     if (!validPreviewFrame(frame) || frame.data.length * 2 > this.maxBytes) return;
-    this.update({ sessionId: frame.sessionId, toolCallId: null }, frame);
-    if (frame.toolCallId) {
-      this.update({ sessionId: frame.sessionId, toolCallId: frame.toolCallId }, frame);
-    }
-    this.trim();
-  }
-
-  clearSession(sessionId: string): void {
-    for (const [key, entry] of this.entries) {
-      if (entry.scope.sessionId === sessionId) this.entries.delete(key);
-    }
-  }
-
-  private update(scope: PreviewScope, frame: BrowserFrameEvent): void {
-    const key = scopeKey(scope);
-    const previous = this.entries.get(key);
-    if (previous?.frozen) return;
-    const last = previous?.frame;
+    const last = this.entries.get(frame.sessionId);
     if (last) {
-      if (scope.toolCallId && frame.runId !== last.runId) return;
       if (frame.streamId === last.streamId && frame.sequence <= last.sequence) return;
       if (frame.streamId !== last.streamId && frame.capturedAt <= last.capturedAt) return;
     }
-    this.entries.delete(key);
-    this.entries.set(key, { scope, frame, frozen: false });
+    this.entries.delete(frame.sessionId);
+    this.entries.set(frame.sessionId, frame);
+    this.trim();
   }
 
   private trim(): void {
-    // 同一帧可能同时被会话与执行索引引用，预算按唯一图片对象计数。
-    const bytes = () =>
-      [...new Set([...this.entries.values()].map((entry) => entry.frame))].reduce(
-        (total, frame) => total + (frame?.data.length ?? 0) * 2,
-        0,
-      );
+    const bytes = () => {
+      let total = 0;
+      for (const frame of this.entries.values()) total += frame.data.length * 2;
+      return total;
+    };
     while (this.entries.size > this.limit || bytes() > this.maxBytes) {
-      const key = this.entries.keys().next().value;
-      if (key === undefined) break;
-      this.entries.delete(key);
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
     }
   }
 }

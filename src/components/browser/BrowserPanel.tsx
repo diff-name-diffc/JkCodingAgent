@@ -8,15 +8,9 @@ import { useBrowserPanelSession } from "./useBrowserPanelSession";
 
 const BROWSER_STATE_LABELS: Record<string, string> = {
   closed: "未启动",
-  booting: "启动中",
   starting: "启动中",
-  downloading: "下载组件中",
-  launching: "正在打开",
   ready: "就绪",
-  busy: "执行中",
-  automating: "自动化运行中（仅观察）",
   stopping: "正在停止",
-  page_closed: "页面已关闭",
 };
 
 export interface BrowserPanelProps {
@@ -30,12 +24,7 @@ export interface BrowserPanelProps {
   onClose?: () => void;
 }
 
-/**
- * 会话绑定的内嵌浏览器面板（组装壳，UI-18 拆分自单文件 570 行实现）：
- * - 会话态/事件监听/帧绘制 → useBrowserPanelSession（含切会话清屏）
- * - busy 单飞锁与全部命令 → useBrowserPanelCommands（projectPath 透传权限闸门）
- * - 头部/地址栏/舞台/日志 → 四个展示组件
- */
+/** 会话绑定的内嵌浏览器面板：会话态、命令动作与展示组件的组装壳。 */
 export function BrowserPanel({
   sessionId,
   projectPath,
@@ -55,12 +44,7 @@ export function BrowserPanel({
   const state = status?.state ?? "closed";
   const connected = state !== "closed" && state !== "page_closed";
   const pageClosed = state === "page_closed";
-  const automating = state === "automating";
-  const stateLabel = stopping
-    ? "正在停止"
-    : automating
-      ? "自动化运行中（仅观察）"
-      : (BROWSER_STATE_LABELS[state] ?? state);
+  const stateLabel = stopping ? "正在停止" : (BROWSER_STATE_LABELS[state] ?? state);
   const statusText = sessionId
     ? status?.message
       ? `${stateLabel} · ${status.message}`
@@ -79,7 +63,6 @@ export function BrowserPanel({
         statusText={statusText}
         connected={connected}
         busy={busy}
-        automating={automating}
         stopping={stopping}
         hasSession={Boolean(sessionId)}
         canOpenCurrentUrl={canOpenCurrentUrl}
@@ -95,7 +78,7 @@ export function BrowserPanel({
       <BrowserAddressBar
         url={status?.url ?? ""}
         connected={connected}
-        busy={busy || automating || stopping}
+        busy={busy || stopping}
         hasSession={Boolean(sessionId)}
         onReload={() => void commands.reloadPage()}
         onNavigate={(url) => void commands.navigateTo(url)}
@@ -103,7 +86,6 @@ export function BrowserPanel({
       <BrowserStage
         canvasRef={canvasRef}
         busy={busy || stopping}
-        readOnly={automating}
         hasSession={Boolean(sessionId)}
         connected={connected}
         pageClosed={pageClosed}

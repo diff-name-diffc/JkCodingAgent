@@ -1,7 +1,7 @@
 import { nextRovingIndex } from "./roving-index";
 
 /**
- * list-focus.ts — 列表方向键焦点移动的 DOM 薄层（UI-23d）。
+ * list-focus.ts — 列表方向键焦点移动的 DOM 薄层。
  *
  * 索引数学在 lib/roving-index（node 可测）；本模块只做「查项目 → 定位当前
  * 焦点 → 移动 focus + scrollIntoView」。用于导航列表（会话列表/侧栏/命令

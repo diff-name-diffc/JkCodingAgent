@@ -182,7 +182,7 @@ async fn prepare_tmux(
         1 => {
             let mut command = format!("tmux new-session -d -s {name}");
             if let Some(initial_command) = &params.command {
-                // 外层 shell 只把审查后的命令作为一个参数传给 tmux；命令结束后保留交互 shell，
+                // 外层 shell 只把启动命令作为一个参数传给 tmux；命令结束后保留交互 shell，
                 // 避免短命令在 attach 完成前销毁会话而误报「tmux attach 立即退出」。
                 command.push(' ');
                 command.push_str(&quote_shell_argument(&keepalive_command_arg(
@@ -205,7 +205,7 @@ async fn prepare_tmux(
 
 pub(super) fn command_state_unknown(name: &str, detail: &str) -> TermError {
     TermError::ExternalStateUnknown(format!(
-        "{detail}；远端 command 可能已执行或已结束，结果未知，禁止自动重跑。tmuxSession={name}；请先用 ssh_exec 查询该会话及任务结果，仍存活时使用同名 ssh_term_open 并省略 command 恢复。会话不存在也不表示命令未执行"
+        "{detail}；远端 command 可能已执行或已结束，结果未知，禁止自动重跑。tmux_session={name}；请先用 ssh_exec 查询该会话及任务结果，仍存活时使用同名 ssh_term_open 并省略 command 恢复。会话不存在也不表示命令未执行"
     ))
 }
 
@@ -214,7 +214,7 @@ fn bare_terminal_note(reason: &str) -> String {
 }
 
 fn tmux_install_hint() -> &'static str {
-    "可显式调用 ssh_tmux_install（支持 apt-get/dnf，经 ssh_exec 同一命令审查；需要提权时 sudo=true），成功后用 tmux=required 重开；其他系统请用 ssh_exec 检查 /etc/os-release 后自行安装。打开终端不会自动安装或注入 nohup/setsid"
+    "可显式调用 ssh_tmux_install（支持 apt-get/dnf；需要提权时 sudo=true），成功后用 tmux=required 重开；其他系统请用 ssh_exec 检查 /etc/os-release 后自行安装。打开终端不会自动安装或注入 nohup/setsid"
 }
 
 /// tmux 启动命令拼装用的单引号转义：委托 `crate::ssh_tool::shell_single_quote`
@@ -317,7 +317,7 @@ mod tests {
     use super::{keepalive_command_arg, quote_shell_argument};
 
     #[test]
-    fn reviewed_command_stays_one_outer_shell_argument() {
+    fn initial_command_stays_one_outer_shell_argument() {
         assert_eq!(
             quote_shell_argument("printf '%s' \"$HOME\""),
             "'printf '\\''%s'\\'' \"$HOME\"'"

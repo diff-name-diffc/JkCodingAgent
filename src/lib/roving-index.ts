@@ -1,5 +1,5 @@
 /**
- * roving-index.ts — 列表/标签条方向键导航的索引计算纯函数（UI-23d）。
+ * roving-index.ts — 列表/标签条方向键导航的索引计算纯函数。
  *
  * 覆盖 tablist 方向键（ContextNav 四页签）与列表 ↑↓ 导航（会话列表/命令
  * 面板）的公共数学：方向键 ±1、Home/End 跳首尾、wrap 环绕或边界钳制。

@@ -1,12 +1,10 @@
 import type { MouseEvent, RefObject } from "react";
 import { MonitorDot, Power } from "lucide-react";
-import { cn } from "../../lib/cn";
 import { Button } from "../ui/button";
 
 export interface BrowserStageProps {
   canvasRef: RefObject<HTMLCanvasElement | null>;
   busy: boolean;
-  readOnly: boolean;
   hasSession: boolean;
   connected: boolean;
   pageClosed: boolean;
@@ -17,7 +15,6 @@ export interface BrowserStageProps {
 export function BrowserStage({
   canvasRef,
   busy,
-  readOnly,
   hasSession,
   connected,
   pageClosed,
@@ -29,12 +26,9 @@ export function BrowserStage({
       {hasSession && connected ? (
         <canvas
           ref={canvasRef}
-          onClick={busy || readOnly ? undefined : onCanvasClick}
-          aria-label={readOnly ? "浏览器实时画面，自动化运行期间仅可观察" : "浏览器实时画面"}
-          className={cn(
-            "block h-full w-full bg-sidebar object-contain",
-            busy ? "cursor-progress" : readOnly ? "cursor-default" : "cursor-pointer",
-          )}
+          onClick={busy ? undefined : onCanvasClick}
+          aria-label="浏览器实时画面"
+          className={`block h-full w-full bg-sidebar object-contain ${busy ? "cursor-progress" : "cursor-pointer"}`}
         />
       ) : (
         <div className="flex max-w-xs flex-col items-center gap-3 px-6 text-center">

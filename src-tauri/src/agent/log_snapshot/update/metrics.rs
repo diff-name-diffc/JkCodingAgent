@@ -16,7 +16,7 @@ impl StageClock {
     pub(super) fn new() -> Self {
         let now = Instant::now();
         Self {
-            state: UpdateState::Reviewing,
+            state: UpdateState::Queued,
             started: now,
             total_started: now,
             metrics: SnapshotMetrics::default(),
@@ -62,7 +62,6 @@ impl StageClock {
         let elapsed = self.started.elapsed();
         let elapsed_ms = duration_ms(elapsed);
         match self.state {
-            UpdateState::Reviewing => self.metrics.review_duration_ms += elapsed_ms,
             UpdateState::Syncing => self.metrics.download_duration_ms += elapsed_ms,
             UpdateState::Indexing => self.metrics.index_duration_ms += elapsed_ms,
             UpdateState::Publishing => self.metrics.publish_duration_ms += elapsed_ms,
@@ -97,10 +96,8 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(2));
         clock.transition(UpdateState::Publishing);
         let metrics = clock.finish();
-        let stages = metrics.review_duration_ms
-            + metrics.download_duration_ms
-            + metrics.index_duration_ms
-            + metrics.publish_duration_ms;
+        let stages =
+            metrics.download_duration_ms + metrics.index_duration_ms + metrics.publish_duration_ms;
         assert!(metrics.total_duration_ms >= stages);
         assert_eq!(metrics.indexed_lines, 10);
         assert_eq!(metrics.index_bytes, 400);

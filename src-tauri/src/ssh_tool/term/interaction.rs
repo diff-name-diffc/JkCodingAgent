@@ -31,10 +31,10 @@ pub(super) fn input_hint(
         return Some("疑似 SSH 主机指纹确认；先由用户通过可信渠道核对指纹，不可套用普通 y/n 模板自动接受。未核实时可用 ssh_term_send text=\"\\u0003\" 取消");
     }
     if contains_any(&line, CHOICE_TOKENS) {
-        return Some("疑似等待确认或按键；应答模板：ssh_term_send 使用 text=\"y\"（yes/no 提示用 \"yes\"）或 text=\"n\"（\"no\"），text_mode=\"literal\"、enter=true，并填写 intent。先结合任务与 screen 决定是否同意，每次应答仍需审查");
+        return Some("疑似等待确认或按键；应答模板：ssh_term_send 使用 text=\"y\"（yes/no 提示用 \"yes\"）或 text=\"n\"（\"no\"），enter=true。先结合任务与 screen 决定是否同意。");
     }
     if contains_any(&line, ENTER_NEEDLES) {
-        return Some("疑似等待确认或按键；回车应答模板：ssh_term_send 使用 text=\"\"、text_mode=\"literal\"、enter=true，并填写 intent。不要发送字面 \\r；先确认继续操作符合任务，每次应答仍需审查");
+        return Some("疑似等待确认或按键；回车应答模板：ssh_term_send 使用 text=\"\"、enter=true。不要发送字面 \\r；先确认继续操作符合任务。");
     }
     if contains_any(&line, CONFIRM_NEEDLES)
         || [
@@ -62,6 +62,18 @@ pub(super) fn input_hint(
         );
     }
     None
+}
+
+/// 读屏时给出与工具 schema 一致的恢复参数。
+pub(super) fn exit_note(tmux: Option<&str>, note: Option<String>, exited: bool) -> Option<String> {
+    if !exited {
+        return note;
+    }
+    let prefix = note.map(|text| format!("{text}；")).unwrap_or_default();
+    Some(match tmux {
+        Some(name) => format!("{prefix}终端通道已结束；若远端 tmux 会话仍存在，可用 ssh_term_open 传 tmux_session={name} 恢复；最后一个程序退出后现场可能已结束"),
+        None => format!("{prefix}当前是裸 PTY，无法保证远端进程在断连后保活，也不能通过重开恢复现场"),
+    })
 }
 
 #[cfg(test)]

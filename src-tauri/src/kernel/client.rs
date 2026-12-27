@@ -1,4 +1,4 @@
-//! `tnbs.agent.v1.TnbsAgent` gRPC 客户端封装（严格遵循 `grpc-multi-client.md` §2 / §6 / §7）。
+//! `tnbs.agent.v1.TnbsAgent` gRPC 客户端封装（身份头、追踪头与模型路由头注入）。
 //!
 //! - 接收上限调至 64 MiB，发送上限 16 MiB
 //! - 统一注入 `x-tnbs-app-id` 与 `x-tnbs-instance-id`
@@ -12,7 +12,7 @@ use tonic::{Code, Request, Status};
 
 use super::proto::v1::tnbs_agent_client::TnbsAgentClient;
 use super::proto::v1::*;
-use super::types::{map_server_info, KernelServerInfo};
+use super::types::{map_server_info, map_thread_page, KernelServerInfo, KernelThreadDetail};
 
 pub const MAX_DECODE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_ENCODE_BYTES: usize = 16 * 1024 * 1024;
@@ -40,7 +40,33 @@ impl KernelGrpcClient {
         &self.instance_id
     }
 
-    pub async fn connect_raw(endpoint: &str) -> Result<TnbsAgentClient<Channel>, String> {
+    /// 历史与旧线程的工作目录回填共用分页接口。旧内核不能回退到全量读取。
+    pub(super) async fn thread_page(
+        &self,
+        client: &mut TnbsAgentClient<Channel>,
+        thread_id: String,
+        page_size: u32,
+        page_token: String,
+    ) -> Result<KernelThreadDetail, String> {
+        let req = self.identity_request(
+            GetThreadPageRequest {
+                thread_id: thread_id.clone(),
+                page_size,
+                page_token: page_token.clone(),
+            },
+            None,
+        )?;
+        let page = client.get_thread_page(req).await.map_err(|status| {
+            if status.code() == Code::Unimplemented {
+                "当前 tnbs-agent 不支持历史分页，请更新内核或检查 JK_TNBS_KERNEL_BIN".to_string()
+            } else {
+                format_grpc_status(&status)
+            }
+        })?;
+        map_thread_page(page.into_inner(), &thread_id, &page_token)
+    }
+
+    async fn connect_raw(endpoint: &str) -> Result<TnbsAgentClient<Channel>, String> {
         let uri = if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
             endpoint.to_string()
         } else {
@@ -62,7 +88,9 @@ impl KernelGrpcClient {
             .max_encoding_message_size(MAX_ENCODE_BYTES))
     }
 
-    pub async fn probe_server_info(endpoint: &str) -> Result<KernelServerInfo, String> {
+    pub(super) async fn probe_server_info(
+        endpoint: &str,
+    ) -> Result<(TnbsAgentClient<Channel>, KernelServerInfo), String> {
         let mut client = Self::connect_raw(endpoint).await?;
         let mut req = Request::new(GetServerInfoRequest {});
         req.set_timeout(Duration::from_secs(4));
@@ -70,7 +98,7 @@ impl KernelGrpcClient {
             .get_server_info(req)
             .await
             .map_err(|s| format_grpc_status(&s))?;
-        Ok(map_server_info(resp.into_inner()))
+        Ok((client, map_server_info(resp.into_inner())))
     }
 
     /// 构造仅需实例身份（`x-tnbs-app-id` + `x-tnbs-instance-id` + 可选 `x-tnbs-project-id`）的请求。
@@ -102,12 +130,9 @@ impl KernelGrpcClient {
         let project_id = sanitize_tnbs_token_id(&auth.project_id);
         insert_ascii(meta, "x-tnbs-project-id", &project_id)?;
         insert_ascii(meta, "x-tnbs-client-version", CLIENT_VERSION)?;
-        // 注意：authorization 传纯 API key，不带 `Bearer ` 前缀（见 grpc-multi-client.md §2）。
-        let raw_key = auth
-            .api_key
-            .trim()
-            .strip_prefix("Bearer ")
-            .unwrap_or(auth.api_key.trim());
+        // authorization 传纯 API key，不带 `Bearer ` 前缀（内核 gRPC 约定）。
+        let key = auth.api_key.trim();
+        let raw_key = key.strip_prefix("Bearer ").unwrap_or(key).trim();
         insert_ascii(meta, "authorization", raw_key)?;
         insert_ascii(
             meta,
@@ -146,9 +171,10 @@ fn insert_identity_meta(meta: &mut MetadataMap, instance_id: &str) -> Result<(),
 }
 
 fn insert_ascii(meta: &mut MetadataMap, key: &'static str, val: &str) -> Result<(), String> {
-    let parsed: MetadataValue<Ascii> = val
+    let mut parsed: MetadataValue<Ascii> = val
         .parse()
         .map_err(|e| format!("构造 gRPC metadata `{key}` 失败：{e}"))?;
+    parsed.set_sensitive(key == "authorization");
     meta.insert(key, parsed);
     Ok(())
 }
@@ -231,6 +257,7 @@ mod tests {
         let req = client.model_request((), &auth).unwrap();
         let meta = req.metadata();
         assert_eq!(meta.get("authorization").unwrap(), "sk-secret");
+        assert!(meta.get("authorization").unwrap().is_sensitive());
         assert_eq!(
             meta.get("x-tnbs-gateway-url").unwrap(),
             "https://gw.example/v1"

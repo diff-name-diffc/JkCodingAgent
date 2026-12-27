@@ -11,8 +11,10 @@ async fn wait_for_screen(fixture: &Fixture, term_id: &str, text: &str) {
         loop {
             if fixture
                 .registry
-                .screen_context_of(term_id)
-                .is_some_and(|screen| screen.contains(text))
+                .peek_screen(term_id)
+                .await
+                .unwrap()
+                .contains(text)
             {
                 break;
             }

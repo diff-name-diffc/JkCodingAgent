@@ -1,15 +1,16 @@
 //! 业务工具 MCP Server 抽象层（基于 `rmcp` `ServerHandler` + 进程内 Streamable HTTP 宿主）。
 //!
-//! 所有业务工具均通过 `ToolDispatcher` + `ToolHook` 管线统一调度，
-//! 并支持通过 `ToolSurfacePolicy` 在 `SubmitTurn` 时按需控制工具面。
+//! 所有业务工具均通过 `ToolDispatcher` + `ToolHook` 管线统一调度。
 //! 当经 `tnbs-agent` 内核调用时，从 `context.meta`（`params._meta.tnbs`）动态提取当前线程的
 //! `workspace_id`、`session_root` 与 `extra_allowed_dirs`。
 
 pub mod http_host;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use parking_lot::Mutex;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -18,42 +19,81 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use serde_json::Value;
 
-use crate::agent::review_gate::ToolReviewContext;
+use crate::agent::chat_workspace::ChatWorkspace;
 use crate::agent::tool_policy::ToolTimeoutDefaults;
-use crate::agent::tools_core::{
-    BusinessToolDeps, McpTurnToolFilter, ToolDispatcher, ToolSurfacePolicy,
-};
+use crate::agent::tools_core::{BusinessToolDeps, ToolDispatcher, ToolSurfacePolicy};
+use crate::kernel::turn_config::{ensure_workspace, turn_tools_and_prompt};
 
 pub use http_host::BusinessMcpHttpHost;
 
+// HTTP 令牌鉴别调用方，回合 ID 仅约束工具请求的线程和有效期。
+// extensions 对外部 MCP 可见，只传随机标识。
+const TURN_KEY: &str = "jk_turn_id";
+
+#[derive(Clone, Default)]
+pub(crate) struct ActiveTurns(Arc<Mutex<HashMap<String, String>>>);
+
+pub(crate) struct TurnLease {
+    turns: ActiveTurns,
+    id: String,
+}
+
+impl ActiveTurns {
+    pub(crate) fn bind(&self, thread_id: &str, meta: &mut HashMap<String, String>) -> TurnLease {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.0.lock().insert(id.clone(), thread_id.to_owned());
+        meta.insert(TURN_KEY.into(), id.clone());
+        TurnLease {
+            turns: self.clone(),
+            id,
+        }
+    }
+
+    fn check(&self, thread_id: &str, extensions: &Value) -> Result<(), String> {
+        let id = extensions[TURN_KEY]
+            .as_str()
+            .ok_or("缺少业务工具回合上下文")?;
+        if self.0.lock().get(id).map(String::as_str) != Some(thread_id) {
+            return Err("业务工具回合已结束或线程不匹配".into());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TurnLease {
+    fn drop(&mut self) {
+        self.turns.0.lock().remove(&self.id);
+    }
+}
+
 #[derive(Clone)]
 pub struct BusinessToolsMcpServer {
+    app_root: PathBuf,
+    token: String,
+    turns: ActiveTurns,
     deps: Arc<BusinessToolDeps>,
     dispatcher: Arc<ToolDispatcher>,
 }
 
 impl BusinessToolsMcpServer {
     /// 全量业务工具面（所有分组 + 标准 Hook 链）。
-    pub fn new(deps: Arc<BusinessToolDeps>) -> Self {
-        Self::for_surface(deps, ToolSurfacePolicy::all())
+    pub fn new(deps: Arc<BusinessToolDeps>, app_root: PathBuf) -> Self {
+        Self::for_surface(deps, app_root, ToolSurfacePolicy::all())
     }
 
     /// 按需工具面（针对单次 `SubmitTurn` 的分组 / 工具白名单与禁用表）。
-    pub fn for_surface(deps: Arc<BusinessToolDeps>, surface: ToolSurfacePolicy) -> Self {
+    pub fn for_surface(
+        deps: Arc<BusinessToolDeps>,
+        app_root: PathBuf,
+        surface: ToolSurfacePolicy,
+    ) -> Self {
         Self {
             deps,
+            app_root,
+            token: format!("Bearer {}", uuid::Uuid::new_v4()),
+            turns: ActiveTurns::default(),
             dispatcher: Arc::new(ToolDispatcher::with_default_groups(surface)),
         }
-    }
-
-    /// 注入自定义 `ToolDispatcher`（用于扩展自定义 Hook 或单测）。
-    pub fn with_dispatcher(deps: Arc<BusinessToolDeps>, dispatcher: Arc<ToolDispatcher>) -> Self {
-        Self { deps, dispatcher }
-    }
-
-    /// 输出与当前工具面一致的 `SubmitTurn` `McpServer.{enabled_tools, disabled_tools}` 快照。
-    pub fn mcp_turn_filter(&self) -> McpTurnToolFilter {
-        self.dispatcher.mcp_turn_filter()
     }
 
     /// 仅返回当前 `ToolSurfacePolicy` 允许暴露给内核的 MCP Tool 清单。
@@ -68,53 +108,83 @@ impl BusinessToolsMcpServer {
             .collect()
     }
 
-    /// 基于内核注入的 `params._meta.tnbs`（`thread_id` + `extensions`）动态派生单次调用依赖。
-    fn resolve_call_deps(&self, meta_val: Option<Value>) -> Arc<BusinessToolDeps> {
+    // 本机环回端口不是身份凭据。令牌只交给内置服务的 HTTP transport，
+    // 不放在所有外部服务器都能读取的 mcp_meta 中。
+    fn authenticate(&self, context: &RequestContext<RoleServer>) -> Result<(), McpError> {
+        let header = context
+            .extensions
+            .get::<http::request::Parts>()
+            .and_then(|parts| parts.headers.get(http::header::AUTHORIZATION));
+        if header.is_some_and(|h| h.as_bytes() == self.token.as_bytes()) {
+            Ok(())
+        } else {
+            Err(McpError::invalid_request("未授权的业务工具请求", None))
+        }
+    }
+
+    fn resolve_call_deps(&self, tnbs: &Value, name: &str) -> Result<Arc<BusinessToolDeps>, String> {
         let mut deps = (*self.deps).clone();
-        let mut review_config = None;
-        if let Ok(settings) = deps.db.get_settings_v2() {
-            deps.tool_timeouts = ToolTimeoutDefaults::from(&settings.tool_timeouts);
-            if settings.review.is_configured() {
-                review_config = Some(settings.review);
-            }
+        let thread_id = tnbs["thread_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .ok_or("业务工具调用缺少线程 ID")?;
+        let ext = &tnbs["extensions"];
+        if ext["workspace_id"].as_str() != Some(thread_id) {
+            return Err("业务工具工作区与线程不匹配".into());
+        }
+        self.turns.check(thread_id, ext)?;
+        let binding = deps
+            .db
+            .get_kernel_thread_binding(thread_id)
+            .map_err(|e| format!("读取工具会话失败：{e:#}"))?
+            .ok_or("业务工具会话不存在或已被删除")?;
+        let settings = deps
+            .db
+            .get_settings_v2()
+            .map_err(|e| format!("读取工具设置失败：{e:#}"))?;
+        let (names, _) =
+            turn_tools_and_prompt(&deps.db, &settings, &binding.kind, &binding.category_id)?;
+        let spec = crate::agent::tools_core::business_tool_catalog()
+            .iter()
+            .find(|spec| spec.name == name)
+            .ok_or("未注册的业务工具")?;
+        if !ToolSurfacePolicy::for_selection(&binding.kind, &names)
+            .is_some_and(|policy| policy.allows(spec.group, name))
+        {
+            return Err(format!("当前会话未启用工具 {name}"));
         }
 
-        let mut auto_approve = false;
-        let tnbs = meta_val.as_ref().and_then(|v| v.get("tnbs"));
-        if let Some(tnbs) = tnbs {
-            if let Some(thread_id) = tnbs.get("thread_id").and_then(Value::as_str) {
-                if !thread_id.trim().is_empty() {
-                    deps.workspace_id = thread_id.trim().to_string();
-                }
-            }
-            if let Some(ext) = tnbs.get("extensions") {
-                if let Some(ws) = ext.get("workspace_id").and_then(Value::as_str) {
-                    if !ws.trim().is_empty() {
-                        deps.workspace_id = ws.trim().to_string();
-                    }
-                }
-                if let Some(root) = ext.get("session_root").and_then(Value::as_str) {
-                    if !root.trim().is_empty() {
-                        let path = PathBuf::from(root);
-                        let _ = std::fs::create_dir_all(&path);
-                        deps.session_root = path;
-                    }
-                }
-                if let Some(extra_json) = ext.get("extra_allowed_dirs").and_then(Value::as_str) {
-                    if let Ok(paths) = serde_json::from_str::<Vec<String>>(extra_json) {
-                        deps.extra_allowed_dirs = paths.into_iter().map(PathBuf::from).collect();
-                    }
-                }
-                auto_approve = meta_bool(ext.get("auto_approve"));
-            }
+        // 授权目录只从宿主绑定派生，扩展字段不能扩大访问范围。
+        let cwd = PathBuf::from(binding.cwd);
+        let claimed: Vec<PathBuf> = serde_json::from_str(
+            ext["extra_allowed_dirs"]
+                .as_str()
+                .ok_or("缺少会话授权目录")?,
+        )
+        .map_err(|e| format!("会话授权目录无效：{e}"))?;
+        if !cwd.is_absolute()
+            || claimed != [cwd.clone()]
+            || !cwd.is_dir()
+            || cwd
+                .canonicalize()
+                .map_err(|e| format!("无法解析会话目录：{e}"))?
+                != cwd
+        {
+            return Err("会话授权目录与本地绑定不匹配".into());
         }
-
-        deps.review_context = ToolReviewContext {
-            config: review_config,
-            auto_approve,
-            user_task: String::new(),
-        };
-        Arc::new(deps)
+        let session_root = ensure_workspace(
+            &self.app_root,
+            &ChatWorkspace::session_directory(&self.app_root, thread_id),
+        )?;
+        if ext["session_root"].as_str().map(std::path::Path::new) != Some(session_root.as_path()) {
+            return Err("会话临时目录与本地绑定不匹配".into());
+        }
+        deps.workspace_id = thread_id.to_owned();
+        deps.session_root = session_root;
+        deps.extra_allowed_dirs = vec![cwd];
+        deps.tool_timeouts = ToolTimeoutDefaults::from(&settings.tool_timeouts);
+        Ok(Arc::new(deps))
     }
 }
 
@@ -130,8 +200,9 @@ impl ServerHandler for BusinessToolsMcpServer {
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
+        self.authenticate(&context)?;
         Ok(ListToolsResult::with_all_items(self.tools_list()))
     }
 
@@ -140,9 +211,19 @@ impl ServerHandler for BusinessToolsMcpServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        self.authenticate(&context)?;
         let args = Value::Object(request.arguments.unwrap_or_default());
-        let meta_val = serde_json::to_value(&context.meta).ok();
-        let call_deps = self.resolve_call_deps(meta_val);
+        let tnbs = context
+            .meta
+            .get("tnbs")
+            .cloned()
+            .ok_or_else(|| McpError::invalid_params("缺少内核调用上下文", None))?;
+        let name = request.name.to_string();
+        let server = self.clone();
+        let call_deps = tokio::task::spawn_blocking(move || server.resolve_call_deps(&tnbs, &name))
+            .await
+            .map_err(|e| McpError::internal_error(format!("加载业务工具上下文失败：{e}"), None))?
+            .map_err(|e| McpError::invalid_params(e, None))?;
         let result = match self
             .dispatcher
             .dispatch(call_deps, request.name.as_ref(), args)
@@ -161,92 +242,5 @@ impl ServerHandler for BusinessToolsMcpServer {
     }
 }
 
-fn meta_bool(value: Option<&Value>) -> bool {
-    match value {
-        Some(Value::Bool(b)) => *b,
-        Some(Value::String(s)) => s.eq_ignore_ascii_case("true"),
-        _ => false,
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn meta_bool_accepts_string_and_bool_true_only() {
-        assert!(meta_bool(Some(&json!("true"))));
-        assert!(meta_bool(Some(&json!(true))));
-        assert!(!meta_bool(Some(&json!("false"))));
-        assert!(!meta_bool(Some(&json!("1"))));
-        assert!(!meta_bool(None));
-    }
-}
-
-#[cfg(test)]
-mod deps_tests {
-    use super::*;
-    use crate::agent::log_snapshot::LogSnapshotManager;
-    use crate::agent::tools_core::BusinessToolDeps;
-    use crate::ssh_tool::term::TermSessionRegistry;
-    use crate::ssh_tool::SshSessionManager;
-    use crate::test_util::TempDirGuard;
-    use serde_json::json;
-
-    fn make_server(dir: &TempDirGuard) -> BusinessToolsMcpServer {
-        let db = crate::agent::db::DispatcherDb::new(dir.path().join("mcp.sqlite3")).unwrap();
-        let deps = Arc::new(BusinessToolDeps {
-            workspace_id: "template-ws".to_string(),
-            session_root: dir.path().join("template-session"),
-            extra_allowed_dirs: Vec::new(),
-            db: db.clone(),
-            ssh_manager: SshSessionManager::new(db.pool()),
-            log_snapshots: LogSnapshotManager::new(),
-            term_registry: TermSessionRegistry::new(),
-            review_context: ToolReviewContext::disabled(),
-            tool_timeouts: ToolTimeoutDefaults::default(),
-            app_handle: None,
-        });
-        BusinessToolsMcpServer::new(deps)
-    }
-
-    #[test]
-    fn resolve_call_deps_derives_workspace_dirs_and_auto_approve_from_tnbs_meta() {
-        let dir = TempDirGuard::new("mcp-deps-meta");
-        let server = make_server(&dir);
-        let new_root = dir.path().join("thread-session");
-        let meta = json!({
-            "tnbs": {
-                "thread_id": "thread-1",
-                "extensions": {
-                    "workspace_id": "ws-override",
-                    "session_root": new_root.to_string_lossy(),
-                    "extra_allowed_dirs": serde_json::to_string(&vec!["/tmp/a", "/tmp/b"]).unwrap(),
-                    "auto_approve": "true"
-                }
-            }
-        });
-        let resolved = server.resolve_call_deps(Some(meta));
-        assert_eq!(resolved.workspace_id, "ws-override");
-        assert_eq!(resolved.session_root, new_root);
-        assert!(new_root.is_dir(), "session_root 目录应在派生依赖时创建");
-        assert_eq!(resolved.extra_allowed_dirs.len(), 2);
-        assert!(resolved.review_context.auto_approve);
-    }
-
-    #[test]
-    fn resolve_call_deps_uses_thread_id_when_extensions_workspace_missing() {
-        let dir = TempDirGuard::new("mcp-deps-thread");
-        let server = make_server(&dir);
-        let meta = json!({ "tnbs": { "thread_id": "  thread-only  " } });
-        let resolved = server.resolve_call_deps(Some(meta));
-        assert_eq!(resolved.workspace_id, "thread-only");
-        assert_eq!(resolved.session_root, dir.path().join("template-session"));
-        assert!(!resolved.review_context.auto_approve);
-
-        let unchanged = server.resolve_call_deps(None);
-        assert_eq!(unchanged.workspace_id, "template-ws");
-        assert!(!unchanged.review_context.auto_approve);
-    }
-}
+pub(crate) mod deps_tests;

@@ -1,23 +1,24 @@
 /**
- * `GetThread` 历史回放（`TurnItem[]` → `KernelBlock[]`）与按模型步的分组渲染投影。
+ * `GetThreadPage` 历史回放（`TurnItem[]` → `KernelBlock[]`）与按模型步的分组渲染投影。
  * 渲染分组规则见 `step-projection.ts`；待处理的 `userInput`（`status === 'pending'`）置底浮动。
  */
 
-import type { KernelTurnItem, KernelUserInputRequested } from "../types/kernel";
+import type { KernelThreadDetail, KernelTurnItem, KernelUserInputRequested } from "../types/kernel";
 import { projectKernelRenderEntries, type KernelRenderEntry } from "./step-projection";
 import {
   MAIN_OWNER,
+  toolBlockId,
+  toolResultStatus,
+  uniqueBlockId,
   userInputBlockPending,
   type KernelBlock,
   type KernelChatState,
   type UserInputBlock,
 } from "./chat-types";
 
-const FAILED_STATUSES = new Set(["failed", "error", "cancelled", "denied", "rejected", "timeout"]);
-
 /**
  * 将 `GetThreadResponse.turns` 投影为视图块列表。
- * 保留实时流期间缓存的 `toolCallBegin` 参数（`GetThread` 不一定回放全部原始入参）。
+ * 保留实时流期间缓存的 `toolCallBegin` 参数（历史页不一定回放全部原始入参）。
  */
 export function loadKernelTurnItems(
   state: KernelChatState,
@@ -25,17 +26,20 @@ export function loadKernelTurnItems(
 ): KernelChatState {
   const cachedArgs = new Map<string, string>();
   const cachedRequestedAt = new Map<string, number>();
+  const cachedImages = new Map<string, string[]>();
   for (const block of state.blocks) {
     if (block.type === "tool" && block.arguments) {
-      cachedArgs.set(block.callId, block.arguments);
+      cachedArgs.set(toolBlockId(block.turnId, block.subagentId, block.callId), block.arguments);
     } else if (block.type === "userInput") {
-      cachedRequestedAt.set(block.callId, block.requestedAtMs);
+      cachedRequestedAt.set(`${block.turnId}:${block.callId}`, block.requestedAtMs);
+    } else if (block.type === "user" && block.requestId && block.images.length) {
+      cachedImages.set(`${block.turnId}:${block.requestId}`, block.images);
     }
   }
 
   const blocks: KernelBlock[] = [];
   let seq = state.localSeq;
-  let lastTurnId = state.turnId;
+  let lastTurnId = null;
 
   for (const item of turns) {
     if (item.turnId) lastTurnId = item.turnId;
@@ -47,14 +51,17 @@ export function loadKernelTurnItems(
         if (part.outputText) texts.push(part.outputText);
         if (part.inputImageUrl) images.push(part.inputImageUrl);
       }
+      const origin = item.userMessage.origin;
+      const turnId = origin?.turnId || item.turnId;
+      const cached = origin?.requestId && cachedImages.get(`${turnId}:${origin.requestId}`);
       blocks.push({
         type: "user",
         id: item.id || `user:${++seq}`,
-        turnId: item.turnId,
+        turnId,
         text: texts.join("\n"),
-        images,
-        originKind: item.userMessage.origin?.kind || "user",
-        requestId: item.userMessage.origin?.requestId || undefined,
+        images: images.length || !cached ? images : cached,
+        originKind: origin?.kind || "user",
+        requestId: origin?.requestId || undefined,
       });
     } else if (item.agentMessage) {
       const owner = item.agentMessage.subagentId || MAIN_OWNER;
@@ -79,38 +86,32 @@ export function loadKernelTurnItems(
           summary,
         });
       }
-    } else if (item.commandExecution) {
+    } else if (item.commandExecution || item.functionCallOutput) {
       const cmd = item.commandExecution;
-      const failed = cmd.exitCode != null && cmd.exitCode !== 0;
-      blocks.push({
-        type: "tool",
-        id: `tool:${cmd.callId || item.id}`,
-        turnId: item.turnId,
-        subagentId: cmd.subagentId ?? undefined,
-        callId: cmd.callId || item.id,
-        name: "shell",
-        arguments: cachedArgs.get(cmd.callId) ?? JSON.stringify({ command: cmd.command }),
-        output: cmd.aggregatedOutput,
-        status: failed ? "error" : "success",
-        durationMs: null,
-        attachments: [],
-      });
-    } else if (item.functionCallOutput) {
       const fc = item.functionCallOutput;
-      const status = fc.status ?? "";
-      const failed = fc.success === false || FAILED_STATUSES.has(status);
+      if (fc?.name === "request_user_input") continue;
+      const callId = (cmd ?? fc)?.callId || item.id;
+      const subagentId = (cmd ?? fc)?.subagentId || undefined;
+      const id = toolBlockId(item.turnId, subagentId, callId);
       blocks.push({
         type: "tool",
-        id: `tool:${fc.callId || item.id}`,
+        id,
         turnId: item.turnId,
-        subagentId: fc.subagentId ?? undefined,
-        callId: fc.callId || item.id,
-        name: fc.name,
-        arguments: cachedArgs.get(fc.callId) ?? "",
-        output: fc.output,
-        status: failed ? "error" : "success",
-        durationMs: fc.durationMs,
-        attachments: fc.attachments ?? [],
+        subagentId,
+        callId,
+        name: fc?.name ?? "shell",
+        arguments: cachedArgs.get(id) ?? (cmd ? JSON.stringify({ command: cmd.command }) : ""),
+        output: fc?.output ?? cmd?.aggregatedOutput ?? null,
+        // 交互进程仍存活不代表本次工具调用仍在等待结果。
+        status:
+          cmd?.status === "running"
+            ? "interactive"
+            : toolResultStatus(
+                cmd?.status ?? fc?.status,
+                cmd?.exitCode != null ? cmd.exitCode === 0 : fc?.success,
+              ),
+        durationMs: fc?.durationMs ?? null,
+        attachments: fc?.attachments ?? [],
       });
     } else if (item.subagent) {
       const s = item.subagent;
@@ -127,6 +128,7 @@ export function loadKernelTurnItems(
         modelCalls: s.modelCalls,
         modelRequestAttempts: s.modelRequestAttempts,
         totalTokens: s.totalTokens,
+        usageIncomplete: s.usageIncomplete,
         error: s.error,
       });
     } else if (item.userInput) {
@@ -143,8 +145,8 @@ export function loadKernelTurnItems(
         status: u.status || "pending",
         answer: u.answer,
         selectedOptionId: u.selectedOptionId,
-        automatic: false,
-        requestedAtMs: cachedRequestedAt.get(u.callId) ?? Date.now(),
+        automatic: u.status === "timed_out",
+        requestedAtMs: cachedRequestedAt.get(`${item.turnId}:${u.callId}`) ?? Date.now(),
       });
     } else if (item.contextCompaction) {
       blocks.push({
@@ -161,17 +163,94 @@ export function loadKernelTurnItems(
         turnId: item.turnSummary.turnId || item.turnId,
         status: item.turnSummary.status,
         failedToolCalls: item.turnSummary.failedToolCalls,
+        message: item.turnSummary.message,
       });
     }
   }
 
   return {
     ...state,
-    blocks,
+    blocks: uniqueHistoryBlocks(blocks),
     turnId: lastTurnId,
     loaded: true,
     needsReload: false,
     localSeq: seq,
+  };
+}
+
+/** 不同回合可能复用 itemId。只给新页的冲突块换键，已有滚动锚点保持不变。 */
+function uniqueHistoryBlocks(page: KernelBlock[], retained: KernelBlock[] = []): KernelBlock[] {
+  const ids = new Set(retained.map((block) => block.id));
+  return page.map((block, index) => {
+    if (!ids.has(block.id)) {
+      ids.add(block.id);
+      return block;
+    }
+    // 翻页或追加新回合时，同一条消息在页中的下标会改变，优先用 turnId 消除冲突。
+    const scoped = block.turnId ? `${block.id}~${block.turnId}` : block.id;
+    let id = scoped;
+    let suffix = index;
+    while (ids.has(id)) id = `${scoped}~${++suffix}`;
+    ids.add(id);
+    return { ...block, id };
+  });
+}
+
+type HistoryPage = Pick<KernelThreadDetail, "turns" | "nextPageToken">;
+
+/** 最新页按完整回合覆盖尾部，游标仍指向已展开范围之前。找不到交界时不能擅自拼接不连续的历史。 */
+export function mergeLatestHistory(state: KernelChatState, page: HistoryPage): KernelChatState {
+  const latest = loadKernelTurnItems(state, page.turns);
+  const first = latest.blocks[0];
+  const boundary =
+    state.loaded && page.nextPageToken && first
+      ? state.blocks.findIndex((block) =>
+          first.turnId ? block.turnId === first.turnId : !block.turnId && block.id === first.id,
+        )
+      : -1;
+  const older =
+    boundary > 0
+      ? state.blocks.slice(0, boundary).filter((b) => b.type !== "user" || !b.optimistic)
+      : [];
+  const nextPageToken = older.length ? state.nextPageToken : page.nextPageToken || null;
+  const sameBoundary = nextPageToken !== null && nextPageToken === state.nextPageToken;
+  // 已由本轮摘要独立展示的失败无需再次置底，流错误则需要保留「继续上轮」入口。
+  const reported =
+    state.error &&
+    !state.streamErrorCode &&
+    latest.blocks.some(
+      (b) =>
+        b.type === "turnSummary" &&
+        b.turnId === state.turnId &&
+        b.status === "failed" &&
+        b.message === state.error,
+    );
+  return {
+    ...latest,
+    error: reported ? null : state.error,
+    blocks: older.length ? [...older, ...uniqueHistoryBlocks(latest.blocks, older)] : latest.blocks,
+    nextPageToken,
+    hasPagedHistory: Boolean(page.nextPageToken),
+    loadingHistory: sameBoundary && state.loadingHistory,
+    historyError: sameBoundary ? state.historyError : null,
+  };
+}
+
+/** 只向前追加历史，保持当前流、草稿、审批、列表锚点及丢帧恢复标记不变。 */
+export function prependEarlierHistory(state: KernelChatState, page: HistoryPage): KernelChatState {
+  const earlier = loadKernelTurnItems({ ...state, blocks: [], streamId: -1 }, page.turns);
+  const turnIds = new Set(state.blocks.map((b) => b.turnId));
+  const unscoped = new Set(state.blocks.filter((b) => !b.turnId).map((b) => b.id));
+  const blocks = reconcilePendingUserInput(earlier, null).blocks.filter((block) =>
+    block.turnId ? !turnIds.has(block.turnId) : !unscoped.has(block.id),
+  );
+  return {
+    ...state,
+    blocks: [...uniqueHistoryBlocks(blocks, state.blocks), ...state.blocks],
+    localSeq: earlier.localSeq,
+    nextPageToken: page.nextPageToken || null,
+    loadingHistory: false,
+    historyError: null,
   };
 }
 
@@ -180,74 +259,38 @@ export function reconcilePendingUserInput(
   state: KernelChatState,
   pending: KernelUserInputRequested | null,
 ): KernelChatState {
-  if (!pending) {
-    const hasStale = state.blocks.some(userInputBlockPending);
-    if (!hasStale) return state;
-    return {
-      ...state,
-      blocks: state.blocks.map((block) =>
-        userInputBlockPending(block) ? { ...block, status: "cancelled" } : block,
-      ),
-    };
-  }
-  const index = state.blocks.findIndex(
-    (block) => block.type === "userInput" && block.callId === pending.callId,
+  if (!pending && !state.blocks.some(userInputBlockPending)) return state;
+  const blocks: KernelBlock[] = state.blocks.map((b) =>
+    userInputBlockPending(b) ? { ...b, status: "cancelled" } : b,
   );
-  if (index >= 0) {
-    const prev = state.blocks[index] as UserInputBlock;
-    const next = state.blocks.slice();
-    next[index] = {
-      ...prev,
+  if (pending) {
+    const index = state.blocks.findIndex(
+      (b) =>
+        userInputBlockPending(b) &&
+        b.callId === pending.callId &&
+        b.turnId === (state.turnId ?? ""),
+    );
+    const prev = state.blocks[index];
+    const next: UserInputBlock = {
+      type: "userInput",
+      id: prev?.id ?? uniqueBlockId(state, `userInput:${pending.callId}`),
+      turnId: state.turnId ?? "",
+      callId: pending.callId,
       question: pending.question,
       options: pending.options,
+      // GetPendingUserInput 返回剩余毫秒数，基准必须使用本次对账时间。
       timeoutMs: pending.timeoutMs,
+      requestedAtMs: Date.now(),
       kind: pending.kind || "clarification",
       status: "pending",
+      answer: null,
+      selectedOptionId: null,
+      automatic: false,
     };
-    return { ...state, blocks: next };
+    if (index >= 0) blocks[index] = next;
+    else blocks.push(next);
   }
-  return {
-    ...state,
-    blocks: [
-      ...state.blocks,
-      {
-        type: "userInput",
-        id: `userInput:${pending.callId}`,
-        turnId: state.turnId ?? "",
-        callId: pending.callId,
-        question: pending.question,
-        options: pending.options,
-        timeoutMs: pending.timeoutMs,
-        kind: pending.kind || "clarification",
-        status: "pending",
-        answer: null,
-        selectedOptionId: null,
-        automatic: false,
-        requestedAtMs: Date.now(),
-      },
-    ],
-  };
-}
-
-/**
- * 在内核 `approval` 卡片的选项中查找「允许执行」选项 id（对齐 `rust-intro/src/runtime/command_guard.rs`）：
- * - 默认推荐项是 `option_1`（拒绝执行），**绝不能**按 `recommended` 自动选择；
- * - 仅针对 `kind === "approval"` 且 `status === "pending"` 返回允许项；
- * - 找不到明确的非拒绝放行项时返回 `null`（fail-closed）。
- */
-export function findAutoApproveOption(block: KernelBlock): { id: string; label: string } | null {
-  if (block.type !== "userInput" || block.kind !== "approval" || block.status !== "pending") {
-    return null;
-  }
-  const byLabel = block.options.find(
-    (opt) =>
-      !opt.label.includes("拒绝") &&
-      (opt.label.includes("允许") || opt.label.includes("批准") || opt.label.includes("放行")),
-  );
-  if (byLabel) return { id: byLabel.id, label: byLabel.label };
-  const byId = block.options.find((opt) => opt.id === "option_2" && !opt.label.includes("拒绝"));
-  if (byId) return { id: byId.id, label: byId.label };
-  return null;
+  return { ...state, blocks };
 }
 
 export type { KernelRenderEntry, KernelStep } from "./step-projection";

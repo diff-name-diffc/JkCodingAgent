@@ -1,8 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Excalidraw } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
-// 字体离线自托管（EXCALIDRAW_ASSET_PATH），必须早于画布首次渲染。
-import "./excalidraw-setup";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { Bot, Loader2, TriangleAlert } from "lucide-react";
@@ -10,6 +8,7 @@ import { useIsDarkTheme } from "../../hooks/useIsDarkTheme";
 import { useDockedBrowserPanel } from "../../hooks/useDockedBrowserPanel";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { Button } from "../ui/button";
+import { cn } from "../../lib/cn";
 import { useSplitterKeyboard } from "../../hooks/use-splitter-keyboard";
 import { resolveCanvasTheme } from "./architecture-theme";
 import type { CanvasBlockInfo } from "./canvas-block-info";
@@ -48,7 +47,7 @@ function CanvasBlockedPanel({
         {info.message || "未知渲染错误"}
       </p>
       {info.stack ? (
-        <pre className="chat-scroll max-h-36 w-full max-w-xl overflow-auto rounded-lg border border-border-subtle bg-card p-3 text-left font-mono text-[11px] leading-5 text-muted-foreground whitespace-pre-wrap break-all">
+        <pre className="chat-scroll max-h-36 w-full max-w-xl overflow-auto rounded-lg border border-border-subtle bg-card p-3 text-left font-mono text-2xs leading-5 text-muted-foreground whitespace-pre-wrap break-all">
           {info.stack}
         </pre>
       ) : null}
@@ -201,8 +200,7 @@ export function ArchitectureView({ visible = true }: ArchitectureViewProps) {
 
   const chat = useArchitectureChat({ getCanvasApi });
 
-  // 助手默认宽像素锚定 360（设计 §5.6 规格 320–400px）；此前按视口 28% 计算，
-  // 1920px 视口默认会漂到 ~537px，画布不再占主导。
+  // 助手默认宽像素锚定 360（允许区间 320–400px），避免大视口按比例漂移过宽挤占画布。
   const {
     effectiveWidth,
     handleResizeStart,
@@ -227,12 +225,80 @@ export function ArchitectureView({ visible = true }: ArchitectureViewProps) {
     onCommit: commitChatWidth,
   });
 
+  const [shellWidth, setShellWidth] = useState(() => Math.max(0, window.innerWidth - 72));
+  const [compactPane, setCompactPane] = useState<"canvas" | "chat">("canvas");
+
+  useEffect(() => {
+    const el = shellRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => setShellWidth(el.getBoundingClientRect().width);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const isCompactShell = (shellWidth > 0 ? shellWidth : window.innerWidth - 72) < 640;
+
+  const chatForPanel = useMemo(
+    () => ({
+      ...chat,
+      updatePrefs: (next: Parameters<typeof chat.updatePrefs>[0]) => {
+        if (
+          isCompactShell &&
+          next &&
+          typeof next === "object" &&
+          "collapsed" in next &&
+          next.collapsed === true
+        ) {
+          setCompactPane("canvas");
+          return;
+        }
+        chat.updatePrefs(next);
+      },
+    }),
+    [chat, isCompactShell],
+  );
+
   return (
     <div
       ref={shellRef}
-      className="relative flex h-full min-h-0 min-w-0 w-full flex-1 overflow-hidden bg-background"
+      className={cn(
+        "relative flex h-full min-h-0 min-w-0 w-full flex-1 overflow-hidden bg-background",
+        isCompactShell ? "flex-col" : "flex-row",
+      )}
     >
-      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      {isCompactShell && (
+        <div
+          className="flex h-11 shrink-0 items-center justify-center gap-1 border-b border-border-subtle bg-sidebar px-3"
+          role="tablist"
+          aria-label="架构视图切换"
+        >
+          {(["canvas", "chat"] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={compactPane === key}
+              onClick={() => setCompactPane(key)}
+              className={cn(
+                "h-8 rounded-md px-5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                compactPane === key
+                  ? "bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {key === "canvas" ? "画布" : "助手"}
+            </button>
+          ))}
+        </div>
+      )}
+      <div
+        className={cn(
+          "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
+          isCompactShell && compactPane !== "canvas" && "hidden",
+        )}
+      >
         {doc.ready ? (
           <>
             <ErrorBoundary
@@ -286,10 +352,10 @@ export function ArchitectureView({ visible = true }: ArchitectureViewProps) {
         )}
       </div>
 
-      {collapsed ? (
+      {!isCompactShell && collapsed ? (
         <button
           type="button"
-          className="flex w-11 shrink-0 flex-col items-center gap-2.5 border-l border-border-subtle bg-sidebar py-3 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+          className="flex w-11 shrink-0 flex-col items-center gap-2.5 border-l border-border-subtle bg-sidebar py-3 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           onClick={() => chat.updatePrefs({ collapsed: false })}
           title="展开架构助手"
           aria-label="展开架构助手"
@@ -301,22 +367,28 @@ export function ArchitectureView({ visible = true }: ArchitectureViewProps) {
         </button>
       ) : (
         <>
-          <div
-            {...chatResizerKeyboard}
-            onMouseDown={handleResizeStart}
-            className="group relative z-10 w-2 shrink-0 cursor-col-resize touch-none bg-sidebar focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
-          >
-            <span
-              aria-hidden="true"
-              className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border-subtle group-hover:bg-primary group-focus-visible:bg-primary"
-            />
-          </div>
+          {!isCompactShell && (
+            <div
+              {...chatResizerKeyboard}
+              onMouseDown={handleResizeStart}
+              className="group relative z-10 w-2 shrink-0 cursor-col-resize touch-none bg-sidebar focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            >
+              <span
+                aria-hidden="true"
+                className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border-subtle group-hover:bg-primary group-focus-visible:bg-primary"
+              />
+            </div>
+          )}
           <aside
             aria-label="架构助手面板"
-            className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-border-subtle bg-background"
-            style={{ width: effectiveWidth }}
+            className={cn(
+              "flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-border-subtle bg-background",
+              isCompactShell && "w-full flex-1 border-l-0",
+              isCompactShell && compactPane !== "chat" && "hidden",
+            )}
+            style={isCompactShell ? undefined : { width: effectiveWidth }}
           >
-            <ArchitectureChatPanel chat={chat} canvasShapeCount={shapeCount} />
+            <ArchitectureChatPanel chat={chatForPanel} canvasShapeCount={shapeCount} />
           </aside>
         </>
       )}

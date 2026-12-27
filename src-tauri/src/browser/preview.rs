@@ -14,7 +14,6 @@ const LEASE: Duration = Duration::from_secs(8);
 const MAX_OBSERVERS: usize = 32;
 
 struct Observer {
-    tool_call_id: Option<String>,
     expires: Instant,
 }
 
@@ -44,14 +43,10 @@ impl BrowserManager {
         &self,
         session_id: &str,
         observer_id: String,
-        tool_call_id: Option<String>,
         visible: bool,
     ) -> Result<(), String> {
         validate_id("会话", session_id)?;
         validate_id("观察者", &observer_id)?;
-        if let Some(id) = &tool_call_id {
-            validate_id("工具调用", id)?;
-        }
         let session = if visible {
             self.session(session_id).await
         } else {
@@ -60,21 +55,7 @@ impl BrowserManager {
             };
             session
         };
-        session
-            .preview
-            .set(observer_id, tool_call_id, visible, Instant::now())
-    }
-
-    pub fn cancel_exploration(&self, session_id: &str, tool_call_id: &str) -> Result<(), String> {
-        validate_id("会话", session_id)?;
-        validate_id("工具调用", tool_call_id)?;
-        let session = self
-            .sessions
-            .lock()
-            .get(session_id)
-            .cloned()
-            .ok_or_else(|| "目标浏览器探索已结束或会话不存在".to_string())?;
-        session.cancel_exploration(tool_call_id)
+        session.preview.set(observer_id, visible, Instant::now())
     }
 }
 
@@ -87,13 +68,7 @@ fn validate_id(kind: &str, value: &str) -> Result<(), String> {
 }
 
 impl PreviewRegistry {
-    fn set(
-        &self,
-        id: String,
-        tool_call_id: Option<String>,
-        visible: bool,
-        now: Instant,
-    ) -> Result<(), String> {
+    fn set(&self, id: String, visible: bool, now: Instant) -> Result<(), String> {
         let mut leases = self.leases.lock();
         leases
             .observers
@@ -112,7 +87,6 @@ impl PreviewRegistry {
             leases.observers.insert(
                 id,
                 Observer {
-                    tool_call_id,
                     expires: now + LEASE,
                 },
             );
@@ -134,9 +108,7 @@ impl PreviewRegistry {
                     .saturating_duration_since(now)
                     .as_millis()
                     .min(LEASE.as_millis()) as u64;
-                (lease_ms > 0).then(|| {
-                    json!({"observerId":id,"toolCallId":observer.tool_call_id,"leaseMs":lease_ms})
-                })
+                (lease_ms > 0).then(|| json!({"observerId":id,"leaseMs":lease_ms}))
             })
             .collect::<Vec<_>>();
         json!({"revision":leases.revision,"observers":observers})
@@ -170,8 +142,7 @@ impl PreviewRegistry {
                         _ = closed.changed() => break,
                         result = &mut request => result,
                         _ = tokio::time::sleep(Duration::from_secs(2)) => {
-                            // 这里只报告观察失败，不能 drop 共享 JSONL 的写入 future。
-                            // 原请求结算前，watch 保留最新 revision，不发送第二个请求。
+                            // 原请求结算前不并发发送第二个预览请求。
                             if process.is_alive() {
                                 process.report_preview_error("浏览器预览同步超过 2 秒".into());
                             }
@@ -201,5 +172,3 @@ impl PreviewRegistry {
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod tests_timeout;

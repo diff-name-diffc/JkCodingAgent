@@ -109,7 +109,7 @@ pub(crate) fn log_search_parameters() -> Value {
             "cursor":{"type":"string","description":"上一页 next_cursor；绑定 generation 和查询条件。"}
         },
         "required":["snapshot_id"],
-        "anyOf":[{"required":["pattern"]},{"required":["patterns"]}]
+        "oneOf":[{"required":["pattern"]},{"required":["patterns"]}]
     })
 }
 

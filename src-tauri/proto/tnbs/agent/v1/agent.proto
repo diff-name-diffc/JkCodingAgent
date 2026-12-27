@@ -23,6 +23,7 @@
 // - v2 兼容新增会话归档与永久删除：UnarchiveThread / DeleteThread、ListThreadsRequest.archived（4）与
 //   回显它的 ListThreadsResponse.archived（3）、ThreadSummary 和 GetThreadResponse 的 archived（7）/
 //   compressed（8）。已手动归档的线程只读，续写前必须先取消归档；自动压缩不设置归档标记。
+// - v2 兼容新增 GetThreadPage（capabilities 含 "thread-page-v1"），旧 GetThread 仍返回完整历史。
 //
 // 接入流程、版本变更和错误码见 docs/grpc-multi-client.md；字段与事件负载以本文件为准。
 syntax = "proto3";
@@ -43,6 +44,8 @@ service TnbsAgent {
   // 持久化的线程。
   rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse);
   rpc GetThread(GetThreadRequest) returns (GetThreadResponse);
+  // 按时间从新向旧翻阅已落盘的可见历史，每页内按时间正序。
+  rpc GetThreadPage(GetThreadPageRequest) returns (GetThreadPageResponse);
   // 与 GetThread 使用相同的实例隔离，只能按本线程的附件 ID 读。
   rpc ReadAttachment(ReadAttachmentRequest) returns (stream AttachmentChunk);
   // 直接创建一个空线程并返回它的 id，不调用模型、不启动 MCP。创建后立即出现在 ListThreads，
@@ -159,6 +162,24 @@ message ThreadSummary {
 
 message GetThreadRequest {
   string thread_id = 1;
+}
+
+message GetThreadPageRequest {
+  string thread_id = 1;
+  // 最多返回多少个完整回合，0 取默认 50，上限 200；无回合记录独立计数，受字节预算限制实际可能更少。
+  uint32 page_size = 2;
+  // 空为最新页。后续原样传回同一线程的 next_page_token，追加新回合不会移动旧边界。
+  // 活动操作持续变化时返回 UNAVAILABLE，可重试同一请求。
+  string page_token = 3;
+}
+
+message GetThreadPageResponse {
+  // 仅 turns 限定在本页；其余字段与 GetThread 一致，record_count 是当前全线程记录数。
+  GetThreadResponse thread = 1;
+  // 非空表示还有更早的历史。页预算 32 MiB，编码响应最多 64 MiB。
+  // 单组超限报 RESOURCE_EXHAUSTED。显示缺口后可用尾部 metadata x-tnbs-history-before
+  // 继续读取更早记录。空值表示没有更早记录，缺少此字段时不能跳过。
+  string next_page_token = 2;
 }
 
 message GetThreadResponse {
@@ -554,6 +575,7 @@ message CancelTurnResponse {
 
 message ResolveUserInputRequest {
   string thread_id = 1;
+  // 取自本次 UserInputRequested 或 GetPendingUserInput 返回的交互。
   string call_id = 2;
   oneof answer {
     // 选择 user_input_requested.options 中的一项；内核返回该选项的 label 给模型。
@@ -733,6 +755,8 @@ message SubagentCompleted {
   optional string error = 9;
   // 仅本 Agent 的 HTTP 尝试次数，含重试、压缩和命令审查。
   optional uint64 model_request_attempts = 10;
+  // 至少一次模型响应缺少完整用量，计数只表示已知下限。
+  bool usage_incomplete = 11;
 }
 
 message ModelDebugEvent {
@@ -794,6 +818,7 @@ message UserInputOption {
 }
 
 message UserInputRequested {
+  // 内核为每次交互生成的不透明 ID，回答时原样回传。勿从工具 call_id 推算或复用。
   string call_id = 1;
   string question = 2;
   repeated UserInputOption options = 3;
@@ -870,6 +895,8 @@ message ContextCompactionFailed {
 message TokenCount {
   uint64 total_tokens = 1;
   optional uint64 active_context_tokens = 2;
+  // 至少一次模型响应缺少完整用量，计数只表示已知下限。
+  bool usage_incomplete = 3;
 }
 
 message Warning {
@@ -903,6 +930,8 @@ message TokenUsage {
   uint64 cached_input_tokens = 2;
   uint64 output_tokens = 3;
   uint64 total_tokens = 4;
+  // 至少一次模型响应缺少完整用量，计数只表示已知下限。
+  bool usage_incomplete = 5;
 }
 
 // ---------------------------------------------------------------------------
@@ -973,6 +1002,8 @@ message CommandExecutionItem {
   optional string aggregated_output = 3;
   optional int32 exit_code = 4;
   optional string subagent_id = 5;
+  // running 表示交互会话尚未退出，其他状态来自 ToolCallEnd。未知退出码时不填 exit_code。
+  optional string status = 6;
 }
 
 message FunctionCallOutputItem {
@@ -1001,6 +1032,8 @@ message SubagentItem {
   optional string error = 9;
   // 仅本 Agent 的 HTTP 尝试次数，含重试、压缩和命令审查。
   optional uint64 model_request_attempts = 10;
+  // 至少一次模型响应缺少完整用量，计数只表示已知下限。
+  bool usage_incomplete = 11;
 }
 
 message ContextCompactionItem {}
@@ -1009,8 +1042,11 @@ message ContextCompactionItem {}
 // failed_tool_calls 只统计主 Agent 的工具失败，子 Agent 内部的失败不计入。
 message TurnSummaryItem {
   string turn_id = 1;
+  // completed_with_tool_errors、failed 或 cancelled。
   string status = 2;
   uint32 failed_tool_calls = 3;
+  // 失败或取消时保留 TurnFailed.message。
+  optional string message = 4;
 }
 
 // 工具返回的一个媒体附件的元数据。正文不在事件或历史里，按 id 调 ReadAttachment 读取。

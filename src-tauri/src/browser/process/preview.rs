@@ -10,36 +10,13 @@ impl BrowserProcess {
     }
 
     pub(in crate::browser) fn report_preview_error(&self, message: String) {
-        let tool_call_id = self
-            .agent
-            .lock()
-            .as_ref()
-            .map(|binding| binding.tool_call_id.clone());
-        let payload = json!({"sessionId":self.session_id,"streamId":self.stream_id,
-            "toolCallId":tool_call_id,"message":message});
+        let payload =
+            json!({"sessionId":self.session_id,"streamId":self.stream_id,"message":message});
         (self.events)("browser-preview-error", payload.clone());
         (self.events)("browser-log", payload);
     }
 
-    fn matches_preview_context(&self, value: &Value) -> bool {
-        let binding = self.agent.lock();
-        match binding.as_ref() {
-            Some(binding) => {
-                value.get("runId").and_then(Value::as_str) == Some(binding.run_id.as_str())
-                    && value.get("toolCallId").and_then(Value::as_str)
-                        == Some(binding.tool_call_id.as_str())
-            }
-            None => {
-                value.get("runId").is_some_and(Value::is_null)
-                    && value.get("toolCallId").is_some_and(Value::is_null)
-            }
-        }
-    }
-
     pub(super) fn handle_preview_error(&self, mut value: Value) {
-        if !self.matches_preview_context(&value) {
-            return;
-        }
         value
             .as_object_mut()
             .expect("已校验预览事件对象")
@@ -49,9 +26,7 @@ impl BrowserProcess {
     }
 
     pub(super) fn handle_frame(&self, mut value: Value) {
-        if !self.matches_preview_context(&value)
-            || value.get("capturedAt").and_then(Value::as_u64).is_none()
-        {
+        if value.get("capturedAt").and_then(Value::as_u64).is_none() {
             return;
         }
         let Some(sequence) = value.get("sequence").and_then(Value::as_u64) else {

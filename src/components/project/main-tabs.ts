@@ -72,7 +72,7 @@ export function openDiffTab(state: EditorTabsState, diff: OpenDiff): EditorTabsS
 }
 
 /**
- * 打开/激活浏览器预览标签（UI-18）：工作区单例，幂等激活。
+ * 打开/激活浏览器预览标签：工作区单例，幂等激活。
  * 关标签 = 隐藏面板，不停浏览器进程（进程生命周期由面板内命令与 dock 承担）。
  */
 export function openBrowserTab(state: EditorTabsState, title = "浏览器"): EditorTabsState {

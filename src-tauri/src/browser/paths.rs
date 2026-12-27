@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
 use tokio::process::Command;
@@ -47,15 +47,7 @@ pub(super) fn sidecar_command(driver: &std::path::Path) -> Command {
             })
             .unwrap_or_else(|| PathBuf::from("uv"));
         let mut command = Command::new(uv);
-        command.args([
-            "run",
-            "--no-project",
-            "--python",
-            "3.12",
-            "--with",
-            "browser-use==0.13.11",
-            "python",
-        ]);
+        configure_uv_sidecar(&mut command, driver);
         command
     };
     command
@@ -69,4 +61,43 @@ pub(super) fn sidecar_command(driver: &std::path::Path) -> Command {
         .env("BROWSER_USE_DISABLE_EXTENSIONS", "1")
         .env("BROWSER_USE_LOGGING_LEVEL", "error");
     command
+}
+
+fn configure_uv_sidecar(command: &mut Command, driver: &Path) {
+    command
+        .arg("run")
+        .arg("--no-project")
+        .arg("--python")
+        .arg("3.12")
+        .arg("--with-requirements")
+        .arg(driver.with_file_name("requirements.txt"))
+        .arg("python");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uv_sidecar_args_use_adjacent_requirements_file() {
+        let mut command = Command::new("uv");
+        configure_uv_sidecar(&mut command, Path::new("/app/browser-sidecar/driver.py"));
+        let args: Vec<_> = command
+            .as_std()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "run",
+                "--no-project",
+                "--python",
+                "3.12",
+                "--with-requirements",
+                "/app/browser-sidecar/requirements.txt",
+                "python",
+            ]
+        );
+    }
 }

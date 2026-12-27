@@ -4,7 +4,7 @@
  * `formatCanvasSnapshot` 为纯投影函数（可注入假数据单测）；
  * `collectCanvasSnapshot` 负责从 Excalidraw 场景（api + 元素数组）读取原始数据。
  *
- * 快照行格式（与后端系统提示词 `prompt.rs` 的感知章节同步维护）：
+ * 快照行格式（作为上下文附件注入架构助手回合）：
  * - 形状：`[形状id] 类型 "文本" x=.. y=.. w=.. h=.. [parent=形状id] [locked]`
  * - 箭头：`[形状id] arrow "标注" from=形状id to=形状id`（缺端标注该端未连接；
  *   两端皆未连接的自由箭头退回位置尺寸表示）

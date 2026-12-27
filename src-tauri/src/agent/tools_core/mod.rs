@@ -2,9 +2,9 @@
 //!
 //! 设计要点：
 //! - **按业务分组（`ToolGroup`）**：`Ssh` / `SshTerm` / `LogSnapshot` / `Media` / `Browser`
-//! - **统一调度（`ToolDispatcher`）+ Hook 管线（`ToolHook`）**：Allowlist / PathSandbox / SshSecurityReview / AuditLog
+//! - **统一调度（`ToolDispatcher`）+ Hook 管线（`ToolHook`）**：Allowlist / PathSandbox / AuditLog
 //! - **按需工具面（`ToolSurfacePolicy`）**：与 `SubmitTurn` 的 `McpServer.{enabled_tools, disabled_tools}` 同源
-//! - **明确下线内核已具备的能力**：不包含本地 shell / 代码执行 / 本地文件读写 / PTC 工具
+//! - 本地 shell、代码执行与本地文件读写由内核原生提供，不在业务 MCP 重复暴露
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,7 +12,6 @@ use std::path::PathBuf;
 
 use crate::agent::db::DispatcherDb;
 use crate::agent::log_snapshot::LogSnapshotManager;
-use crate::agent::review_gate::ToolReviewContext;
 use crate::agent::tool_error::ToolError;
 use crate::agent::tool_policy::ToolTimeoutDefaults;
 use crate::ssh_tool::term::TermSessionRegistry;
@@ -33,8 +32,7 @@ pub(crate) mod sync_tool;
 mod tests;
 
 pub use dispatcher::ToolDispatcher;
-pub use hooks::ToolHook;
-pub use surface::{McpTurnToolFilter, ToolSurfacePolicy};
+pub use surface::ToolSurfacePolicy;
 
 /// 业务工具分组（与内核已有能力严格隔离）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -48,19 +46,11 @@ pub enum ToolGroup {
     LogSnapshot,
     /// 多媒体生成、编辑与拉取。
     Media,
-    /// 浏览器 URL 规范化与本地授权路径校验。
+    /// 在内置浏览器中打开已授权的 URL。
     Browser,
 }
 
 impl ToolGroup {
-    pub const ALL: &'static [ToolGroup] = &[
-        ToolGroup::Ssh,
-        ToolGroup::SshTerm,
-        ToolGroup::LogSnapshot,
-        ToolGroup::Media,
-        ToolGroup::Browser,
-    ];
-
     pub fn as_str(self) -> &'static str {
         match self {
             ToolGroup::Ssh => "ssh",
@@ -82,7 +72,6 @@ pub struct BusinessToolDeps {
     pub(crate) ssh_manager: SshSessionManager,
     pub(crate) log_snapshots: LogSnapshotManager,
     pub(crate) term_registry: TermSessionRegistry,
-    pub(crate) review_context: ToolReviewContext,
     pub(crate) tool_timeouts: ToolTimeoutDefaults,
     pub(crate) app_handle: Option<tauri::AppHandle>,
 }
@@ -103,7 +92,7 @@ pub struct BusinessToolSpec {
     pub input_schema: Value,
 }
 
-/// 统一工具输出（可扩展图片/附件块以对接 MCP `MediaAttachment`）。
+/// 统一工具输出（文本 JSON 与可选图片块，由 MCP 层映射为 ContentBlock）。
 #[derive(Debug, Clone)]
 pub struct ToolOutput {
     pub text: String,
@@ -111,13 +100,6 @@ pub struct ToolOutput {
 }
 
 impl ToolOutput {
-    pub fn text(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            images: Vec::new(),
-        }
-    }
-
     pub fn json_pretty<T: Serialize>(value: &T) -> Result<Self, ToolError> {
         let text = serde_json::to_string_pretty(value)
             .map_err(|e| ToolError::new(format!("错误：序列化工具输出失败：{e}")))?;
@@ -137,6 +119,9 @@ impl ToolOutput {
 }
 
 /// 枚举全量已注册的业务工具及其分组与 JSON Schema。
-pub fn business_tool_catalog() -> Vec<BusinessToolSpec> {
-    ToolDispatcher::with_default_groups(ToolSurfacePolicy::all()).all_specs()
+pub fn business_tool_catalog() -> &'static [BusinessToolSpec] {
+    static CATALOG: std::sync::LazyLock<Vec<BusinessToolSpec>> = std::sync::LazyLock::new(|| {
+        ToolDispatcher::with_default_groups(ToolSurfacePolicy::all()).all_specs()
+    });
+    &CATALOG
 }

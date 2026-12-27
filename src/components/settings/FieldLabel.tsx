@@ -3,14 +3,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 export function FieldLabel({ label, tip }: { label: string; tip?: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+    <span className="inline-flex items-center gap-1 text-xs font-medium text-foreground pointer-coarse:gap-0">
       <span>{label}</span>
       {tip && (
         <Tooltip>
           <TooltipTrigger asChild>
             <button
               type="button"
-              className="inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+              className="inline-flex size-control-xs shrink-0 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring pointer-coarse:size-control-touch"
               aria-label={`${label}说明`}
             >
               <CircleHelp className="size-3.5" strokeWidth={1.6} aria-hidden="true" />

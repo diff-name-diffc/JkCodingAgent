@@ -156,9 +156,14 @@ export function useArchitectureChat({
     const targetSessionId = prefsRef.current.sessionId;
     if (!targetSessionId) return;
     try {
-      await cancelKernelTurn(targetSessionId);
+      if (
+        !(await cancelKernelTurn(targetSessionId)) &&
+        prefsRef.current.sessionId === targetSessionId
+      )
+        setSendError("没有可停止的回合，生成可能已结束。");
     } catch (error) {
-      console.error("停止架构助手运行失败:", error);
+      if (prefsRef.current.sessionId === targetSessionId)
+        setSendError(`停止架构助手失败：${String(error)}`);
     }
   }, []);
 

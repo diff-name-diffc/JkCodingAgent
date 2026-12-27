@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useId } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GitCommit, GitPullRequest, Loader2, Minus, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { useCancellableInvoke } from "../hooks/useCancellableInvoke";
-import { fileName } from "../utils";
+import { fileName } from "../utils/filePaths";
 import {
   ErrorRow,
   FileRow,
@@ -169,7 +169,7 @@ export function GitChanges({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-sidebar">
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2.5 text-[11px] text-muted-foreground">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2.5 text-2xs text-muted-foreground">
         <span className="tabular-nums">
           {changes.length === 0 ? "工作区干净" : `${changes.length} 个文件变更`}
         </span>
@@ -303,11 +303,11 @@ export function GitChanges({
           if (!commitDisabled) void handleCommit();
         }}
       >
-        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
           <span>
             {nothingStaged ? "尚未暂存文件" : `将提交 ${stagedFiles.length} 个已暂存文件`}
           </span>
-          <span className="hidden text-[10px] @md:inline">⌘/Ctrl + Enter</span>
+          <span className="hidden text-2xs @md:inline">⌘/Ctrl + Enter</span>
         </div>
 
         <div className="relative">
@@ -374,7 +374,7 @@ export function GitChanges({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-6 text-[11px]"
+                className="h-6 text-2xs"
                 onClick={commitError.retry}
               >
                 重试
@@ -383,7 +383,7 @@ export function GitChanges({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-6 text-[11px]"
+                className="h-6 text-2xs"
                 onClick={() => setCommitError(null)}
               >
                 关闭

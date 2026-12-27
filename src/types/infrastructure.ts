@@ -89,20 +89,12 @@ export interface SshServerConfig {
   privateKeyPassphrase: string;
   description: string;
   tags: string[];
-  reviewEnabled: boolean;
   defaultTimeoutSecs: number;
   maxOutputBytes: number;
 }
 
 export interface SshToolsConfig {
   servers: SshServerConfig[];
-}
-
-export interface SshAuditReview {
-  allowed: boolean;
-  reason: string;
-  /** AI 审查未自动放行、经用户弹窗确认后放行（区别于审查直接通过；仅 true 时序列化）。 */
-  userApproved?: boolean;
 }
 
 export interface SshAuditRecord {
@@ -121,10 +113,9 @@ export interface SshAuditRecord {
   interactiveBlocked?: boolean;
   /** 终止时尾部命中的交互提示符类别（只读诊断；null/缺省表示没有）。 */
   promptHint?: string | null;
-  /** 是否以 sudo 提权执行（命令审查记录）。 */
+  /** 是否以 sudo 提权执行。 */
   elevated?: boolean;
   error?: string | null;
-  review?: SshAuditReview | null;
 }
 
 export interface SshAuditLog {
@@ -141,18 +132,7 @@ export interface SshMemoPayload {
 
 export interface BrowserStatus {
   sessionId: string;
-  state:
-    | "booting"
-    | "starting"
-    | "downloading"
-    | "launching"
-    | "ready"
-    | "busy"
-    | "automating"
-    | "stopping"
-    | "page_closed"
-    | "closed"
-    | string;
+  state: string;
   url?: string | null;
   message?: string | null;
 }
@@ -160,8 +140,6 @@ export interface BrowserStatus {
 export interface BrowserFrameEvent {
   sessionId: string;
   streamId: string;
-  runId: string | null;
-  toolCallId: string | null;
   sequence: number;
   capturedAt: number;
   url: string | null;
@@ -173,7 +151,6 @@ export interface BrowserFrameEvent {
 export interface BrowserPreviewErrorEvent {
   sessionId: string;
   streamId: string;
-  toolCallId: string | null;
   message: string;
 }
 

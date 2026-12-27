@@ -14,8 +14,6 @@ pub(crate) mod resolve;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use resolve::sanitize_tool_name;
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;

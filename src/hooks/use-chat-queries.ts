@@ -12,12 +12,17 @@ import type {
 import { ARCH_DESIGN_CATEGORY } from "../types/architecture";
 import { bindPurpose, type PurposeKind } from "../components/settings/providers/provider-registry";
 import {
+  CHAT_MODELS_QUERY_KEY,
+  refreshCachedChatCategories,
+  saveAhaSettingsUpdate,
+} from "../components/settings/use-aha-settings";
+import {
   SESSION_QUERY_KEYS,
   summaryToChatSession,
   useSessionListEventMerge,
 } from "./use-session-queries";
 
-export const CHAT_MODELS_QUERY_KEY = ["chat", "models"] as const;
+export { CHAT_MODELS_QUERY_KEY };
 
 const QUERY_KEYS = {
   sessions: (category?: string) =>
@@ -124,6 +129,7 @@ export function useCreateChatCategory() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: QUERY_KEYS.categories });
+      return refreshCachedChatCategories();
     },
   });
 }
@@ -141,6 +147,7 @@ export function useUpdateChatCategory() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: QUERY_KEYS.categories });
       void qc.invalidateQueries({ queryKey: ["chat", "sessions"] });
+      return refreshCachedChatCategories();
     },
   });
 }
@@ -149,9 +156,10 @@ export function useDeleteChatCategory() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (categoryId: string) => invoke<void>("chat_delete_category", { categoryId }),
-    onSuccess: () => {
+    onSuccess: (_data, categoryId) => {
       void qc.invalidateQueries({ queryKey: QUERY_KEYS.categories });
       void qc.invalidateQueries({ queryKey: ["chat", "sessions"] });
+      return refreshCachedChatCategories(categoryId);
     },
   });
 }
@@ -181,15 +189,8 @@ export function useChatModelsQuery() {
 }
 
 export function useBindChatModel() {
-  const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ kind, entry }: { kind: PurposeKind; entry: ModelLibraryEntry }) => {
-      const current = await invoke<AhaSettingsV2>("aha_get_settings_v2");
-      const next = bindPurpose(current, kind, entry);
-      return invoke<AhaSettingsV2>("aha_save_settings_v2", { settings: next });
-    },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: CHAT_MODELS_QUERY_KEY });
-    },
+    mutationFn: ({ kind, entry }: { kind: PurposeKind; entry: ModelLibraryEntry }) =>
+      saveAhaSettingsUpdate((settings) => bindPurpose(settings, kind, entry)),
   });
 }

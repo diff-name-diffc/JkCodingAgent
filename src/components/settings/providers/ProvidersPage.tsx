@@ -35,7 +35,7 @@ export function ProvidersPage({ initialCategory }: { initialCategory?: ModelCate
 
   const tabsListRef = useRef<HTMLDivElement>(null);
 
-  // 分类切换时把选中标签滚入可视区（窄宽横向滚动下保证「选中可见」，UI-21b）。
+  // 分类切换时把选中标签滚入可视区（窄宽横向滚动下保证「选中可见」）。
   useEffect(() => {
     const active = tabsListRef.current?.querySelector('[data-state="active"]');
     active?.scrollIntoView({ inline: "nearest", block: "nearest" });
@@ -63,8 +63,8 @@ export function ProvidersPage({ initialCategory }: { initialCategory?: ModelCate
   const settings = store.settings;
 
   return (
-    <div className="space-y-6">
-      {/* 标题由设置外壳头部统一承担（UI-21 去重复标题），此处仅保留描述。 */}
+    <div className="@container space-y-6">
+      {/* 标题由设置外壳头部统一承担（去重复标题），此处仅保留描述。 */}
       <p className="text-xs leading-5 text-muted-foreground">
         按模型调用方式分类维护模型（各自独立的地址和密钥），然后在「模型用途」中为各功能选择模型。
       </p>
@@ -75,13 +75,14 @@ export function ProvidersPage({ initialCategory }: { initialCategory?: ModelCate
       >
         <TabsList
           ref={tabsListRef}
-          className="mt-3 flex h-auto w-fit max-w-full flex-wrap justify-start gap-1 rounded-lg bg-muted p-1"
+          aria-label="模型服务分类"
+          className="grid h-auto w-full grid-cols-2 @3xs:grid-cols-4 @md:grid-cols-7 @lg:w-fit"
         >
           {CATEGORY_DEFS.map((def) => (
             <TabsTrigger
               key={def.category}
               value={def.category}
-              className="h-7 px-2.5 text-xs data-[state=active]:font-semibold"
+              className="h-control-sm px-1 @lg:px-2.5 data-[state=active]:font-semibold"
             >
               {def.label}
             </TabsTrigger>
@@ -94,7 +95,7 @@ export function ProvidersPage({ initialCategory }: { initialCategory?: ModelCate
             <TabsContent key={def.category} value={def.category}>
               <div className="space-y-3 pt-1">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
+                  <p className="min-w-0 grow basis-40 text-xs leading-5 text-muted-foreground">
                     {def.description}
                   </p>
                   <Button type="button" size="sm" onClick={() => handleAdd(def.category)}>

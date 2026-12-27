@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  CODE_EDITOR_CONTAINER_SELECTOR,
-  TERMINAL_CONTAINER_SELECTOR,
   isImeComposing,
-  isInsideContainer,
   isMacPlatform,
-  isTypingTarget,
   matchesBinding,
   shouldSkipBinding,
   type EventTargetLike,
@@ -65,53 +61,28 @@ describe("isMacPlatform", () => {
   });
 });
 
-// ── isImeComposing（B-25 收敛：React 合成事件与原生事件共用）──────────────
+// ── isImeComposing（React 合成事件与原生事件共用）──────────────
 
 describe("isImeComposing", () => {
-  it("isComposing=true 判定组合期", () => {
-    expect(isImeComposing(keyEvent({ isComposing: true }))).toBe(true);
+  it.each([
+    { isComposing: true },
+    { keyCode: 229 },
+    { which: 229 },
+    { key: "Process" },
+    { nativeEvent: { isComposing: true } },
+    { nativeEvent: { keyCode: 229 } },
+    { nativeEvent: { which: 229 } },
+    { key: "Enter", keyCode: 13, nativeEvent: { isComposing: true } },
+  ])("组合期信号 %j 判定为组合期", (overrides) => {
+    expect(isImeComposing(keyEvent(overrides))).toBe(true);
   });
 
-  it("keyCode/which 229 判定组合期（macOS 中文输入法候选确认）", () => {
-    expect(isImeComposing(keyEvent({ keyCode: 229 }))).toBe(true);
-    expect(isImeComposing(keyEvent({ which: 229 }))).toBe(true);
-  });
-
-  it('key === "Process" 判定组合期', () => {
-    expect(isImeComposing(keyEvent({ key: "Process" }))).toBe(true);
-  });
-
-  it("React 合成事件路径：nativeEvent.isComposing 判定组合期", () => {
-    expect(isImeComposing(keyEvent({ nativeEvent: { isComposing: true } }))).toBe(true);
-  });
-
-  it("React 合成事件路径：nativeEvent.keyCode/which 229 判定组合期", () => {
-    expect(isImeComposing(keyEvent({ nativeEvent: { keyCode: 229 } }))).toBe(true);
-    expect(isImeComposing(keyEvent({ nativeEvent: { which: 229 } }))).toBe(true);
-  });
-
-  it("中文输入法组合中的候选确认 Enter（macOS Chrome 形状）判为组合期，不发送", () => {
-    expect(
-      isImeComposing(keyEvent({ key: "Enter", keyCode: 13, nativeEvent: { isComposing: true } })),
-    ).toBe(true);
-  });
-
-  it("组合刚结束的 Enter（compositionend 已触发）正常放行发送", () => {
-    expect(
-      isImeComposing(
-        keyEvent({
-          key: "Enter",
-          keyCode: 13,
-          isComposing: false,
-          nativeEvent: { isComposing: false },
-        }),
-      ),
-    ).toBe(false);
-  });
-
-  it("普通按键不算组合期（顶层与 nativeEvent 均无信号）", () => {
-    expect(isImeComposing(keyEvent())).toBe(false);
-    expect(isImeComposing(keyEvent({ nativeEvent: {} }))).toBe(false);
+  it.each([
+    { key: "Enter", keyCode: 13, isComposing: false, nativeEvent: { isComposing: false } },
+    {},
+    { nativeEvent: {} },
+  ])("无组合期信号 %j 不拦截", (overrides) => {
+    expect(isImeComposing(keyEvent(overrides))).toBe(false);
   });
 });
 
@@ -150,38 +121,6 @@ describe("matchesBinding", () => {
   });
 });
 
-// ── isTypingTarget / isInsideContainer ────────────────────────────────────
-
-describe("isTypingTarget", () => {
-  it("input/textarea/contentEditable 判为输入目标", () => {
-    expect(isTypingTarget(targetStub({ tagName: "INPUT" }))).toBe(true);
-    expect(isTypingTarget(targetStub({ tagName: "TEXTAREA" }))).toBe(true);
-    expect(isTypingTarget(targetStub({ tagName: "DIV", isContentEditable: true }))).toBe(true);
-  });
-
-  it("普通元素与 null 不是输入目标", () => {
-    expect(isTypingTarget(targetStub({ tagName: "DIV" }))).toBe(false);
-    expect(isTypingTarget(null)).toBe(false);
-    expect(isTypingTarget(undefined)).toBe(false);
-  });
-});
-
-describe("isInsideContainer", () => {
-  it("closest 命中选择器时判定容器内", () => {
-    expect(
-      isInsideContainer(
-        targetStub({ tagName: "TEXTAREA", containers: [TERMINAL_CONTAINER_SELECTOR] }),
-        TERMINAL_CONTAINER_SELECTOR,
-      ),
-    ).toBe(true);
-  });
-
-  it("无 closest 能力（如 document）时安全返回 false", () => {
-    expect(isInsideContainer({ tagName: "DIV" }, CODE_EDITOR_CONTAINER_SELECTOR)).toBe(false);
-    expect(isInsideContainer(null, CODE_EDITOR_CONTAINER_SELECTOR)).toBe(false);
-  });
-});
-
 // ── shouldSkipBinding（统一让路裁决）───────────────────────────────────────
 
 describe("shouldSkipBinding", () => {
@@ -202,7 +141,7 @@ describe("shouldSkipBinding", () => {
   it("非 Mac + 终端内 + Mod 键 → 放行给 shell（Ctrl+K/L/N/J 不被抢）", () => {
     const xtermTextarea = targetStub({
       tagName: "TEXTAREA",
-      containers: [TERMINAL_CONTAINER_SELECTOR],
+      containers: [".xterm"],
     });
     for (const key of ["k", "l", "n", "j"]) {
       expect(
@@ -218,7 +157,7 @@ describe("shouldSkipBinding", () => {
   it("Mac + 终端内 + Cmd 键 → 应用级快捷键照常触发（Cmd 不进终端）", () => {
     const xtermTextarea = targetStub({
       tagName: "TEXTAREA",
-      containers: [TERMINAL_CONTAINER_SELECTOR],
+      containers: [".xterm"],
     });
     expect(shouldSkipBinding(keyEvent({ metaKey: true, target: xtermTextarea }), MOD_K, true)).toBe(
       false,
@@ -228,7 +167,7 @@ describe("shouldSkipBinding", () => {
   it("终端内的裸键仍按输入目标豁免（xterm-helper-textarea）", () => {
     const xtermTextarea = targetStub({
       tagName: "TEXTAREA",
-      containers: [TERMINAL_CONTAINER_SELECTOR],
+      containers: [".xterm"],
     });
     expect(
       shouldSkipBinding(keyEvent({ key: "Escape", target: xtermTextarea }), PLAIN_ESCAPE, false),
@@ -238,7 +177,7 @@ describe("shouldSkipBinding", () => {
   it("Monaco 内：allowInEditor 默认 true 应用级键放行", () => {
     const monacoTextarea = targetStub({
       tagName: "TEXTAREA",
-      containers: [CODE_EDITOR_CONTAINER_SELECTOR],
+      containers: [".monaco-editor"],
     });
     expect(
       shouldSkipBinding(keyEvent({ metaKey: true, target: monacoTextarea }), MOD_K, true),
@@ -248,7 +187,7 @@ describe("shouldSkipBinding", () => {
   it("Monaco 内：allowInEditor=false 的绑定让路给编辑器", () => {
     const monacoTextarea = targetStub({
       tagName: "TEXTAREA",
-      containers: [CODE_EDITOR_CONTAINER_SELECTOR],
+      containers: [".monaco-editor"],
     });
     expect(
       shouldSkipBinding(
@@ -270,7 +209,7 @@ describe("shouldSkipBinding", () => {
     expect(shouldSkipBinding(keyEvent({ metaKey: true }), MOD_K, false)).toBe(false);
   });
 
-  // ── ⑤ Radix 弹层跨栈让路（UI-23 遗留登记）─────────────────────────────
+  // ── ⑤ Radix 弹层跨栈让路─────────────────────────────
 
   it("Radix 弹层打开时 Mod 组合键跨栈让路（Cmd 与 Ctrl 平台一致）", () => {
     const modalOpen = () => true;
@@ -348,7 +287,7 @@ describe("shouldSkipBinding", () => {
   });
 });
 
-// ── 键位注册表无歧义门禁（UI-23d）──────────────────────────────────────────
+// ── 键位注册表无歧义门禁──────────────────────────────────────────
 //
 // 手工镜像的应用级注册表：use-chat-shortcuts（Mod+K/N/B/L、Mod+Shift+A、
 // Escape）、ProjectPage 工作区键位（Mod+1..4、Mod+J）与 MessageList 的失败

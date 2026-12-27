@@ -20,8 +20,6 @@ function frame(sequence = 1): BrowserFrameEvent {
   return {
     sessionId: "session",
     streamId: "stream",
-    runId: "run",
-    toolCallId: "call",
     sequence,
     capturedAt: 1000 + sequence,
     url: null,

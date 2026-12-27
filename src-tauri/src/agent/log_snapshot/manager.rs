@@ -147,17 +147,6 @@ impl LogSnapshotManager {
             }
             jobs.insert(key.clone(), handle);
         }
-        let persisted = load({
-            let store = store.clone();
-            let record = record.clone();
-            move || store.write_update(&record)
-        })
-        .await
-        .and_then(|result| result);
-        if let Err(error) = persisted {
-            self.inner.jobs.lock().remove(&key);
-            return Err(error);
-        }
         let lease = self.lease(&key);
         let manager = self.clone();
         let job = UpdateJob {
@@ -168,10 +157,30 @@ impl LogSnapshotManager {
             current,
             lease,
         };
+        // 登记后由后台任务持有完整生命周期。即使调用方在初次持久化期间断开，
+        // 也必须撤销登记，避免残留的 Queued 永久阻塞删除与后续更新。
+        let (started, received) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
+            let persisted = load({
+                let store = store.clone();
+                let record = record.clone();
+                move || store.write_update(&record)
+            })
+            .await
+            .and_then(|result| result);
+            if let Err(error) = persisted {
+                manager.inner.jobs.lock().remove(&key);
+                let _ = started.send(Err(error));
+                return;
+            }
+            if started.send(Ok(record)).is_err() {
+                let _ = manager.cancel(&key.workspace_id, &key.snapshot_id);
+            }
             manager.run_update(context, store, key, job, reporter).await;
         });
-        Ok(record)
+        received
+            .await
+            .map_err(|error| format!("日志快照启动任务中断：{error}"))?
     }
 
     async fn run_update(
@@ -187,6 +196,10 @@ impl LogSnapshotManager {
         let snapshot_id = job.snapshot_id.clone();
         let job_id = job.job_id.clone();
         let result = tokio::select! {
+            biased;
+            _ = crate::shared::cancel::wait_for_cancel(Some(cancel)) => {
+                Err(UpdateFailure { cancelled: true, message: "日志快照更新在排队时已取消".into() })
+            }
             permit = slots.acquire_owned() => {
                 match permit {
                     Ok(_permit) => {
@@ -204,30 +217,28 @@ impl LogSnapshotManager {
                     Err(error) => Err(UpdateFailure { cancelled: false, message: format!("日志更新队列已关闭：{error}") }),
                 }
             }
-            _ = crate::shared::cancel::wait_for_cancel(Some(cancel)) => {
-                Err(UpdateFailure { cancelled: true, message: "日志快照更新在排队时已取消".into() })
-            }
         };
         let failed = result.is_err();
         if failed {
-            let _ = load({
-                let store = store.clone();
-                let snapshot_id = snapshot_id.clone();
-                let job_id = job_id.clone();
-                move || store.cleanup_staging(&snapshot_id, &job_id)
-            })
-            .await;
+            let staging = store.clone();
+            if let Err(error) = load(move || staging.cleanup_staging(&snapshot_id, &job_id))
+                .await
+                .and_then(|result| result)
+            {
+                eprintln!("清理日志快照暂存目录失败：{error}");
+            }
         }
         match result {
             Ok(manifest) => reporter.finish(Ok((manifest.raw_bytes, manifest.files.len()))),
             Err(error) => reporter.finish(Err(error)),
         }
         let record = reporter.record();
-        let _ = load({
-            let store = store.clone();
-            move || store.write_update(&record)
-        })
-        .await;
+        if let Err(error) = load(move || store.write_update(&record))
+            .await
+            .and_then(|result| result)
+        {
+            eprintln!("写入日志快照终态失败：{error}");
+        }
         self.inner.jobs.lock().remove(&key);
         reporter.notify();
     }
@@ -263,12 +274,13 @@ impl LogSnapshotManager {
             workspace_id: workspace_id.to_string(),
             snapshot_id: snapshot_id.to_string(),
         };
-        Ok(self
+        let cancel = self
             .inner
             .jobs
             .lock()
             .get(&key)
-            .is_some_and(|job| job.cancel.send(true).is_ok()))
+            .map(|job| job.cancel.clone());
+        Ok(cancel.is_some_and(|tx| tx.send(true).is_ok()))
     }
 
     pub(crate) async fn status(

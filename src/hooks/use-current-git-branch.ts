@@ -4,7 +4,7 @@ import { pickCurrentBranchName } from "../lib/git-branch";
 import type { GitBranchInfo } from "../types/infrastructure";
 
 /**
- * 头部上下文用的当前 Git 分支（UI-11）。
+ * 头部上下文用的当前 Git 分支。
  *
  * 拉取时机：mount / projectPath 变化 / 窗口重新获焦。刻意**不做轮询**——
  * 该 hook 服务于常显头部，轮询开销不值（与 BranchBar 的 10s 兜底不同，

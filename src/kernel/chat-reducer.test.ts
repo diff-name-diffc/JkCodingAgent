@@ -14,7 +14,6 @@ import {
   markKernelStreamEnded,
 } from "./chat-reducer";
 import {
-  findAutoApproveOption,
   groupKernelRenderEntries,
   loadKernelTurnItems,
   reconcilePendingUserInput,
@@ -158,6 +157,7 @@ describe("kernel chat-reducer draft block protocol", () => {
 
   it("preserves cached toolCallBegin arguments across loadKernelTurnItems", () => {
     let s = beginKernelStream(createKernelChatState("t1"));
+    s = applyKernelThreadEvent(s, ev("turnStarted", { turnId: "turn-1" }, 0));
     s = applyKernelThreadEvent(
       s,
       ev("toolCallBegin", { callId: "c1", name: "ssh_exec", arguments: '{"command":"ls"}' }, 1),
@@ -278,36 +278,6 @@ describe("kernel chat-reducer draft block protocol", () => {
 
     expect(s.blocks.filter((b) => b.type === "reasoning")).toHaveLength(1);
     expect(s.blocks.map((b) => b.type)).toEqual(["reasoning", "agent"]);
-  });
-
-  it("picks allow option (not recommended reject) only for pending approval cards", () => {
-    const approval = {
-      type: "userInput" as const,
-      id: "userInput:a1",
-      turnId: "turn-1",
-      callId: "a1",
-      question: "执行高危命令？",
-      options: [
-        { id: "option_1", label: "拒绝执行", description: null, recommended: true },
-        { id: "option_2", label: "允许执行", description: null, recommended: false },
-      ],
-      timeoutMs: 600_000,
-      kind: "approval",
-      status: "pending",
-      answer: null,
-      selectedOptionId: null,
-      automatic: false,
-      requestedAtMs: 0,
-    };
-    expect(findAutoApproveOption(approval)).toEqual({ id: "option_2", label: "允许执行" });
-    expect(findAutoApproveOption({ ...approval, kind: "clarification" })).toBeNull();
-    expect(findAutoApproveOption({ ...approval, status: "answered" })).toBeNull();
-    expect(
-      findAutoApproveOption({
-        ...approval,
-        options: [{ id: "option_1", label: "拒绝执行", description: null, recommended: true }],
-      }),
-    ).toBeNull();
   });
 });
 

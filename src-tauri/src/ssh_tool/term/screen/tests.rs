@@ -366,36 +366,6 @@ fn alt_tracker_nested_enter_reports_no_duplicate() {
 }
 
 #[test]
-fn screen_context_contains_cursor_line_and_tail() {
-    let mut screen = TermScreen::new(80, 24);
-    screen.push_bytes(
-        b"$ sudo apt install htop\r\nReading... Done\r\nDo you want to continue? [Y/n] ",
-    );
-    let context = screen.screen_context();
-    // 光标行（确认提示）与尾部输出都应出现。
-    assert!(
-        context.contains("[光标行] Do you want to continue? [Y/n]"),
-        "{context}"
-    );
-    assert!(context.contains("Reading... Done"), "{context}");
-    assert!(context.contains("$ sudo apt install htop"), "{context}");
-}
-
-#[test]
-fn screen_context_caps_at_five_tail_lines() {
-    let mut screen = TermScreen::new(80, 24);
-    for i in 0..10 {
-        screen.push_bytes(format!("line-{i}\r\n").as_bytes());
-    }
-    let context = screen.screen_context();
-    assert!(context.contains("line-9"), "{context}");
-    assert!(
-        !context.contains("line-0"),
-        "超出尾部 5 行的旧行不应出现：{context}"
-    );
-}
-
-#[test]
 fn resize_realigns_without_phantom_lines() {
     let mut screen = TermScreen::new(80, 24);
     screen.push_bytes(b"$ long\r\n");

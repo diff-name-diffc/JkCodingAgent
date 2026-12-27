@@ -4,8 +4,6 @@ import { FileGlyph } from "../../file-icons";
 import { cn } from "../../lib/cn";
 import { isSystemGroupNode, type TreeNode } from "./tree";
 
-const ROW_HEIGHT = 28;
-
 function FileIcon({
   name,
   path,
@@ -20,9 +18,9 @@ function FileIcon({
   iconName?: string;
 }) {
   if (isDir) {
-    return <FileGlyph name={iconName ?? name} path={iconName ? undefined : path} isDir size={16} />;
+    return <FileGlyph name={iconName ?? name} path={iconName ? undefined : path} isDir />;
   }
-  return <FileGlyph name={name} path={path} extension={ext} size={16} />;
+  return <FileGlyph name={name} path={path} extension={ext} />;
 }
 
 export const FileExplorerTreeItem = memo(function FileExplorerTreeItem({
@@ -45,7 +43,7 @@ export const FileExplorerTreeItem = memo(function FileExplorerTreeItem({
           : "text-foreground-secondary group-hover:bg-muted group-hover:text-foreground",
         isSystemGroup && "font-semibold text-foreground",
       )}
-      style={{ paddingLeft: 6 + depth * 14 }}
+      style={{ paddingInlineStart: `calc(var(--space-1-5) + ${depth} * var(--space-2))` }}
       title={isSystemGroup ? node.name : node.path}
     >
       <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
@@ -67,5 +65,3 @@ export const FileExplorerTreeItem = memo(function FileExplorerTreeItem({
     </div>
   );
 });
-
-export { ROW_HEIGHT };

@@ -24,7 +24,7 @@ export function pickDefaultSessionId(
   return sessions[0]?.id ?? null;
 }
 
-/** 路径最后一段（工程目录行的主标签）；根路径或空串回退整串。 */
+/** 路径最后一段（容忍尾部分隔符）；根路径或空串返回空串，由调用方回退原路径。 */
 export function pathBaseName(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, "");
   const separatorIndex = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));

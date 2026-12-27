@@ -18,8 +18,6 @@ use super::{TermCursor, TermId, TermInfo, TermReadOptions, TermReadPayload, Term
 use crate::ssh_tool::SshConnection;
 
 pub(super) const TERM_TYPE: &str = "xterm-256color";
-/// read 挂起等待的单次上限（设计文档 §4.3：wait_ms 0..25000）。
-pub(super) const WAIT_MS_CEILING: u64 = 25_000;
 /// 已拿到退出码后，等待对端补发 Close 的宽限（对齐 command_exec 口径）。
 const EXIT_GRACE_SECS: u64 = 3;
 /// close 需等对端确认，宽限上限（对齐 `command_exec.rs` 的 5s）。
@@ -50,7 +48,7 @@ struct TermState {
     last_output_at: Instant,
     /// 最近一次工具调用（open/send/read）时刻——空闲回收的活动口径。
     /// 刻意不含输出帧：tmux status-line 时钟每 15-60s 刷新输出，按输出续命
-    /// 则 tmux 终端永不回收（设计文档 §6）。
+    /// 则 tmux 终端永不回收。
     last_activity_at: Instant,
 }
 
@@ -198,7 +196,7 @@ impl TermSession {
         let mut wait_status = None;
         if options.wait_ms > 0 || options.wait_for.is_some() {
             let deadline =
-                Instant::now() + Duration::from_millis(options.wait_ms.min(WAIT_MS_CEILING));
+                Instant::now() + Duration::from_millis(options.wait_ms.min(super::MAX_WAIT_MS));
             let start_frames = self.state.lock().output_frames;
             loop {
                 // 先建 waiter 再查条件：notify_waiters 只唤醒已存在的 waiter，
@@ -250,11 +248,6 @@ impl TermSession {
         wait_status
     }
 
-    /// 送审用终端现场（光标行 + 尾部行），send 的审查上下文。
-    pub(crate) fn screen_context(&self) -> String {
-        self.screen.lock().screen_context()
-    }
-
     /// 以当前状态组装一次双轨载荷（排空增量轨）。
     fn snapshot_with_options(
         &self,
@@ -291,7 +284,7 @@ impl TermSession {
             let idle = state.last_output_at.elapsed().as_millis() as u64;
             (state.exited, state.exit_code, state.note.clone(), idle)
         };
-        let note = self.decorate_exit_note(note, exited);
+        let note = super::interaction::exit_note(self.meta.tmux_session.as_deref(), note, exited);
         let input_hint = super::interaction::input_hint(&screen_text, cursor.0, idle_ms, exited);
         TermReadPayload {
             term_id: self.meta.term_id.clone(),
@@ -318,25 +311,6 @@ impl TermSession {
             input_hint: input_hint.map(str::to_string),
             truncated,
             note,
-        }
-    }
-
-    /// exited 时按 tmux 与否补充恢复指引（设计文档 §5.5）。
-    fn decorate_exit_note(&self, note: Option<String>, exited: bool) -> Option<String> {
-        if !exited {
-            return note;
-        }
-        match (&self.meta.tmux_session, note) {
-            (Some(name), Some(text)) => {
-                Some(format!("{text}；现场可能仍在 tmux 会话 {name}，ssh_term_open 传同名 tmuxSession 可恢复"))
-            }
-            (Some(name), None) => Some(format!(
-                "终端通道已结束；若远端 tmux 会话 {name} 仍存在，可用 ssh_term_open 传同名 tmuxSession 恢复；退出或终止会话中的最后一个程序后现场可能已结束"
-            )),
-            (None, note) => Some(format!(
-                "{}当前是裸 PTY，无法保证远端进程在断连后保活，也不能通过重开恢复现场",
-                note.map(|text| format!("{text}；")).unwrap_or_default()
-            )),
         }
     }
 
@@ -443,7 +417,7 @@ async fn reader_loop(
             Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
                 connection.touch();
                 screen.lock().push_bytes(&data);
-                // 协议回复不经过按键审查；内容仅来自终端状态，绝不自动确认业务提示。
+                // 协议回复仅来自终端状态，绝不自动确认业务提示。
                 // 先释放屏幕锁再写 SSH，避免网络背压阻塞读屏。
                 response_error = send_responses(&screen, &writer).await.err();
                 {

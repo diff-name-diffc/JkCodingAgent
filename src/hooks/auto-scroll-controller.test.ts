@@ -161,6 +161,24 @@ describe("消息列表自动跟随", () => {
     expect(controller.isFollowing()).toBe(false);
   });
 
+  it("主动加载更早的消息后，首屏即使未填满也不再自动回到底部", () => {
+    const { element, controller } = setup();
+    element.scrollHeight = element.clientHeight;
+    scroll(element, 0);
+    onResize();
+    controller.stopFollowing();
+    element.scrollHeight += 900;
+    controller.adjustScrollPosition(() => {
+      element.scrollTop = 450;
+    });
+    onResize();
+    flushFrames();
+    expect(controller.isFollowing()).toBe(false);
+    expect(element.scrollTop).toBe(450);
+    scroll(element, 900);
+    expect(controller.isFollowing()).toBe(true);
+  });
+
   it("虚拟测量补偿不能吞掉尚未派发 scroll 的用户上滑", () => {
     const { element, controller } = setup();
     element.scrollTop = 600;

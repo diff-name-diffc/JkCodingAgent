@@ -1,7 +1,5 @@
 use std::time::Instant;
 
-use crate::agent::tool_error::ToolError;
-
 use super::super::model::UpdateState;
 use super::super::store::SnapshotStore;
 use super::metrics::StageClock;
@@ -43,13 +41,6 @@ pub(super) fn remaining_secs(deadline: Instant) -> u64 {
         .saturating_duration_since(Instant::now())
         .as_secs()
         .max(1)
-}
-
-pub(super) fn tool_failure(error: ToolError) -> UpdateFailure {
-    UpdateFailure {
-        cancelled: error.is_cancelled(),
-        message: error.message().to_string(),
-    }
 }
 
 pub(crate) async fn blocking<T: Send + 'static>(

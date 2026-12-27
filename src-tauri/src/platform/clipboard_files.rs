@@ -30,8 +30,8 @@ pub enum ClipboardFilesError {
     /// `NSPasteboard` 拒绝写入（writeObjects / setString 返回 false）。
     #[error("写入系统剪贴板失败")]
     WriteFailed,
-    /// 非 macOS 平台的显式拒绝（保证跨平台可编译）；macOS 构建下不会被构造。
-    #[allow(dead_code)]
+    /// 非 macOS 平台的显式拒绝（保证跨平台可编译）。
+    #[cfg(not(target_os = "macos"))]
     #[error("当前平台暂不支持复制文件到系统剪贴板")]
     UnsupportedPlatform,
 }

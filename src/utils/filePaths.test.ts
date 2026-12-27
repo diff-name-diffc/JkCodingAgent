@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildSiblingPath,
   collapseMiddlePath,
+  fileDir,
+  fileName,
   getPathDirectory,
+  shortenPath,
   getRelativePathDisplay,
   isSameOrChildPath,
 } from "./filePaths";
@@ -67,5 +70,23 @@ describe("getRelativePathDisplay", () => {
 
   it("returns the input when outside the root", () => {
     expect(getRelativePathDisplay("/repo", "/other/a.ts")).toBe("/other/a.ts");
+  });
+});
+
+describe("fileName / fileDir", () => {
+  it("提取文件名并识别两种分隔符，目录前缀不含结尾分隔符", () => {
+    expect(fileName("src/components/Foo.tsx")).toBe("Foo.tsx");
+    expect(fileName("C:\\docs\\b.docx")).toBe("b.docx");
+    expect(fileName("README.md")).toBe("README.md");
+    expect(fileDir("src/components/Foo.tsx")).toBe("src/components");
+    expect(fileDir("README.md")).toBe("");
+    expect(fileDir("/root.txt")).toBe("");
+  });
+});
+
+describe("shortenPath", () => {
+  it("把 /Users/<name> 前缀缩写为 ~", () => {
+    expect(shortenPath("/Users/jk/work/a.ts")).toBe("~/work/a.ts");
+    expect(shortenPath("/opt/home/a.ts")).toBe("/opt/home/a.ts");
   });
 });

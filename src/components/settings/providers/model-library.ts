@@ -31,7 +31,7 @@ export const CATEGORY_DEFS: ModelCategoryDef[] = [
   {
     category: "text",
     label: "对话模型",
-    description: "项目/聊天主模型、摘要模型与 SSH 审查等文本对话模型。",
+    description: "用于项目和普通聊天的主模型与摘要模型。",
     testKind: "chat",
     isModelListFetchable: true,
     hasCapacityFields: true,
@@ -95,7 +95,6 @@ const PURPOSE_CATEGORY_MAP: Record<PurposeKind, ModelCategory> = {
   projectSummary: "text",
   chatChat: "text",
   chatSummary: "text",
-  review: "text",
   vision: "vision",
   image: "image",
   imageEdit: "imageEdit",

@@ -75,11 +75,11 @@ export function FilePaneHeader({
     <div className="flex min-h-10 items-center justify-between gap-3 border-b border-border-subtle bg-card px-3 py-1.5 text-xs">
       <div className="flex min-w-0 items-center gap-1.5" title={filePath}>
         {relativeDir ? (
-          <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">
+          <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">
             {collapseMiddlePath(relativeDir, 48)}
           </span>
         ) : (
-          <span className="text-[11px] text-muted-foreground">根目录</span>
+          <span className="text-2xs text-muted-foreground">根目录</span>
         )}
         <Button
           type="button"

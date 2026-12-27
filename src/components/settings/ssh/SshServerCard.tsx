@@ -5,7 +5,6 @@ import { ChevronDown, FolderOpen, NotebookPen, ShieldCheck, Trash2 } from "lucid
 import type { SshServerConfig } from "../../../types";
 import { cn } from "../../../lib/cn";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
-import { FieldLabel } from "../FieldLabel";
 import { TestButton } from "../TestButton";
 import { Button } from "../../ui/button";
 import { Switch } from "../../ui/switch";
@@ -95,7 +94,7 @@ export function SshServerCard({
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
         <button
           type="button"
-          className="flex min-w-0 flex-1 basis-56 items-center gap-2.5 rounded-md py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="flex min-w-32 grow basis-56 items-center gap-2.5 rounded-md py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           onClick={onToggleExpand}
           aria-expanded={expanded}
         >
@@ -112,14 +111,17 @@ export function SshServerCard({
           >
             {title}
           </span>
-          <span className="hidden shrink-0 font-mono text-[11px] text-muted-foreground lg:inline">
+          <span
+            className="hidden max-w-1/2 truncate font-mono text-2xs text-muted-foreground lg:inline"
+            title={serverSummary(server)}
+          >
             {serverSummary(server)}
           </span>
         </button>
 
-        <div className="flex flex-wrap shrink-0 items-center justify-end gap-1.5">
+        <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
           <TestStatusBadge record={testRecord} />
-          {!server.enabled && <span className="text-[11px] text-muted-foreground">已停用</span>}
+          {!server.enabled && <span className="text-2xs text-muted-foreground">已停用</span>}
           <Switch
             checked={server.enabled}
             aria-label={server.enabled ? `停用服务器 ${title}` : `启用服务器 ${title}`}
@@ -194,29 +196,8 @@ export function SshServerCard({
       )}
 
       {expanded && (
-        <div className="space-y-4 border-t border-border-subtle p-4">
-          <div className="space-y-1.5 rounded-lg border border-border-subtle bg-muted/30 px-3 py-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <FieldLabel
-                label="执行前审查"
-                tip="开启后，智能体在这台服务器上执行的每条命令会先交由审查 AI 评估安全性，判定不通过或审查异常时阻断执行。"
-              />
-              <Switch
-                checked={server.reviewEnabled}
-                aria-label="执行前审查"
-                onCheckedChange={(next) =>
-                  onUpdate((draft) => ({ ...draft, reviewEnabled: next }), fid("reviewEnabled"))
-                }
-              />
-            </div>
-            {fieldError("reviewEnabled") && (
-              <p role="alert" className="m-0 text-xs text-destructive">
-                {fieldError("reviewEnabled")}
-              </p>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="@container space-y-4 border-t border-border-subtle p-4">
+          <div className="grid grid-cols-1 gap-4 @sm:grid-cols-2">
             <Field
               label="名称"
               tip="服务器的显示名称，支持中文，仅用于界面展示；内部标识（id）由系统自动生成。"
@@ -308,7 +289,7 @@ export function SshServerCard({
             <div
               role="group"
               aria-label="认证方式"
-              className="inline-flex items-center rounded-lg border border-border-subtle bg-muted p-0.5"
+              className="flex w-fit items-center rounded-lg border border-border-subtle bg-muted p-0.5"
             >
               {(
                 [
@@ -350,7 +331,7 @@ export function SshServerCard({
             <>
               <Field label="私钥文件路径" error={fieldError("privateKeyPath")}>
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="min-w-48 flex-1">
+                  <div className="min-w-0 grow basis-48">
                     <CommitInput
                       className="font-mono"
                       value={server.privateKeyPath}

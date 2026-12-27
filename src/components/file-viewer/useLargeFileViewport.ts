@@ -1,11 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  LARGE_FILE_CHUNK_SIZE,
-  LARGE_FILE_LINE_HEIGHT,
-  LARGE_FILE_OVERSCAN,
-  type RopeMeta,
-} from "./large-file-types";
+import { LARGE_FILE_CHUNK_SIZE, LARGE_FILE_OVERSCAN, type RopeMeta } from "./large-file-types";
 
 interface UseLargeFileViewportOptions {
   active: boolean;
@@ -13,6 +8,7 @@ interface UseLargeFileViewportOptions {
   filePath: string;
   projectPath: string;
   initialLineCount: number;
+  lineHeight: number;
 }
 
 /** 大文件只读视口：按需分块经 `rope_read_lines` 拉取行文本，虚拟滚动渲染。 */
@@ -22,6 +18,7 @@ export function useLargeFileViewport({
   filePath,
   projectPath,
   initialLineCount,
+  lineHeight,
 }: UseLargeFileViewportOptions) {
   const containerRef = useRef<HTMLDivElement>(null);
   const lineCache = useRef(new Map<number, string>());
@@ -112,10 +109,10 @@ export function useLargeFileViewport({
     const container = containerRef.current;
     if (!container) return;
     setVisibleRange({
-      start: Math.floor(container.scrollTop / LARGE_FILE_LINE_HEIGHT),
-      end: Math.ceil((container.scrollTop + container.clientHeight) / LARGE_FILE_LINE_HEIGHT),
+      start: Math.floor(container.scrollTop / lineHeight),
+      end: Math.ceil((container.scrollTop + container.clientHeight) / lineHeight),
     });
-  }, []);
+  }, [lineHeight]);
 
   useEffect(() => {
     void loadRange(visibleRange.start, visibleRange.end);

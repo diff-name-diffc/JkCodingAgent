@@ -1,7 +1,7 @@
 /**
- * 工作区布局偏好（UI-08）：每工作区一份，持久化；非法旧值在读取时校验回退。
+ * 工作区布局偏好：每工作区一份，持久化；非法旧值在读取时校验回退。
  * 数值区间与 workspace-budget.ts 的 chrome 常量保持一致（终端高度经
- * TERMINAL_HEIGHT_LIMITS 引用同一出处，UI-19）。
+ * TERMINAL_HEIGHT_LIMITS 引用同一出处）。
  */
 import { TERMINAL_HEIGHT_LIMITS } from "./workspace-budget";
 
@@ -23,7 +23,7 @@ export const DEFAULT_WORKSPACE_PREFS: WorkspacePrefs = {
   editorPaneRatio: 0.5,
 };
 
-/** 上下文导航页签的规范顺序（Mod+1..4 键位映射同一出处，UI-23d）。 */
+/** 上下文导航页签的规范顺序（Mod+1..4 键位映射同一出处）。 */
 export const CONTEXT_TABS: ContextTab[] = ["sessions", "files", "changes", "history"];
 
 function num(value: unknown, fallback: number, min: number, max: number): number {

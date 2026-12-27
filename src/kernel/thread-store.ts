@@ -1,11 +1,8 @@
 /**
  * `tnbs-agent` 内核线程客户端状态管理（Zustand + Tauri `Channel<KernelStreamPacket>`）。
  *
- * 严格遵循 `grpc-multi-client.md` 打开/重连 4 步协议：
- * 1. `kernel_get_thread` 回放历史；
- * 2. 如线程正在运行则挂载 `kernel_watch_thread`；
- * 3. 并行拉取 `kernel_get_pending_user_input` + `kernel_get_thread_inputs`；
- * 4. 事件流结束后回源 `kernel_get_thread` + `kernel_get_context_report`。
+ * 首次打开先回放已结束回合和输入状态，再用 WatchThread 回放当前回合。
+ * 活动回合不在 GetThreadPage 中，只有关闭流后才能用历史替换本地消息。
  */
 
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -13,12 +10,17 @@ import { create } from "zustand";
 import type {
   KernelContextReport,
   KernelStreamPacket,
-  KernelThreadDetail,
   KernelThreadInput,
   KernelThreadInputs,
   KernelUserInputRequested,
 } from "../types/kernel";
-import { createKernelChatState, type KernelChatState } from "./chat-types";
+import {
+  createKernelChatState,
+  errorMessage,
+  userInputBlockPending,
+  type KernelChatState,
+} from "./chat-types";
+import { createThreadQueries, getThreadPage, type ThreadQueryStore } from "./thread-queries";
 import {
   addOptimisticUserMessage,
   applyKernelThreadEvent,
@@ -26,7 +28,7 @@ import {
   beginKernelWatchStream,
   markKernelStreamEnded,
 } from "./chat-reducer";
-import { findAutoApproveOption, loadKernelTurnItems, reconcilePendingUserInput } from "./chat-load";
+import { mergeLatestHistory, reconcilePendingUserInput } from "./chat-load";
 
 /** 可通过 `ContinueTurn` 断点续跑的 gRPC 错误码。 */
 export const RECOVERABLE_STREAM_CODES = new Set([
@@ -35,21 +37,15 @@ export const RECOVERABLE_STREAM_CODES = new Set([
   "UNAVAILABLE",
 ]);
 
-interface KernelThreadStore {
+interface KernelThreadStore extends ThreadQueryStore {
   threads: Record<string, KernelChatState>;
   contextReports: Record<string, KernelContextReport>;
-  autoApproveThreads: Record<string, boolean>;
-  getThreadState: (threadId: string) => KernelChatState;
-  updateThread: (threadId: string, updater: (prev: KernelChatState) => KernelChatState) => void;
-  setContextReport: (threadId: string, report: KernelContextReport) => void;
-  setAutoApprove: (threadId: string, enabled: boolean) => void;
   removeThread: (threadId: string) => void;
 }
 
 export const useKernelThreadStore = create<KernelThreadStore>((set, get) => ({
   threads: {},
   contextReports: {},
-  autoApproveThreads: {},
   getThreadState: (threadId) => get().threads[threadId] ?? createKernelChatState(threadId),
   updateThread: (threadId, updater) =>
     set((state) => {
@@ -59,167 +55,193 @@ export const useKernelThreadStore = create<KernelThreadStore>((set, get) => ({
       return { threads: { ...state.threads, [threadId]: next } };
     }),
   setContextReport: (threadId, report) =>
-    set((state) => ({ contextReports: { ...state.contextReports, [threadId]: report } })),
-  setAutoApprove: (threadId, enabled) => {
-    set((state) => ({
-      autoApproveThreads: { ...state.autoApproveThreads, [threadId]: enabled },
-    }));
-    if (enabled) {
-      void autoApprovePendingForThread(threadId);
-    }
-  },
+    set((state) => {
+      const contextReports = { ...state.contextReports };
+      if (report) contextReports[threadId] = report;
+      else delete contextReports[threadId];
+      return { contextReports };
+    }),
   removeThread: (threadId) => {
-    activeStreamTokens.delete(threadId);
-    threadNavTokens.delete(threadId);
+    streams.delete(threadId);
+    queries.removeThread(threadId);
     set((state) => {
       const threads = { ...state.threads };
       const contextReports = { ...state.contextReports };
-      const autoApproveThreads = { ...state.autoApproveThreads };
       delete threads[threadId];
       delete contextReports[threadId];
-      delete autoApproveThreads[threadId];
-      return { threads, contextReports, autoApproveThreads };
+      return { threads, contextReports };
     });
   },
 }));
 
-const activeStreamTokens = new Map<string, number>();
-let streamTokenCounter = 0;
-const threadNavTokens = new Map<string, number>();
-let navTokenCounter = 0;
-const autoApproveInFlight = new Set<string>();
+const queries = createThreadQueries(useKernelThreadStore.getState);
+export const { loadEarlierKernelHistory, refreshKernelContextReport } = queries;
 
-async function autoApprovePendingForThread(threadId: string): Promise<void> {
-  const store = useKernelThreadStore.getState();
-  if (!store.autoApproveThreads[threadId]) return;
-  const blocks = store.getThreadState(threadId).blocks;
-  for (const block of blocks) {
-    if (block.type !== "userInput") continue;
-    const option = findAutoApproveOption(block);
-    if (!option) continue;
-    const key = `${threadId}:${block.callId}`;
-    if (autoApproveInFlight.has(key)) continue;
-    autoApproveInFlight.add(key);
-    try {
-      await resolveKernelUserInput({
-        threadId,
-        callId: block.callId,
-        optionId: option.id,
-        answerLabel: `已免审放行（${option.label}）`,
-      });
-    } catch (err) {
-      console.warn("免审自动放行审批失败:", err);
-    } finally {
-      autoApproveInFlight.delete(key);
-    }
+/** 每次打开/提交共用一个生命周期标识。收尾快照和 IPC 回执也必须通过此标识。 */
+interface ThreadStream {
+  threadId: string;
+  closed: boolean;
+  inputRevision: number;
+}
+
+const streams = new Map<string, ThreadStream>();
+
+function startStream(threadId: string): ThreadStream {
+  queries.invalidateContext(threadId);
+  const stream = { threadId, closed: false, inputRevision: 0 };
+  streams.set(threadId, stream);
+  return stream;
+}
+
+function isCurrent(stream: ThreadStream): boolean {
+  return streams.get(stream.threadId) === stream;
+}
+
+function showSyncError(stream: ThreadStream, label: string, err: unknown): void {
+  if (!isCurrent(stream)) return;
+  const message = `${label}：${errorMessage(err)}`;
+  useKernelThreadStore.getState().updateThread(stream.threadId, (prev) => ({
+    ...prev,
+    error: prev.error ? `${prev.error}\n${message}` : message,
+  }));
+}
+
+/** 丢帧后仅恢复内核当前的待回答请求，忽略已被新事件覆盖的快照。 */
+async function refreshPending(stream: ThreadStream): Promise<void> {
+  const { threadId } = stream;
+  const revision = ++stream.inputRevision;
+  try {
+    const pending = await invoke<KernelUserInputRequested | null>("kernel_get_pending_user_input", {
+      threadId,
+    });
+    if (!isCurrent(stream) || stream.closed || stream.inputRevision !== revision) return;
+    const store = useKernelThreadStore.getState();
+    store.updateThread(threadId, (prev) => reconcilePendingUserInput(prev, pending));
+  } catch (err) {
+    if (!stream.closed && stream.inputRevision === revision)
+      showSyncError(stream, "同步待回答请求失败", err);
   }
 }
 
-function bumpNavToken(threadId: string): number {
-  const token = ++navTokenCounter;
-  threadNavTokens.set(threadId, token);
-  return token;
+async function refreshThreadSnapshot(stream: ThreadStream): Promise<boolean> {
+  const { threadId } = stream;
+  const [detail, pending, inputs] = await Promise.allSettled([
+    getThreadPage(threadId),
+    invoke<KernelUserInputRequested | null>("kernel_get_pending_user_input", { threadId }),
+    stream.closed ? null : invoke<KernelThreadInputs>("kernel_get_thread_inputs", { threadId }),
+  ]);
+  if (!isCurrent(stream)) return false;
+  const store = useKernelThreadStore.getState();
+  const active = inputs.status === "fulfilled" ? inputs.value : null;
+  const request = pending.status === "fulfilled" ? pending.value : null;
+  const wasActive = Boolean(active?.turnId || request);
+  store.updateThread(threadId, (prev) => {
+    let state = detail.status === "fulfilled" ? mergeLatestHistory(prev, detail.value) : prev;
+    if (active) {
+      state = {
+        ...state,
+        turnId: active.turnId || state.turnId,
+        pendingSteers: active.inputs.filter((i) => i.status === "pending"),
+      };
+    }
+    // 历史页只含已结束回合，历史 pending 不再有效。直播期间只能以当前请求为准。
+    // 活动快照与首个 Watch 事件之间不能再次提交，终态对账则不能复活已关闭的流。
+    if (wasActive && !stream.closed) state = { ...state, running: true };
+    return reconcilePendingUserInput(state, request);
+  });
+  if (detail.status === "rejected") showSyncError(stream, "加载会话历史失败", detail.reason);
+  if (pending.status === "rejected") showSyncError(stream, "同步待回答请求失败", pending.reason);
+  if (inputs.status === "rejected") showSyncError(stream, "同步纠偏状态失败", inputs.reason);
+  if (detail.status === "fulfilled")
+    queries.syncContext(threadId, Boolean(detail.value.nextPageToken));
+  return wasActive;
 }
 
-function makeChannel(threadId: string, token: number): Channel<KernelStreamPacket> {
+async function runStream(
+  stream: ThreadStream,
+  start: (channel: Channel<KernelStreamPacket>) => Promise<void>,
+  wasActive = false,
+): Promise<void> {
+  const { threadId } = stream;
+  const store = useKernelThreadStore.getState();
   const channel = new Channel<KernelStreamPacket>();
   channel.onmessage = (packet) => {
-    if (activeStreamTokens.get(threadId) !== token) return;
-    const store = useKernelThreadStore.getState();
+    if (!isCurrent(stream) || stream.closed) return;
+    const current = store.getThreadState(threadId);
     if (packet.packet === "event") {
-      store.updateThread(threadId, (prev) => applyKernelThreadEvent(prev, packet.payload));
-      if (packet.payload.kind === "userInputRequested") {
-        void autoApprovePendingForThread(threadId);
-      }
-      if (store.getThreadState(threadId).needsReload) {
-        void refreshThreadSnapshot(threadId);
-      }
-    } else if (packet.packet === "end") {
-      const hadEvents = store.getThreadState(threadId).streamHadEvents;
-      store.updateThread(threadId, (prev) => markKernelStreamEnded(prev, null));
-      if (hadEvents) {
-        void refreshThreadSnapshot(threadId);
-      }
-    } else if (packet.packet === "streamError") {
-      const { codeName, message } = packet.payload;
-      store.updateThread(threadId, (prev) => ({
-        ...markKernelStreamEnded(prev, codeName),
-        error: `${codeName}: ${message}`,
-      }));
-      void refreshThreadSnapshot(threadId);
-    }
-  };
-  return channel;
-}
-
-async function refreshThreadSnapshot(threadId: string, expectedNavToken?: number): Promise<void> {
-  const store = useKernelThreadStore.getState();
-  try {
-    const [detail, report, pending] = await Promise.all([
-      invoke<KernelThreadDetail>("kernel_get_thread", { threadId }),
-      invoke<KernelContextReport>("kernel_get_context_report", { threadId }).catch(() => null),
-      invoke<KernelUserInputRequested | null>("kernel_get_pending_user_input", { threadId }).catch(
-        () => null,
-      ),
-    ]);
-    if (expectedNavToken !== undefined && threadNavTokens.get(threadId) !== expectedNavToken) {
+      const ev = packet.payload;
+      if (ev.threadId !== threadId || ev.sequence <= current.lastSequence) return;
+      store.updateThread(threadId, (prev) => applyKernelThreadEvent(prev, ev));
+      if (
+        ev.kind === "userInputRequested" ||
+        ev.kind === "userInputResolved" ||
+        !store.getThreadState(threadId).running
+      )
+        stream.inputRevision++;
+      if (ev.kind === "eventsDropped") void refreshPending(stream);
       return;
     }
-    store.updateThread(threadId, (prev) =>
-      reconcilePendingUserInput(loadKernelTurnItems(prev, detail.turns), pending),
-    );
-    if (report) store.setContextReport(threadId, report);
-    if (pending) {
-      void autoApprovePendingForThread(threadId);
-    }
-  } catch (err) {
-    console.error("同步内核线程快照失败:", err);
-  }
-}
 
-/**
- * 打开/重连线程（对齐 `rust-intro` 内核重放契约）：
- * - `GetThread` 仅返回已结束回合（`history_marker` 排除运行中操作）；
- * - `WatchThread` 从 sequence 0 完整回放当前活动回合（空闲线程立即返回空流）；
- * 因此每次打开线程都无条件挂载 `WatchThread`，不再依赖前端列表缓存的 `isRunning`。
- */
-export async function openKernelThread(threadId: string): Promise<void> {
-  const navToken = bumpNavToken(threadId);
-  activeStreamTokens.delete(threadId);
-  const store = useKernelThreadStore.getState();
-  await refreshThreadSnapshot(threadId, navToken);
-  if (threadNavTokens.get(threadId) !== navToken) return;
-  try {
-    const inputs = await invoke<KernelThreadInputs>("kernel_get_thread_inputs", { threadId });
-    if (threadNavTokens.get(threadId) !== navToken) return;
+    stream.closed = true;
+    const failure = packet.packet === "streamError" ? packet.payload : null;
     store.updateThread(threadId, (prev) => ({
-      ...prev,
-      turnId: inputs.turnId || prev.turnId,
-      pendingSteers: inputs.inputs.filter((i) => i.status === "pending"),
+      ...markKernelStreamEnded(prev, failure?.codeName ?? prev.streamErrorCode),
+      error: failure
+        ? failure.codeName === "CANCELLED"
+          ? null
+          : `${failure.codeName}: ${failure.message}`
+        : prev.error,
     }));
-  } catch {
-    // 线程可能尚无回合
+    // 读取历史后、WatchThread 挂载前恰好收尾的回合不会有回放事件。
+    if (current.streamHadEvents || failure || wasActive) void refreshThreadSnapshot(stream);
+  };
+  try {
+    await start(channel);
+  } catch (err) {
+    // 宿主转发 streamError 后还会 reject，避免第二次收尾把取消误报为错误。
+    if (!isCurrent(stream) || stream.closed) return;
+    stream.closed = true;
+    const message = errorMessage(err);
+    const cancelled = message.startsWith("CANCELLED:");
+    store.updateThread(threadId, (prev) => ({
+      ...markKernelStreamEnded(prev, cancelled ? "CANCELLED" : null),
+      error: cancelled ? null : message,
+    }));
   }
-  if (threadNavTokens.get(threadId) !== navToken) return;
-  await watchKernelThread(threadId, navToken);
 }
 
-async function watchKernelThread(threadId: string, navToken?: number): Promise<void> {
-  if (navToken !== undefined && threadNavTokens.get(threadId) !== navToken) return;
-  const token = ++streamTokenCounter;
-  activeStreamTokens.set(threadId, token);
-  useKernelThreadStore.getState().updateThread(threadId, beginKernelWatchStream);
-  const onEvent = makeChannel(threadId, token);
-  try {
-    await invoke<void>("kernel_watch_thread", { threadId, onEvent });
-  } catch (err) {
-    if (activeStreamTokens.get(threadId) === token) {
-      useKernelThreadStore
-        .getState()
-        .updateThread(threadId, (prev) => markKernelStreamEnded(prev, prev.streamErrorCode));
-      console.warn("watchKernelThread 结束:", err);
-    }
+export async function openKernelThread(threadId: string): Promise<void> {
+  const store = useKernelThreadStore.getState();
+  // 切回正在执行的线程（包括架构助手刚建会话后触发的 effect）复用原 Channel。
+  if (store.getThreadState(threadId).running && streams.has(threadId)) return;
+  const stream = startStream(threadId);
+  store.updateThread(threadId, (prev) => (prev.streamErrorCode ? prev : { ...prev, error: null }));
+  const wasActive = await refreshThreadSnapshot(stream);
+  if (!isCurrent(stream)) return;
+  store.updateThread(threadId, beginKernelWatchStream);
+  await runStream(
+    stream,
+    (onEvent) => invoke<void>("kernel_watch_thread", { threadId, onEvent }),
+    wasActive,
+  );
+}
+
+function executeTurn(
+  threadId: string,
+  start: (channel: Channel<KernelStreamPacket>) => Promise<void>,
+  message?: { text: string; images: string[] },
+): Promise<void> {
+  const store = useKernelThreadStore.getState();
+  if (store.getThreadState(threadId).running) {
+    store.updateThread(threadId, (prev) => ({ ...prev, error: "当前回合仍在执行，请等待结束。" }));
+    return Promise.resolve();
   }
+  const stream = startStream(threadId);
+  store.updateThread(threadId, (prev) => {
+    const state = beginKernelStream(prev);
+    return message ? addOptimisticUserMessage(state, message.text, message.images) : state;
+  });
+  return runStream(stream, start);
 }
 
 export async function submitKernelTurn(params: {
@@ -231,85 +253,44 @@ export async function submitKernelTurn(params: {
   displayImages?: string[];
 }): Promise<void> {
   const { threadId, text, imageIds, modelLibraryId, extraInstructions, displayImages } = params;
-  bumpNavToken(threadId);
-  const token = ++streamTokenCounter;
-  activeStreamTokens.set(threadId, token);
-  const store = useKernelThreadStore.getState();
-  store.updateThread(threadId, (prev) =>
-    beginKernelStream(addOptimisticUserMessage(prev, text, displayImages ?? [])),
+  return executeTurn(
+    threadId,
+    (onEvent) =>
+      invoke<void>("kernel_submit_turn", {
+        threadId,
+        text,
+        imageIds: imageIds?.length ? imageIds : null,
+        modelLibraryId: modelLibraryId ?? null,
+        extraInstructions: extraInstructions ?? null,
+        debug: false,
+        onEvent,
+      }),
+    { text, images: displayImages ?? [] },
   );
-  const onEvent = makeChannel(threadId, token);
-  try {
-    await invoke<void>("kernel_submit_turn", {
-      threadId,
-      text,
-      imageIds: imageIds?.length ? imageIds : null,
-      modelLibraryId: modelLibraryId ?? null,
-      extraInstructions: extraInstructions ?? null,
-      autoApprove: Boolean(store.autoApproveThreads[threadId]),
-      debug: false,
-      onEvent,
-    });
-  } catch (err) {
-    if (activeStreamTokens.get(threadId) === token) {
-      const msg = err instanceof Error ? err.message : String(err);
-      store.updateThread(threadId, (prev) => ({
-        ...markKernelStreamEnded(prev, prev.streamErrorCode),
-        error: prev.error ?? msg,
-      }));
-    }
-  }
 }
 
 export async function continueKernelTurn(threadId: string, modelLibraryId?: string): Promise<void> {
-  bumpNavToken(threadId);
-  const token = ++streamTokenCounter;
-  activeStreamTokens.set(threadId, token);
-  useKernelThreadStore.getState().updateThread(threadId, beginKernelStream);
-  const onEvent = makeChannel(threadId, token);
-  try {
-    await invoke<void>("kernel_continue_turn", {
+  return executeTurn(threadId, (onEvent) =>
+    invoke<void>("kernel_continue_turn", {
       threadId,
       modelLibraryId: modelLibraryId ?? null,
-      autoApprove: Boolean(useKernelThreadStore.getState().autoApproveThreads[threadId]),
       debug: false,
       onEvent,
-    });
-  } catch (err) {
-    if (activeStreamTokens.get(threadId) === token) {
-      const msg = err instanceof Error ? err.message : String(err);
-      useKernelThreadStore.getState().updateThread(threadId, (prev) => ({
-        ...markKernelStreamEnded(prev, prev.streamErrorCode),
-        error: prev.error ?? msg,
-      }));
-    }
-  }
+    }),
+  );
 }
 
 export async function compactKernelThread(
   threadId: string,
   modelLibraryId?: string,
 ): Promise<void> {
-  bumpNavToken(threadId);
-  const token = ++streamTokenCounter;
-  activeStreamTokens.set(threadId, token);
-  useKernelThreadStore.getState().updateThread(threadId, beginKernelStream);
-  const onEvent = makeChannel(threadId, token);
-  try {
-    await invoke<void>("kernel_compact_thread", {
+  return executeTurn(threadId, (onEvent) =>
+    invoke<void>("kernel_compact_thread", {
       threadId,
       modelLibraryId: modelLibraryId ?? null,
       onEvent,
-    });
-  } catch (err) {
-    if (activeStreamTokens.get(threadId) === token) {
-      const msg = err instanceof Error ? err.message : String(err);
-      useKernelThreadStore.getState().updateThread(threadId, (prev) => ({
-        ...markKernelStreamEnded(prev, prev.streamErrorCode),
-        error: prev.error ?? msg,
-      }));
-    }
-  }
+    }),
+  );
 }
 
 export async function cancelKernelTurn(threadId: string): Promise<boolean> {
@@ -317,35 +298,48 @@ export async function cancelKernelTurn(threadId: string): Promise<boolean> {
 }
 
 export async function steerKernelTurn(threadId: string, text: string): Promise<KernelThreadInput> {
+  const stream = streams.get(threadId);
   const state = useKernelThreadStore.getState().getThreadState(threadId);
+  if (!state.running || !state.turnId) throw new Error("当前没有可纠偏的回合");
   const requestId = crypto.randomUUID();
   const input = await invoke<KernelThreadInput>("kernel_steer_turn", {
     threadId,
-    expectedTurnId: state.turnId ?? "",
+    expectedTurnId: state.turnId,
     requestId,
     text,
   });
-  useKernelThreadStore.getState().updateThread(threadId, (prev) => ({
-    ...prev,
-    pendingSteers: [
-      ...prev.pendingSteers.filter((i) => i.origin?.requestId !== requestId),
-      ...(input.status === "pending" ? [input] : []),
-    ],
-  }));
+  if (!stream || !isCurrent(stream) || input.status !== "pending") return input;
+  useKernelThreadStore.getState().updateThread(threadId, (prev) => {
+    // userMessage 可能先于 SteerTurn 的回执到达。
+    if (
+      !prev.running ||
+      prev.turnId !== state.turnId ||
+      prev.blocks.some(
+        (b) => b.type === "user" && b.turnId === state.turnId && b.requestId === requestId,
+      )
+    )
+      return prev;
+    return { ...prev, pendingSteers: [...prev.pendingSteers, input] };
+  });
   return input;
 }
 
 export async function cancelKernelPendingInput(threadId: string, requestId: string): Promise<void> {
+  const stream = streams.get(threadId);
   const state = useKernelThreadStore.getState().getThreadState(threadId);
-  await invoke<KernelThreadInput>("kernel_cancel_pending_input", {
+  if (!state.turnId) throw new Error("当前没有可撤回纠偏的回合");
+  const input = await invoke<KernelThreadInput>("kernel_cancel_pending_input", {
     threadId,
-    expectedTurnId: state.turnId ?? "",
+    expectedTurnId: state.turnId,
     requestId,
   });
+  if (!stream || !isCurrent(stream)) return;
+  if (input.status === "pending") throw new Error("纠偏仍在等待处理，撤回未生效");
   useKernelThreadStore.getState().updateThread(threadId, (prev) => ({
     ...prev,
     pendingSteers: prev.pendingSteers.filter((i) => i.origin?.requestId !== requestId),
   }));
+  if (input.status !== "cancelled") throw new Error(`纠偏已不可撤回（${input.status}）`);
 }
 
 export async function resolveKernelUserInput(params: {
@@ -353,24 +347,29 @@ export async function resolveKernelUserInput(params: {
   callId: string;
   optionId?: string;
   text?: string;
-  answerLabel?: string;
 }): Promise<boolean> {
+  const stream = streams.get(params.threadId);
+  const pending = useKernelThreadStore
+    .getState()
+    .getThreadState(params.threadId)
+    .blocks.find((b) => userInputBlockPending(b) && b.callId === params.callId);
   const accepted = await invoke<boolean>("kernel_resolve_user_input", {
     threadId: params.threadId,
     callId: params.callId,
     optionId: params.optionId ?? null,
     text: params.text ?? null,
   });
-  if (accepted) {
+  if (accepted && pending && stream && isCurrent(stream)) {
+    stream.inputRevision++;
     useKernelThreadStore.getState().updateThread(params.threadId, (prev) => ({
       ...prev,
       blocks: prev.blocks.map((block) =>
-        block.type === "userInput" && block.callId === params.callId
+        userInputBlockPending(block) && block.id === pending.id
           ? {
               ...block,
               status: "answered",
               selectedOptionId: params.optionId ?? block.selectedOptionId,
-              answer: params.answerLabel ?? params.text ?? block.answer,
+              answer: params.text ?? block.answer,
             }
           : block,
       ),

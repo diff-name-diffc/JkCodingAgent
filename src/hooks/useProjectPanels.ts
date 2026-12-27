@@ -102,7 +102,7 @@ export function useProjectPanels(workspaceId: string) {
     setEditorTabs((prev) => (prev.activeTabId ? closeTab(prev, prev.activeTabId) : prev));
   }, []);
 
-  /** 打开/激活浏览器预览标签（UI-18，工作区单例）。 */
+  /** 打开/激活浏览器预览标签（工作区单例）。 */
   const handleOpenBrowserTab = useCallback(() => {
     setEditorWorkbenchVisible(true);
     setEditorTabs((prev) => openBrowserTab(prev));
@@ -150,7 +150,7 @@ export function useProjectPanels(workspaceId: string) {
     hideEditorWorkbench,
     showEditorWorkbench,
     clearFileAndDiff,
-    /** 终端高度即时提交（UI-23c 键盘步进 / 双击复位走此通道；拖拽 mouseup 也走此通道）。 */
+    /** 终端高度即时提交（键盘步进 / 双击复位与拖拽 mouseup 均走此通道）。 */
     commitTerminalHeight: setTerminalHeight,
   };
 }

@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { McpStatus } from "../types";
 
 /**
- * MCP 连接聚合状态键（UI-22b）：映射到 status-meta 的 "connection" 域，由
+ * MCP 连接聚合状态键：映射到 status-meta 的 "connection" 域，由
  * StatusPill 统一渲染图标 + 文字 + 配色，取代旧「内联硬编码色点 + 压平异常」。
  * 保留后端 aggregate 的 degraded / invalid_config 区分（不再都叫「异常」）；
  * 真实失败服务器与原因在 MCP 状态弹窗内按服务器展开。

@@ -13,6 +13,7 @@ pub(super) fn file_url_to_path(url: &str) -> Result<std::path::PathBuf, String> 
     if !scheme.eq_ignore_ascii_case("file") {
         return Err("错误：不是有效的 file:// URL".to_string());
     }
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
     let path = match rest.strip_prefix("//") {
         Some(after_authority) => {
             // rest 形如 `[host]/path`；host 与 path 以第一个 `/` 分隔。
@@ -28,7 +29,7 @@ pub(super) fn file_url_to_path(url: &str) -> Result<std::path::PathBuf, String> 
         // 单斜杠 `file:/path`（无 authority）。
         None => rest,
     };
-    if path.is_empty() {
+    if !path.starts_with('/') {
         return Err(format!("错误：file:// URL 缺少本地路径：{url}"));
     }
     Ok(std::path::PathBuf::from(percent_decode(path)))

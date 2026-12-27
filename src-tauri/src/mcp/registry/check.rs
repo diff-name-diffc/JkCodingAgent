@@ -3,7 +3,7 @@
 //! 对每个已解析的服务器配置发起真实连接：列举工具、归类状态，
 //! 并汇总为作用域级 `McpStatus`。配置解析见 `resolve`，快照缓存见 `registry`。
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 
 use rmcp::model::Tool;
@@ -68,11 +68,12 @@ pub(super) async fn check_server(
 
     match list_server_tools(&resolved).await {
         Ok(tools) => {
-            let mut used_names = HashMap::<String, usize>::new();
+            let mut used_names = HashSet::new();
             let public_tools = tools
                 .into_iter()
+                .filter(|tool| !tool.name.trim().is_empty() && used_names.insert(tool.name.clone()))
                 .map(|tool| {
-                    let resolved = resolve_mcp_tool(server_name, tool, &mut used_names);
+                    let resolved = resolve_mcp_tool(server_name, tool);
                     McpToolStatus {
                         name: resolved.original_name,
                         exposed_name: resolved.canonical_name,

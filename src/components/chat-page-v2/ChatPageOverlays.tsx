@@ -1,5 +1,5 @@
 import type { PythonCodeRunRecord, PythonCodeRunTarget } from "../../types";
-import { PythonRunDrawer } from "../dispatcher-chat/PythonRunDrawer";
+import { PythonRunDrawer } from "../python-run/PythonRunDrawer";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../ui/sheet";
 
 interface ChatPageOverlaysProps {

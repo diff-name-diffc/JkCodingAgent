@@ -1,12 +1,12 @@
 /**
  * 架构助手聊天面板的本地偏好（面板内持久化，不回写全局设置）。
  *
- * 键名沿用 `jkcodingagent.*.v1` 惯例；与画布 IndexedDB 持久化键
- * （`jkcodingagent.architecture.v1`）分离。面板宽度由
- * `useDockedBrowserPanel` 用独立宽度键持久化。
+ * 键名沿用 `jkcodingagent.*.v1` 惯例；画板文件存放在
+ * `~/.jkcodingagent/architecture-canvases/`，面板宽度由 `useDockedBrowserPanel`
+ * 用独立宽度键持久化。
  */
 
-import { load, save } from "../../../utils";
+import { loadJson, saveJson } from "../../../lib/local-storage";
 
 const ARCH_CHAT_PREFS_KEY = "jkcodingagent.architecture.chat.v1";
 export const ARCH_CHAT_WIDTH_KEY = "jkcodingagent.architecture.chat.width.v1";
@@ -33,8 +33,8 @@ const DEFAULT_PREFS: ArchitectureChatPrefs = {
 };
 
 export function loadArchChatPrefs(): ArchitectureChatPrefs {
-  const raw = load<Partial<ArchitectureChatPrefs>>(ARCH_CHAT_PREFS_KEY, {});
-  // load 只做 JSON.parse、不校验字段类型：逐字段防御，非法类型回落默认值。
+  const raw = loadJson<Partial<ArchitectureChatPrefs>>(ARCH_CHAT_PREFS_KEY, {});
+  // loadJson 只做 JSON.parse、不校验字段类型：逐字段防御，非法类型回落默认值。
   return {
     collapsed: typeof raw.collapsed === "boolean" ? raw.collapsed : DEFAULT_PREFS.collapsed,
     modelLibraryId:
@@ -50,5 +50,5 @@ export function loadArchChatPrefs(): ArchitectureChatPrefs {
 }
 
 export function saveArchChatPrefs(prefs: ArchitectureChatPrefs): void {
-  save(ARCH_CHAT_PREFS_KEY, prefs);
+  saveJson(ARCH_CHAT_PREFS_KEY, prefs);
 }

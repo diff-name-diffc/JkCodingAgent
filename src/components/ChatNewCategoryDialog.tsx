@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, Loader2, RefreshCw } from "lucide-react";
 import type { AgentToolInfo } from "../types";
+import { BUSINESS_TOOLS_OFF, TOOL_GROUPS } from "./settings/tools/tool-selection";
 import { cn } from "../lib/cn";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -89,7 +90,8 @@ export function ChatNewCategoryDialog({
     const config: ChatCategoryCreateConfig = {};
     const prompt = systemPrompt.trim();
     if (prompt) config.systemPrompt = prompt;
-    if (customTools) config.allowedTools = selectedTools;
+    if (customTools)
+      config.allowedTools = selectedTools.length ? selectedTools : [BUSINESS_TOOLS_OFF];
     onSubmit(trimmed, Object.keys(config).length > 0 ? config : undefined);
   };
 
@@ -108,9 +110,7 @@ export function ChatNewCategoryDialog({
     >
       <DialogContent
         showCloseButton
-        className={cn(
-          showAgentConfig ? "w-[min(600px,calc(100vw-2rem))]" : "w-[min(420px,calc(100vw-2rem))]",
-        )}
+        size={showAgentConfig ? "lg" : "sm"}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           inputRef.current?.focus();
@@ -122,7 +122,7 @@ export function ChatNewCategoryDialog({
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription id={`${nameId}-hint`}>
-              分类决定新会话的提示词、工具范围与共享工程目录。
+              分类决定新会话的提示词和工具范围。
             </DialogDescription>
           </DialogHeader>
 
@@ -183,22 +183,22 @@ export function ChatNewCategoryDialog({
                     <div className="space-y-3">
                       <label
                         htmlFor={customToolsId}
-                        className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground"
+                        className="flex min-h-8 cursor-pointer items-center gap-2 text-xs font-medium text-foreground"
                       >
                         <input
                           id={customToolsId}
                           type="checkbox"
                           checked={customTools}
                           onChange={(event) => setCustomTools(event.target.checked)}
-                          className="size-4 rounded border-control-border"
+                          className="size-4 rounded-xs border-control-border"
                         />
                         自定义工具集合
                       </label>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                         <span className="min-w-0 flex-1">
                           {customTools
-                            ? `已选择 ${selectedTools.length} / ${availableTools.length} 个工具`
-                            : "关闭时使用分类默认工具集合"}
+                            ? `已选 ${selectedTools.length} / ${availableTools.length}，未选择时停用全部业务工具`
+                            : "使用分类默认工具范围"}
                         </span>
                         <Button
                           type="button"
@@ -208,7 +208,10 @@ export function ChatNewCategoryDialog({
                           disabled={loadingTools}
                         >
                           {loadingTools ? (
-                            <Loader2 className="animate-spin" aria-hidden="true" />
+                            <Loader2
+                              className="animate-spin motion-reduce:animate-none"
+                              aria-hidden="true"
+                            />
                           ) : (
                             <RefreshCw aria-hidden="true" />
                           )}
@@ -244,7 +247,10 @@ export function ChatNewCategoryDialog({
                                   onChange={() => toggleTool(tool.name)}
                                   className="size-3.5 shrink-0"
                                 />
-                                <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
+                                <span className="min-w-0 flex-1 break-all font-mono text-xs">
+                                  <span className="block font-sans text-2xs text-muted-foreground">
+                                    {TOOL_GROUPS[tool.group].title}
+                                  </span>
                                   {tool.name}
                                 </span>
                               </label>

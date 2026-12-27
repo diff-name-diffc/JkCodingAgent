@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import type { KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Plug, Plus, RefreshCw } from "lucide-react";
 import type { McpConfig } from "../../../types";
+import { toast } from "../../Toast";
 import { cn } from "../../../lib/cn";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { EmptyState } from "../../ui/empty-state";
@@ -27,8 +28,13 @@ import { Button } from "../../ui/button";
  * 支持表单与 JSON 两种编辑模式，共享同一份条目状态与自动保存管线。
  */
 export function McpServersPage() {
-  const [entries, setEntries] = useState<McpEntry[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [entries, setSnapshot] = useState<McpEntry[]>([]);
+  const latest = useRef(entries);
+  const setEntries = useCallback((next: McpEntry[]) => {
+    latest.current = next;
+    setSnapshot(next);
+  }, []);
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [pendingDeleteIndex, setPendingDeleteIndex] = useState<number | null>(null);
@@ -36,43 +42,52 @@ export function McpServersPage() {
   const [jsonText, setJsonText] = useState("");
   const [jsonError, setJsonError] = useState<string | null>(null);
 
-  const loadConfig = useCallback(async (): Promise<McpConfig | null> => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const config = await invoke<McpConfig>("mcp_global_config_get");
-      setEntries(toEntries(config));
-      return config;
-    } catch (err) {
-      setLoadError(String(err));
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
+  const requestId = useRef(0);
   const {
     scheduleSave,
     flush,
     cancelPending,
+    discardPending,
+    getRevision,
+    getStatus,
     error: saveError,
   } = useAutoSaveSource({
     id: "mcp-servers",
-    read: () => entries,
+    read: () => latest.current,
     save: async (next) => {
-      const saved = await invoke<McpConfig>("mcp_global_config_save", {
-        config: toConfig(next),
-      });
-      setEntries(toEntries(saved));
+      await invoke<McpConfig>("mcp_global_config_save", { config: toConfig(next) });
+      // 表单顺序和未提交的行尾输入属于编辑器，不能用后端字典排序重置焦点。
+      return next;
     },
+    onSaved: setEntries,
   });
+
+  const loadConfig = useCallback(async (): Promise<McpConfig | null> => {
+    const id = ++requestId.current;
+    if (!(await flush()) || getStatus().dirty || id !== requestId.current) return null;
+    const revision = getRevision();
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const config = await invoke<McpConfig>("mcp_global_config_get");
+      if (id !== requestId.current || revision !== getRevision()) return null;
+      setEntries(toEntries(config));
+      setExpanded(new Set());
+      return config;
+    } catch (err) {
+      if (id === requestId.current) setLoadError(String(err));
+      return null;
+    } finally {
+      if (id === requestId.current) setLoading(false);
+    }
+  }, [flush, getRevision, getStatus, setEntries]);
 
   useEffect(() => {
     void loadConfig();
   }, [loadConfig]);
 
   function updateEntry(index: number, updater: (entry: McpEntry) => McpEntry) {
-    setEntries((prev) => prev.map((entry, i) => (i === index ? updater(entry) : entry)));
+    setEntries(latest.current.map((entry, i) => (i === index ? updater(entry) : entry)));
     scheduleSave();
   }
 
@@ -86,8 +101,9 @@ export function McpServersPage() {
   }
 
   function addServer() {
-    const newIndex = entries.length;
-    setEntries((prev) => [
+    const prev = latest.current;
+    const newIndex = prev.length;
+    setEntries([
       ...prev,
       { name: nextServerName(prev), server: { ...EMPTY_SERVER, args: [], env: {} } },
     ]);
@@ -96,7 +112,7 @@ export function McpServersPage() {
   }
 
   function removeServer(index: number) {
-    setEntries((prev) => prev.filter((_, i) => i !== index));
+    setEntries(latest.current.filter((_, i) => i !== index));
     setExpanded((prev) => {
       const next = new Set<number>();
       for (const i of prev) {
@@ -110,11 +126,16 @@ export function McpServersPage() {
 
   const pendingDelete = pendingDeleteIndex !== null ? entries[pendingDeleteIndex] : undefined;
 
-  /** 表单 → JSON：先把未落盘的表单编辑保存出去，再序列化当前条目。 */
+  /** 表单 → JSON：序列化最新草稿，格式错误时留在表单。 */
   function switchToJson() {
     if (mode === "json") return;
+    try {
+      setJsonText(serializeConfig(toConfig(latest.current)));
+    } catch (error) {
+      toast.error(String(error));
+      return;
+    }
     void flush();
-    setJsonText(serializeConfig(toConfig(entries)));
     setJsonError(null);
     setMode("json");
   }
@@ -130,7 +151,6 @@ export function McpServersPage() {
     setEntries(toEntries(parsed.config));
     setJsonError(null);
     setMode("form");
-    scheduleSave();
   }
 
   function handleJsonChange(text: string) {
@@ -158,6 +178,7 @@ export function McpServersPage() {
   }
 
   async function refreshForMode() {
+    if (jsonError || saveError) discardPending();
     const config = await loadConfig();
     if (config && mode === "json") {
       setJsonText(serializeConfig(config));
@@ -170,7 +191,7 @@ export function McpServersPage() {
       <Section
         id="mcp-servers"
         title="全局 MCP 注册表"
-        description="这里的服务器对所有聊天会话与项目生效。项目可在自身 .jkcodingagent/mcp.json 中定义同名服务器覆盖全局条目；全局服务器 cwd 必须使用绝对路径。"
+        description="聊天按分类勾选工具，项目可用 .jkcodingagent/mcp.json 覆盖同名服务器。内核支持 HTTP 和 stdio，后者使用会话工作目录。"
       >
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -188,6 +209,7 @@ export function McpServersPage() {
                 <button
                   key={option.key}
                   type="button"
+                  disabled={loading || !!loadError}
                   aria-pressed={mode === option.key}
                   className={cn(
                     "h-7 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
@@ -213,10 +235,15 @@ export function McpServersPage() {
                   className={cn(loading && "animate-spin motion-reduce:animate-none")}
                   aria-hidden="true"
                 />
-                刷新
+                {jsonError || saveError ? "放弃草稿并刷新" : "刷新"}
               </Button>
               {mode === "form" && (
-                <Button type="button" size="sm" onClick={addServer}>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={loading || !!loadError}
+                  onClick={addServer}
+                >
                   <Plus aria-hidden="true" />
                   添加服务器
                 </Button>
@@ -262,7 +289,7 @@ export function McpServersPage() {
               <Textarea
                 aria-label="MCP JSON 配置"
                 aria-invalid={Boolean(jsonError)}
-                className="min-h-[300px] resize-y font-mono text-xs"
+                className="min-h-80 resize-y font-mono text-xs"
                 value={jsonText}
                 spellCheck={false}
                 placeholder={
@@ -290,7 +317,12 @@ export function McpServersPage() {
               title="还没有全局 MCP 服务器"
               headingLevel="h4"
               action={
-                <Button type="button" size="sm" onClick={addServer}>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={loading || !!loadError}
+                  onClick={addServer}
+                >
                   添加服务器
                 </Button>
               }
@@ -299,7 +331,7 @@ export function McpServersPage() {
             <div className="space-y-2.5">
               {entries.map((entry, index) => (
                 <McpServerCard
-                  key={`${entry.name}-${index}`}
+                  key={index}
                   entry={entry}
                   expanded={expanded.has(index)}
                   duplicateName={

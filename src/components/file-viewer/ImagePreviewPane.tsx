@@ -50,9 +50,9 @@ export function ImagePreviewPane({
           alt={fileName}
           draggable={false}
           onError={() => setLoadError(true)}
-          className="max-h-full max-w-full rounded border border-border-subtle bg-surface object-contain"
+          className="max-h-full max-w-full rounded-xs border border-border-subtle bg-surface object-contain"
         />
-        <div className="font-mono text-[11px] text-muted-foreground">
+        <div className="font-mono text-2xs text-muted-foreground">
           {mimeType} · {formatBytes(byteLength)}
         </div>
       </div>

@@ -20,7 +20,7 @@ export interface BrowserPanelSession {
 }
 
 /**
- * 浏览器面板会话态（UI-18 自 BrowserPanel 拆出）：状态/日志/错误 +
+ * 浏览器面板会话态：状态/日志/错误 +
  * 状态/日志按会话监听；画面通过共享预览通道按可见性订阅。
  *
  * 串帧修复：sessionId 变化时立即清空画布与日志/错误/状态——旧会话的
@@ -35,7 +35,6 @@ export function useBrowserPanelSession(
     sessionId,
     enabled: active,
     containerRef,
-    trackFrame: false,
   });
   const [status, setStatus] = useState<BrowserStatus | null>(null);
   const [logs, setLogs] = useState<string[]>([]);

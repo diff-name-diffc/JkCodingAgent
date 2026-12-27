@@ -76,7 +76,7 @@ export function useChatSessionController({
         setActiveSessionId(session.id);
         resetConversation();
       } catch (error) {
-        console.error("在分类下创建会话失败:", error);
+        toast.error(`创建会话失败：${String(error)}`);
       }
     },
     [createSession, enabled, resetConversation, setActiveSessionId],
@@ -157,12 +157,13 @@ export function useChatSessionController({
       ),
     [activeSessionId, categoriesQuery.data, sessionsQuery.data],
   );
-  // 会话搜索/列表错误显式重试（UI-25 登记遗留）：refetch 身份由 React Query 保证稳定。
+  // 会话搜索/列表错误显式重试：refetch 身份由 React Query 保证稳定。
   const refetchSessions = sessionsQuery.refetch;
   const refetchSearch = sessionSearchQuery.refetch;
+  const refetchCategories = categoriesQuery.refetch;
   const retrySessions = useCallback(() => {
-    void (trimmedSearch ? refetchSearch() : refetchSessions());
-  }, [refetchSearch, refetchSessions, trimmedSearch]);
+    void (trimmedSearch ? refetchSearch() : Promise.all([refetchSessions(), refetchCategories()]));
+  }, [refetchCategories, refetchSearch, refetchSessions, trimmedSearch]);
   const sessions = useMemo(
     () =>
       trimmedSearch
@@ -187,8 +188,9 @@ export function useChatSessionController({
     sessionsLoading: trimmedSearch
       ? sessionSearchQuery.isLoading
       : sessionsQuery.isLoading || categoriesQuery.isLoading,
-    sessionsError:
-      trimmedSearch && sessionSearchQuery.error ? String(sessionSearchQuery.error) : undefined,
+    sessionsError: trimmedSearch
+      ? sessionSearchQuery.error?.message
+      : (sessionsQuery.error?.message ?? categoriesQuery.error?.message),
     retrySessions,
     searchActive: Boolean(trimmedSearch),
     activeTitle:

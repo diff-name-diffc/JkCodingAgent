@@ -1,7 +1,6 @@
 //! 轻量化 OpenAI 兼容 HTTP 客户端，仅供宿主自身的辅助能力使用：
 //! - Git 提交信息生成（`scm/git/commit_message.rs`）
 //! - 模型列表拉取与连通性测试（`agent/commands/model_commands.rs`）
-//! - 命令安全审查（`agent/ssh_review.rs`）
 //! - Python Runner 运行结果教学解释（`python_runner.rs`）
 //!
 //! 会话内的模型对话与多轮工具循环全部由 `tnbs-agent` 内核执行。

@@ -26,5 +26,6 @@ export function useAutoScroll(sessionId: string | null) {
     };
   }, [element, sessionId]);
 
-  return { containerRef, adjustScrollPosition };
+  const stopFollowing = useCallback(() => controllerRef.current?.stopFollowing(), []);
+  return { containerRef, adjustScrollPosition, stopFollowing };
 }

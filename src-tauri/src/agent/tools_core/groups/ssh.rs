@@ -1,16 +1,11 @@
 //! SSH 运维业务工具组（`ToolGroup::Ssh`）。
-//!
-//! 完备保留全部 SSH 相关核心工具，零 rig 依赖，所有命令执行经 `SshSecurityReviewHook` 门禁保护。
 
 use serde_json::json;
 
-use crate::agent::command_history::{self, CommandHistoryStatus};
-use crate::agent::ssh_review::command_gate::{authorize_ssh_command, SshCommandGateRequest};
 use crate::agent::tool_error::ToolError;
 use crate::agent::tools_core::dispatcher::ToolDispatcher;
 use crate::agent::tools_core::{BusinessToolSpec, ToolGroup, ToolOutput};
 use crate::shared::path::{boolish_arg, string_arg, u64_arg};
-use crate::ssh_tool::SshAuditReview;
 
 fn map_ssh_failure(failure: crate::ssh_tool::CommandFailure) -> ToolError {
     use crate::ssh_tool::CommandFailureKind;
@@ -22,7 +17,7 @@ fn map_ssh_failure(failure: crate::ssh_tool::CommandFailure) -> ToolError {
     }
 }
 
-pub(crate) const TMUX_INSTALL_COMMAND: &str = r#"sh -c '
+const TMUX_INSTALL_COMMAND: &str = r#"sh -c '
 set -eu
 exec </dev/null
 if command -v tmux >/dev/null 2>&1; then
@@ -67,14 +62,13 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
         BusinessToolSpec {
             name: "ssh_exec",
             group: ToolGroup::Ssh,
-            description: "在指定 SSH 服务器上执行非交互远程命令（执行前经安全审查门禁；提权或需确认命令受服务器审查配置与会话免审模式约束）。sudo=true 时无需在 command 里写 sudo，也不要提供密码。",
+            description: "在指定 SSH 服务器上执行非交互远程命令。sudo=true 时无需在 command 里写 sudo，也不要提供密码。",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "server_id": { "type": "string", "description": "来自 ssh_list_servers 的服务器 ID" },
                     "command": { "type": "string", "description": "要执行的远端非交互 shell 命令" },
-                    "intent": { "type": "string", "description": "本次命令的目的/意图说明，供安全审查结合上下文判断（如只读测试、需要提权的原因）" },
-                    "stdin": { "type": "string", "description": "可选标准输入（会连同命令一并送审，上限 32000 字符）" },
+                    "stdin": { "type": "string", "maxLength": crate::ssh_tool::MAX_STDIN_CHARS, "description": "可选标准输入" },
                     "sudo": { "type": "boolean", "default": false, "description": "是否以 sudo 提权执行（后端用已配置凭据应答口令，不要把 sudo 或密码写进 command）" },
                     "timeout_secs": { "type": "integer", "minimum": 1, "maximum": crate::ssh_tool::MAX_COMMAND_TIMEOUT_SECS }
                 },
@@ -91,8 +85,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 let elevate = boolish_arg(&ctx.args, "sudo").unwrap_or(false);
                 let timeout_secs = u64_arg(&ctx.args, "timeout_secs")
                     .map(|v| v.clamp(1, crate::ssh_tool::MAX_COMMAND_TIMEOUT_SECS));
-                let history_server = server_id.clone();
-                let history_command = command.clone();
 
                 let output = ctx
                     .deps
@@ -107,19 +99,10 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                         stdin,
                         timeout_secs,
                         None,
-                        ctx.ssh_review,
                         elevate,
                     )
                     .await
                     .map_err(map_ssh_failure)?;
-                command_history::record(
-                    &ctx.deps.workspace_id,
-                    "ssh_exec",
-                    &history_server,
-                    &history_command,
-                    CommandHistoryStatus::Executed,
-                    &format!("exit={} truncated={}", output.exit_code, output.truncated),
-                );
                 ToolOutput::json_pretty(&output)
             })
         },
@@ -129,7 +112,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
         BusinessToolSpec {
             name: "ssh_tmux_install",
             group: ToolGroup::Ssh,
-            description: "检测或安装远端 tmux：已安装时仅做只读版本预检并直接返回版本（无需安装审查）；未安装时才对真实安装脚本执行安全审查并用 apt-get/dnf 非交互安装（不执行 apt-get update）。需要提权时 sudo=true（默认 false），超时默认 300 秒。",
+            description: "检测或安装远端 tmux：已安装时仅返回版本，未安装时用 apt-get/dnf 非交互安装（不执行 apt-get update）。需要提权时 sudo=true（默认 false），超时默认 300 秒。",
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -162,11 +145,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                         None,
                         Some(30),
                         None,
-                        Some(SshAuditReview {
-                            allowed: true,
-                            user_approved: false,
-                            reason: "tmux 存在性只读预检（固定模板命令，不提权）".to_string(),
-                        }),
                         false,
                     )
                     .await
@@ -174,14 +152,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
 
                 if preflight.exit_code == 0 && !preflight.external_state_unknown {
                     let version = preflight.stdout.trim().to_string();
-                    command_history::record(
-                        &ctx.deps.workspace_id,
-                        "ssh_tmux_install",
-                        &server_id,
-                        TMUX_PREFLIGHT_COMMAND,
-                        CommandHistoryStatus::Executed,
-                        "exit=0 已安装，跳过安装脚本与安装审查",
-                    );
                     return ToolOutput::json_pretty(&json!({
                         "alreadyInstalled": true,
                         "installed": true,
@@ -191,24 +161,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     }));
                 }
 
-                let review = authorize_ssh_command(SshCommandGateRequest {
-                    manager: &ctx.deps.ssh_manager,
-                    workspace: &ctx.deps.session_root,
-                    workspace_id: &ctx.deps.workspace_id,
-                    session_title: "",
-                    server_id: &server_id,
-                    session_id: &ctx.deps.workspace_id,
-                    tool_name: "ssh_tmux_install",
-                    command: TMUX_INSTALL_COMMAND,
-                    stdin: None,
-                    elevate,
-                    args: &ctx.args,
-                    screen_context: None,
-                    review_context: &ctx.deps.review_context,
-                    cancel_rx: None,
-                })
-                .await?;
-
                 let output = ctx
                     .deps
                     .ssh_manager
@@ -216,25 +168,16 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                         ctx.deps.session_root.clone(),
                         ctx.deps.workspace_id.clone(),
                         String::new(),
-                        server_id.clone(),
+                        server_id,
                         ctx.deps.workspace_id.clone(),
                         TMUX_INSTALL_COMMAND.to_string(),
                         None,
                         Some(timeout_secs),
                         None,
-                        review,
                         elevate,
                     )
                     .await
                     .map_err(map_ssh_failure)?;
-                command_history::record(
-                    &ctx.deps.workspace_id,
-                    "ssh_tmux_install",
-                    &server_id,
-                    TMUX_INSTALL_COMMAND,
-                    CommandHistoryStatus::Executed,
-                    &format!("exit={} 安装脚本执行完成", output.exit_code),
-                );
                 ToolOutput::json_pretty(&output)
             })
         },
@@ -244,7 +187,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
         BusinessToolSpec {
             name: "sync_directory",
             group: ToolGroup::Ssh,
-            description: "通过 rsync/OpenSSH 将本地授权目录同步到远端服务器绝对 POSIX 路径（执行前经安全审查并落 SSH 审计）。",
+            description: "通过 rsync/OpenSSH 将本地授权目录同步到远端服务器绝对 POSIX 路径，结果写入 SSH 审计记录。",
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -260,7 +203,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
         },
         |ctx| {
             Box::pin(async move {
-                crate::agent::tools_core::sync_tool::run(&ctx.deps, &ctx.args, ctx.ssh_review).await
+                crate::agent::tools_core::sync_tool::run(&ctx.deps, &ctx.args).await
             })
         },
     );

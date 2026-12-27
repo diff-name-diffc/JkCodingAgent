@@ -250,7 +250,7 @@ export function GitHistory({
             )}
             {pulling ? "拉取中" : "拉取"}
             {remoteCounts.behind > 0 && (
-              <Badge variant="primary" className="px-1.5 py-0 text-[10px] tabular-nums">
+              <Badge variant="primary" className="px-1.5 py-0 text-2xs tabular-nums">
                 {remoteCounts.behind}
               </Badge>
             )}
@@ -271,7 +271,7 @@ export function GitHistory({
             )}
             {pushing ? "推送中" : "推送"}
             {remoteCounts.ahead > 0 && (
-              <Badge variant="primary" className="px-1.5 py-0 text-[10px] tabular-nums">
+              <Badge variant="primary" className="px-1.5 py-0 text-2xs tabular-nums">
                 {remoteCounts.ahead}
               </Badge>
             )}
@@ -300,7 +300,7 @@ export function GitHistory({
               className="group flex h-8 w-full items-center gap-2 rounded-md px-2 text-xs text-foreground-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-muted"
             >
               <GitBranchIcon className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate text-left font-mono text-[11px]">
+              <span className="min-w-0 flex-1 truncate text-left font-mono text-2xs">
                 {selectedBranch || "选择分支"}
               </span>
               <ChevronDown
@@ -311,7 +311,7 @@ export function GitHistory({
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="start"
-            className="max-h-64 overflow-y-auto w-[var(--radix-dropdown-menu-trigger-width)]"
+            className="max-h-64 overflow-y-auto w-menu-trigger-width"
           >
             <DropdownMenuRadioGroup
               value={selectedBranch ?? ""}
@@ -319,9 +319,9 @@ export function GitHistory({
             >
               {branches.map((b) => (
                 <DropdownMenuRadioItem key={`${b.remote ?? "local"}:${b.name}`} value={b.name}>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{b.name}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-2xs">{b.name}</span>
                   {b.current && (
-                    <Badge variant="neutral" className="px-1 text-[10px]">
+                    <Badge variant="neutral" className="px-1 text-2xs">
                       当前
                     </Badge>
                   )}
@@ -351,7 +351,7 @@ export function GitHistory({
               type="button"
               aria-label="清除历史搜索"
               onClick={() => setSearchInput("")}
-              className="absolute right-1 flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              className="absolute right-1 flex size-6 items-center justify-center rounded-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
             >
               <X className="size-3" aria-hidden="true" />
             </button>
@@ -368,7 +368,7 @@ export function GitHistory({
           <button
             type="button"
             onClick={error.retry}
-            className="flex size-6 shrink-0 items-center justify-center rounded hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
+            className="flex size-6 shrink-0 items-center justify-center rounded-xs hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
             aria-label="重试该操作"
             title="重试"
           >
@@ -377,7 +377,7 @@ export function GitHistory({
           <button
             type="button"
             onClick={() => setError(null)}
-            className="flex size-6 shrink-0 items-center justify-center rounded hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
+            className="flex size-6 shrink-0 items-center justify-center rounded-xs hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
             aria-label="关闭错误提示"
           >
             <X className="size-3" aria-hidden="true" />
@@ -388,7 +388,7 @@ export function GitHistory({
       <ul
         className={cn(
           "chat-scroll min-h-0 overflow-y-auto py-1",
-          selectedDetail ? "max-h-[45%] shrink-0 border-b border-border-subtle" : "flex-1",
+          selectedDetail ? "max-h-1/2 shrink-0 border-b border-border-subtle" : "flex-1",
         )}
         role="list"
         aria-label="提交历史"

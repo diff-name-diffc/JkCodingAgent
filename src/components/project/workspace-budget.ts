@@ -2,22 +2,21 @@
  * 工作区空间预算：纯函数模块（无 DOM、无副作用、可单测）。
  *
  * 输入视口尺寸与各开关/宽度偏好，输出每个区域的像素尺寸与有序降级记录。
- * 设计规格见 docs/ui-redesign-2026-09-06/02-design.md §3：
- *   - 协作编码：对话最低 460px、代码最低 520px，分隔条 8px；
+ * 布局约束：
+ *   - 双栏协作：对话最低 460px、代码最低 520px，分隔条 8px；
  *   - 不满足两面板最低宽度时先收导航，再改单栏；
  *   - 主区剩余可用高不得低于 320px；
  *   - 窗口变小触发的是临时适配，不覆盖用户保存的偏好（偏好是冻结输入，
  *     自动适配只体现在输出与 degradations 里）。
  *
- * chrome 与当前外壳一致：带文字的 rail 68、右工具栏宽 0、导航默认 248。
- * rail 宽度须与 .ai-app-rail 同步，避免临界窗口中的双栏预算超出实际空间。
+ * 默认值对应 16px 根字号的桌面窗口，运行时由 readWorkspaceChrome 传入实时 CSS 尺寸。
  */
 
 export interface WorkspaceChromeSizes {
   /** 全局应用 rail 宽，包含图标下方的入口文字。 */
   railWidth: number;
-  /** 右侧工具栏宽（UI-07 移除后为 0）。 */
-  toolbarWidth: number;
+  /** 上下文导航收起时保留的展开按钮栏宽。 */
+  collapsedNavWidth: number;
   /** 顶栏高（拖拽安全区）。 */
   titlebarHeight: number;
   /** 上下文导航（会话栏）允许范围。 */
@@ -37,15 +36,15 @@ export interface WorkspaceChromeSizes {
 }
 
 /**
- * 终端 dock 高度范围（UI-19 单一出处）：workspace-prefs 的 sanitize 与
+ * 终端 dock 高度范围（单一出处）：workspace-prefs 的 sanitize 与
  * useProjectPanels 的拖拽钳制共用，避免三处字面量漂移。
  */
 export const TERMINAL_HEIGHT_LIMITS = { min: 100, max: 600 } as const;
 
 export const DEFAULT_CHROME: WorkspaceChromeSizes = {
-  railWidth: 68,
-  toolbarWidth: 0,
-  titlebarHeight: 38,
+  railWidth: 72,
+  collapsedNavWidth: 40,
+  titlebarHeight: 36,
   navMin: 216,
   navMax: 320,
   splitterWidth: 8,
@@ -80,7 +79,7 @@ export type WorkspaceDegradation =
 
 export interface WorkspaceBudget {
   railWidth: number;
-  toolbarWidth: number;
+  collapsedNavWidth: number;
   /** 临时适配后的导航宽（0 = 收起）。 */
   navWidth: number;
   /** 临时适配后的终端高度（0 = 关闭）。 */
@@ -102,7 +101,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /**
- * 终端高度拖拽的钳制边界（UI-24 遗留⑥）：拖拽逻辑下沉到 ShellTerminalPanel 后，
+ * 终端高度拖拽的钳制边界：拖拽逻辑下沉到 ShellTerminalPanel 后，
  * 面板拿不到视口，在 mousedown 时以 window.innerHeight 调一次得到与
  * resolveWorkspaceBudget 完全同口径的 {min,max}，避免松手后预算重钳产生跳变。
  * 视口相关上限 = viewportHeight - titlebarHeight - minMainHeight（与预算垂直段一致）。
@@ -123,7 +122,7 @@ export function terminalDragBounds(
 }
 
 /**
- * 计算工作区空间预算。三步降级树（UI-27 移除已无消费者的右面板通道）：
+ * 计算工作区空间预算。三步降级树：
  *   1 终端高度压缩 → 2 导航临时收起 → 3 双栏转单栏。
  * 任何一步都不修改输入偏好；输出即「本帧应渲染的尺寸」。
  */
@@ -131,7 +130,7 @@ export function resolveWorkspaceBudget(input: WorkspaceBudgetInput): WorkspaceBu
   const chrome: WorkspaceChromeSizes = { ...DEFAULT_CHROME, ...input.chrome };
   const degradations: WorkspaceDegradation[] = [];
 
-  const availableWidth = Math.max(0, input.viewportWidth - chrome.railWidth - chrome.toolbarWidth);
+  const availableWidth = Math.max(0, input.viewportWidth - chrome.railWidth);
 
   // ── 导航 ────────────────────────────────────────────────
   let navWidth = 0;
@@ -145,7 +144,8 @@ export function resolveWorkspaceBudget(input: WorkspaceBudgetInput): WorkspaceBu
     }
   }
 
-  const mainWidth = Math.max(0, availableWidth - navWidth);
+  const collapsedNavWidth = navWidth === 0 ? chrome.collapsedNavWidth : 0;
+  const mainWidth = Math.max(0, availableWidth - navWidth - collapsedNavWidth);
 
   // ── 双栏 / 单栏 ─────────────────────────────────────────
   let dualPane = false;
@@ -193,7 +193,7 @@ export function resolveWorkspaceBudget(input: WorkspaceBudgetInput): WorkspaceBu
 
   return {
     railWidth: chrome.railWidth,
-    toolbarWidth: chrome.toolbarWidth,
+    collapsedNavWidth,
     navWidth,
     terminalHeight,
     mainWidth,
@@ -207,7 +207,7 @@ export function resolveWorkspaceBudget(input: WorkspaceBudgetInput): WorkspaceBu
 }
 
 /**
- * 拖拽期双栏瞬时宽度（UI-24a-4）：与 resolveWorkspaceBudget 的双栏钳制
+ * 拖拽期双栏瞬时宽度：与 resolveWorkspaceBudget 的双栏钳制
  * 同口径（minEditorWidth ≤ editor ≤ inner - minChatWidth）。拖拽中在
  * ProjectWorkbenchContent 本地重算（不写持久化偏好、不触发 ProjectPage
  * 全树重渲染），mouseup 才经 onEditorPaneRatioChange 一次性写回。

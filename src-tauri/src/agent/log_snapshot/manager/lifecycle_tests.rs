@@ -1,7 +1,6 @@
 use super::*;
 use crate::agent::log_snapshot::model::LogSource;
 use crate::agent::log_snapshot::update::UpdateContext;
-use crate::agent::review_gate::ToolReviewContext;
 use crate::ssh_tool::SshSessionManager;
 
 fn context(
@@ -13,7 +12,6 @@ fn context(
         session_root: root.to_path_buf(),
         extra_allowed_dirs: Vec::new(),
         ssh_manager: SshSessionManager::new(std::sync::Arc::new(pool)),
-        review_context: ToolReviewContext::disabled(),
     }
 }
 

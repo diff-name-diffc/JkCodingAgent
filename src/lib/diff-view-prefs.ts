@@ -1,5 +1,5 @@
 /**
- * Git diff 视图模式偏好（UI-17 遗留：split 模式）。
+ * Git diff 视图模式偏好（split 模式）。
  *
  * unified / split 的选择是全局 UI 偏好（无对应存储字段、不随项目/会话变化），
  * 故只存 localStorage，换设备不同步——模式参照 settings/providers/provider-prefs。
@@ -17,7 +17,7 @@ export interface DiffViewStorage {
   setItem(key: string, value: string): void;
 }
 
-/** 纯校验：非法/未知值回退 "unified"（默认，设计 §5.4「窄区域允许 unified」）。 */
+/** 纯校验：非法/未知值回退 "unified"（窄区域默认可读的统一 diff 模式）。 */
 export function sanitizeDiffViewMode(value: unknown): DiffViewMode {
   return value === "split" ? "split" : "unified";
 }

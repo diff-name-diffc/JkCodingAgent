@@ -133,7 +133,7 @@ export function ModelNameField({
           <Popover.Portal>
             <Popover.Content
               aria-label="从已获取列表选择模型"
-              className="z-[400] w-[var(--radix-popover-trigger-width)] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-md animate-fade-in"
+              className="z-popover w-popover-trigger-width overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-md animate-fade-in"
               align="start"
               sideOffset={6}
               onOpenAutoFocus={(event) => {

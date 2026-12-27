@@ -4,6 +4,7 @@ const MOVEMENT_TOLERANCE_PX = 0.5;
 
 export interface AutoScrollController {
   isFollowing: () => boolean;
+  stopFollowing: () => void;
   adjustScrollPosition: (scroll: () => void) => void;
   destroy: () => void;
 }
@@ -165,6 +166,7 @@ export function attachAutoScroll(element: HTMLDivElement): AutoScrollController 
 
   return {
     isFollowing: () => following,
+    stopFollowing: detach,
     adjustScrollPosition: (scroll) => {
       // 测量补偿前先接收可能尚未派发 scroll 的用户位移，再忽略补偿本身。
       onScroll();

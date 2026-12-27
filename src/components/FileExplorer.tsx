@@ -11,7 +11,7 @@ import {
   FileExplorerRenameDialog,
   type RenameTarget,
 } from "./file-explorer/FileExplorerRenameDialog";
-import { FileExplorerTreeItem, ROW_HEIGHT } from "./file-explorer/FileExplorerTreeItem";
+import { FileExplorerTreeItem } from "./file-explorer/FileExplorerTreeItem";
 import { FileExplorerContextMenu } from "./file-explorer/FileExplorerContextMenu";
 import { buildFileContextActionGroups } from "./file-explorer/fileContextActions";
 import { useFileExplorerTree } from "./file-explorer/useFileExplorerTree";
@@ -94,7 +94,8 @@ export function FileExplorer({
   const virtualizer = useVirtualizer({
     count: flatNodes.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_HEIGHT,
+    // 首帧估算，挂载后按控件令牌的实际高度（含触屏/字号缩放）校正。
+    estimateSize: () => 28,
     overscan: 6,
   });
 
@@ -332,7 +333,7 @@ export function FileExplorer({
       aria-busy={clipboardBusy || undefined}
     >
       {showToolbar && (
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5 text-[11px] text-muted-foreground">
+        <div className="flex h-control-lg pointer-coarse:h-12 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5 text-2xs text-muted-foreground">
           <span className="tabular-nums">{flatNodes.length} 个可见项</span>
           <Button
             type="button"
@@ -353,7 +354,7 @@ export function FileExplorer({
 
       {treeError && flatNodes.length > 0 && (
         <div
-          className="flex items-center justify-between gap-2 border-b border-destructive/20 bg-destructive/5 px-2.5 py-1.5 text-[11px] text-destructive"
+          className="flex items-center justify-between gap-2 border-b border-destructive/20 bg-destructive/5 px-2.5 py-1.5 text-2xs text-destructive"
           role="alert"
         >
           <span className="min-w-0 flex-1 truncate" title={treeError}>
@@ -363,7 +364,7 @@ export function FileExplorer({
             type="button"
             variant="outline"
             size="sm"
-            className="h-6 px-2 text-[11px]"
+            className="h-6 px-2 text-2xs"
             onClick={() => void refresh(true)}
           >
             重试
@@ -421,7 +422,9 @@ export function FileExplorer({
                 return (
                   <div
                     key={node.path}
+                    data-index={virtualRow.index}
                     ref={(element) => {
+                      virtualizer.measureElement(element);
                       if (element) rowRefs.current.set(node.path, element);
                       else rowRefs.current.delete(node.path);
                     }}
@@ -431,8 +434,8 @@ export function FileExplorer({
                     aria-selected={isSystemGroupNode(node) ? undefined : node.path === selectedPath}
                     aria-expanded={node.is_dir ? node.expanded : undefined}
                     tabIndex={rowTabIndex}
-                    className="group absolute left-0 top-0 w-full rounded-md focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
-                    style={{ height: ROW_HEIGHT, transform: `translateY(${virtualRow.start}px)` }}
+                    className="group absolute left-0 top-0 h-control-sm pointer-coarse:h-control-touch w-full rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                    style={{ transform: `translateY(${virtualRow.start}px)` }}
                     onClick={(event) => {
                       event.currentTarget.focus({ preventScroll: true });
                       setFocusedPath(node.path);

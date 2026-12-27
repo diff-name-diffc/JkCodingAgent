@@ -6,8 +6,6 @@ export function ChatWelcomeHeading({ title, copy }: { title: string; copy: strin
       <img
         src={appLogo}
         alt=""
-        width={36}
-        height={36}
         className="mb-4 size-9 rounded-xl border border-border-subtle object-cover shadow-xs"
       />
       <h2 className="text-balance text-xl font-semibold tracking-tight text-foreground">{title}</h2>

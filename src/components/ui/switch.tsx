@@ -19,8 +19,7 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
         if (!event.defaultPrevented) onCheckedChange(!checked);
       }}
       className={cn(
-        "relative inline-flex h-6 w-10 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
-        checked ? "border-primary bg-primary" : "border-control-border bg-muted",
+        "relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full pointer-coarse:size-control-touch focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
       {...props}
@@ -28,10 +27,17 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
       <span
         aria-hidden="true"
         className={cn(
-          "block size-4 rounded-full shadow-xs transition-transform duration-150 motion-reduce:transition-none",
-          checked ? "translate-x-[18px] bg-primary-foreground" : "bg-muted-foreground",
+          "inline-flex h-control-xs w-control-xl items-center rounded-full border p-0.5 transition-colors",
+          checked ? "border-primary bg-primary" : "border-control-border bg-muted",
         )}
-      />
+      >
+        <span
+          className={cn(
+            "block size-icon-md rounded-full shadow-xs transition-transform duration-150 motion-reduce:transition-none",
+            checked ? "translate-x-switch-thumb bg-primary-foreground" : "bg-muted-foreground",
+          )}
+        />
+      </span>
     </button>
   ),
 );

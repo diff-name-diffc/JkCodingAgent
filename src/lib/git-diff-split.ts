@@ -1,5 +1,5 @@
 /**
- * Split（并排）diff 行构建（UI-17 遗留：split 模式）。
+ * Split（并排）diff 行构建（split 模式）。
  *
  * 输入为 `parseUnifiedDiff` 产出的单个 hunk（每行已带双侧独立行号
  * oldLn/newLn），输出按行对齐的左右两栏结构：左栏 = 旧文件（del/ctx），
@@ -24,7 +24,7 @@ export interface SplitSide {
   content: string;
   type: SplitSideType;
   /**
-   * 行内 word-level 高亮分段（UI-17 遗留）：仅配对成功的 del/add 侧携带，
+   * 行内 word-level 高亮分段：仅配对成功的 del/add 侧携带，
    * ctx/empty/未配对侧与超阈值降级（diffWords 返回 null）不带此字段，
    * 渲染层回退纯文本。各段 text join 恒等于 content。
    */

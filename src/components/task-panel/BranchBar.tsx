@@ -89,7 +89,7 @@ function BranchDialog({
     >
       <DialogContent
         showCloseButton
-        className="w-[min(440px,calc(100vw-2rem))]"
+        size="sm"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           inputRef.current?.focus();
@@ -287,11 +287,11 @@ export function BranchBar({ projectPath }: { projectPath: string }) {
       type="button"
     >
       <GitBranch className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={b.name}>
+      <span className="min-w-0 flex-1 truncate font-mono text-2xs" title={b.name}>
         {b.name}
       </span>
       {b.current && <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" />}
-      {switching === b.name && <span className="text-[11px] text-muted-foreground">…</span>}
+      {switching === b.name && <span className="text-2xs text-muted-foreground">…</span>}
     </button>
   );
 
@@ -309,13 +309,13 @@ export function BranchBar({ projectPath }: { projectPath: string }) {
       >
         <Popover.Trigger asChild>
           <button
-            className="group flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-xs text-foreground-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-muted data-[state=open]:text-foreground"
+            className="group flex h-control-md pointer-coarse:min-h-control-touch w-full items-center gap-2 rounded-md px-2.5 text-left text-xs text-foreground-secondary transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-muted data-[state=open]:text-foreground"
             title="切换分支"
             type="button"
             aria-label={`当前分支 ${currentBranch?.name ?? "游离 HEAD"}，点击切换`}
           >
             <GitBranch className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
+            <span className="min-w-0 flex-1 truncate font-mono text-2xs">
               {currentBranch?.name ?? "游离 HEAD"}
             </span>
             <ChevronDown
@@ -328,7 +328,7 @@ export function BranchBar({ projectPath }: { projectPath: string }) {
           <Popover.Content
             role="dialog"
             aria-label="切换分支"
-            className="z-[300] w-72 rounded-lg border border-border bg-popover p-0 text-popover-foreground shadow-md animate-fade-in"
+            className="z-menu w-72 rounded-lg border border-border bg-popover p-0 text-popover-foreground shadow-md animate-fade-in"
             sideOffset={6}
             align="start"
             onOpenAutoFocus={(e) => {
@@ -364,7 +364,7 @@ export function BranchBar({ projectPath }: { projectPath: string }) {
               />
               {search && (
                 <button
-                  className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                  className="flex size-6 items-center justify-center rounded-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
                   onClick={() => setSearch("")}
                   type="button"
                   aria-label="清除分支搜索"
@@ -387,9 +387,7 @@ export function BranchBar({ projectPath }: { projectPath: string }) {
             >
               {localBranches.length > 0 && (
                 <div role="group" aria-label="本地分支">
-                  <div className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                    本地
-                  </div>
+                  <div className="px-2.5 py-1 text-2xs font-medium text-muted-foreground">本地</div>
                   {localBranches.map(renderBranchButton)}
                 </div>
               )}
@@ -400,7 +398,7 @@ export function BranchBar({ projectPath }: { projectPath: string }) {
                   aria-label={`远程 ${remote}`}
                   className="mt-1 border-t border-border-subtle pt-1"
                 >
-                  <div className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                  <div className="px-2.5 py-1 text-2xs font-medium text-muted-foreground">
                     {remote}
                   </div>
                   {list.map(renderBranchButton)}

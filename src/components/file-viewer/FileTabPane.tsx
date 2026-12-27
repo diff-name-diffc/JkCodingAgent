@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { Button } from "../ui/button";
 import { LargeFileViewer } from "./LargeFileViewer";
-import { MonacoEditorPane } from "./MonacoEditorPane";
+import type { FileMeta } from "./large-file-types";
 import { ImageFilePane } from "./ImageFilePane";
 import { FilePaneHeader } from "./FilePaneHeader";
 import { MarkdownRenderer } from "../markdown/MarkdownRenderer";
@@ -14,13 +14,23 @@ type OpenFileTab = Extract<EditorTab, { kind: "file" }>;
 
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 
-type FileMeta = {
-  sizeBytes: number;
-  lineCount: number;
-  isText: boolean;
-};
-
 const LARGE_FILE_THRESHOLD = 2 * 1024 * 1024;
+
+const MonacoEditorPane = lazy(() =>
+  import("./MonacoEditorPane").then((module) => ({ default: module.MonacoEditorPane })),
+);
+
+function FileLoading() {
+  return (
+    <div
+      className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground"
+      role="status"
+    >
+      <Loader2 className="size-4 animate-spin text-primary" aria-hidden="true" />
+      正在加载文件…
+    </div>
+  );
+}
 
 export function FileTabPane({
   active,
@@ -31,7 +41,7 @@ export function FileTabPane({
   active: boolean;
   tab: OpenFileTab;
   projectPath: string;
-  /** 未保存状态上报（UI-16）：标签条据此渲染脏标记圆点。 */
+  /** 未保存状态上报：标签条据此渲染脏标记圆点。 */
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [previewMode, setPreviewMode] = useState(false);
@@ -220,15 +230,7 @@ export function FileTabPane({
       />
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {loading && (
-          <div
-            className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground"
-            role="status"
-          >
-            <Loader2 className="size-4 animate-spin text-primary" aria-hidden="true" />
-            正在加载文件…
-          </div>
-        )}
+        {loading && <FileLoading />}
 
         {error && !loading && (
           <div
@@ -269,13 +271,15 @@ export function FileTabPane({
               </div>
             </div>
           ) : (
-            <MonacoEditorPane
-              active={active}
-              initialValue={content}
-              filePath={tab.path}
-              language={presentation.monacoLanguage}
-              onChange={handleChange}
-            />
+            <Suspense fallback={<FileLoading />}>
+              <MonacoEditorPane
+                active={active}
+                initialValue={content}
+                filePath={tab.path}
+                language={presentation.monacoLanguage}
+                onChange={handleChange}
+              />
+            </Suspense>
           ))}
       </div>
     </div>

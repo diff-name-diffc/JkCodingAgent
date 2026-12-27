@@ -50,7 +50,7 @@ export function DetailSection({
         ) : (
           <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-2">
             <h3 className="m-0 text-xs font-semibold text-foreground">{title}</h3>
-            {hint != null && <span className="text-[11px] text-muted-foreground">{hint}</span>}
+            {hint != null && <span className="text-2xs text-muted-foreground">{hint}</span>}
           </div>
         )}
         {actions != null && (

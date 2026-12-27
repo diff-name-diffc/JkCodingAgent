@@ -27,7 +27,7 @@ pub(super) fn create_baseline(conn: &mut Connection) -> Result<()> {
     tx.commit().context("commit baseline schema")
 }
 
-/// 基线 DDL（v20）：仅保留内核接入后仍在使用的表；会话/消息/轨迹权威源已迁至 `tnbs-agent` 内核。
+/// 基线 DDL（v21）：设置与 SSH 表的 JSON 由当前 DTO 写入，会话/消息/轨迹由内核保存。
 const BASELINE_DDL: &str = "
 CREATE TABLE IF NOT EXISTS chat_images (
     id TEXT PRIMARY KEY,

@@ -17,7 +17,8 @@ import {
 import { useIsDarkTheme } from "../hooks/useIsDarkTheme";
 import { useSplitterKeyboard } from "../hooks/use-splitter-keyboard";
 import { subscribeShellOutput } from "./shell-output-bus";
-import { TERMINAL_HEIGHT_LIMITS, terminalDragBounds } from "./project/workspace-budget";
+import { terminalDragBounds } from "./project/workspace-budget";
+import { readWorkspaceChrome } from "../lib/design-tokens";
 import { DEFAULT_WORKSPACE_PREFS } from "./project/workspace-prefs";
 import { ChevronDown, X } from "lucide-react";
 import { Button } from "./ui/button";
@@ -29,14 +30,14 @@ interface Props {
   projectId: string;
   /** 所在项目工作区可见（项目切换保活时为 false）。 */
   isActive?: boolean;
-  /** dock 显示（UI-19）：false = CSS 隐藏，组件保持挂载、PTY 保活。 */
+  /** dock 显示：false = CSS 隐藏，组件保持挂载、PTY 保活。 */
   visible?: boolean;
   /** 隐藏面板（保留会话）：只收起 dock，不卸载组件、不杀 shell。 */
   onHide: () => void;
   /** 结束会话：卸载组件并 kill_shell；再次打开是全新 shell。 */
   onTerminate: () => void;
   height?: number;
-  /** 键盘步进/双击复位的即时提交通道（UI-23c）；拖拽 mouseup 也走此通道提交。 */
+  /** 键盘步进/双击复位的即时提交通道；拖拽 mouseup 也走此通道提交。 */
   onResizeCommit?: (height: number) => void;
 }
 
@@ -54,19 +55,19 @@ export function ShellTerminalPanel({
 }: Props) {
   const shellId = `shell:${projectId}`;
   const isDark = useIsDarkTheme();
-  /** 拖拽中的实时高度（UI-24 遗留⑥）：本地 state，重渲染限本面板子树；
+  /** 拖拽中的实时高度：本地 state，重渲染限本面板子树；
    *  mouseup 才经 onResizeCommit 一次性写回 store，避免高频持久化 + 全树重渲染。 */
   const [dragHeight, setDragHeight] = useState<number | null>(null);
   const dragHeightRef = useRef(dragHeight);
   dragHeightRef.current = dragHeight;
   const renderedHeight = dragHeight ?? height;
-  // 高度把手键盘化（UI-23c）：ArrowUp/Down 步进、Shift 大步、双击复位默认。
+  // 高度把手键盘化：ArrowUp/Down 步进、Shift 大步、双击复位默认。
   const resizeKeyboard = useSplitterKeyboard({
     orientation: "horizontal",
     mode: "px",
     ariaLabel: "方向键调整终端高度，双击恢复默认",
     getValue: () => renderedHeight,
-    getBounds: () => ({ min: TERMINAL_HEIGHT_LIMITS.min, max: TERMINAL_HEIGHT_LIMITS.max }),
+    getBounds: () => terminalDragBounds(window.innerHeight, readWorkspaceChrome()),
     getDefaultValue: () => DEFAULT_WORKSPACE_PREFS.terminalHeight,
     onCommit: (next) => onResizeCommit?.(next),
   });
@@ -74,7 +75,7 @@ export function ShellTerminalPanel({
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const inputBatcherRef = useRef<ReturnType<typeof createInputBatcher> | null>(null);
-  // open_shell 的 50ms 延迟 id（UI-24 遗留⑧）：卸载时清掉，避免「先 kill_shell 后 open_shell」竞态。
+  // open_shell 的 50ms 延迟 id：卸载时清掉，避免「先 kill_shell 后 open_shell」竞态。
   const openShellTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 卸载兜底：拖拽中途 terminate/切项目时提交 + 摘监听（对齐 24a-4 dragCleanupRef 模式）。
@@ -86,7 +87,7 @@ export function ShellTerminalPanel({
     const startY = e.clientY;
     const startHeight = renderedHeight;
     // 与 resolveWorkspaceBudget 同口径的视口钳制（拖拽期窗口尺寸不变，仅 mousedown 读一次）。
-    const bounds = terminalDragBounds(window.innerHeight);
+    const bounds = terminalDragBounds(window.innerHeight, readWorkspaceChrome());
     const onMouseMove = (ev: MouseEvent) => {
       const next = Math.max(bounds.min, Math.min(bounds.max, startHeight + (startY - ev.clientY)));
       setDragHeight(next);
@@ -124,7 +125,7 @@ export function ShellTerminalPanel({
     inputBatcherRef.current = inputBatcher;
 
     const fit = () => {
-      // 零尺寸守卫（UI-19）：dock 隐藏（display:none）期间 ResizeObserver
+      // 零尺寸守卫：dock 隐藏（display:none）期间 ResizeObserver
       // 会上报 0×0，此时不 fit、不 resize_pty；恢复显示时 RO 自然重触发。
       if (container.clientWidth === 0 || container.clientHeight === 0) return;
       const s = safeFit(fitAddon, term);
@@ -196,7 +197,7 @@ export function ShellTerminalPanel({
       }
     };
 
-    // 单一全局监听者（UI-24 遗留⑧）：N 个保活终端共享一个 shell-output 订阅，
+    // 单一全局监听者：N 个保活终端共享一个 shell-output 订阅，
     // 由 shell-output-bus 按 shell_id 分发；退订是同步的。
     const unsubscribeShellOutput = subscribeShellOutput(shellId, (data) => {
       if (!terminalRef.current) return;
@@ -265,7 +266,7 @@ export function ShellTerminalPanel({
         <div
           {...resizeKeyboard}
           onMouseDown={handleResizeStart}
-          className="group relative h-2 w-full shrink-0 cursor-row-resize touch-none bg-background focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+          className="group relative h-2 w-full shrink-0 cursor-row-resize touch-none bg-background focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         >
           <span
             aria-hidden="true"

@@ -126,7 +126,7 @@ export function ArchitectureChatPanel({
                 .getState()
                 .openAppSettings({ tab: "providers", providersCategory: "vision" })
             }
-            className="max-w-[160px]"
+            className="max-w-40"
           />
           <Button
             type="button"
@@ -158,13 +158,13 @@ export function ArchitectureChatPanel({
         aria-label="画布上下文附件"
       >
         <PerceptionToggle
-          icon={<Eye size={12} strokeWidth={2} />}
+          icon={<Eye className="size-icon-xs" strokeWidth={2} />}
           label="附截图"
           active={chat.prefs.attachScreenshot}
           onClick={() => chat.updatePrefs({ attachScreenshot: !chat.prefs.attachScreenshot })}
         />
         <PerceptionToggle
-          icon={<LayoutList size={12} strokeWidth={2} />}
+          icon={<LayoutList className="size-icon-xs" strokeWidth={2} />}
           label="附快照"
           active={chat.prefs.attachSnapshot}
           onClick={() => chat.updatePrefs({ attachSnapshot: !chat.prefs.attachSnapshot })}
@@ -173,7 +173,7 @@ export function ArchitectureChatPanel({
 
       {attachHint && (
         <p
-          className="mx-3 mb-2 rounded-md bg-muted/60 px-2.5 py-1.5 text-[11px] leading-4 text-muted-foreground"
+          className="mx-3 mb-2 rounded-md bg-muted/60 px-2.5 py-1.5 text-2xs leading-4 text-muted-foreground"
           role="status"
         >
           {attachHint}
@@ -199,7 +199,7 @@ export function ArchitectureChatPanel({
               type="button"
               variant="outline"
               size="sm"
-              className="h-6 text-[11px]"
+              className="h-6 text-2xs"
               onClick={() =>
                 useUIStore
                   .getState()

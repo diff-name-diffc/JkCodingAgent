@@ -28,12 +28,12 @@ export function CategoryPickerState({
   return (
     <div
       className={cn(
-        "@container chat-scroll flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-8",
+        "@container chat-scroll flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-4 sm:py-8 short-height:py-2",
         className,
       )}
       aria-busy={loading}
     >
-      <div className="my-auto flex w-full max-w-3xl flex-col items-center py-4">
+      <div className="my-auto flex w-full max-w-3xl flex-col items-center py-2 sm:py-4 short-height:py-1">
         <ChatWelcomeHeading
           title="选择分类，开始新对话"
           copy="分类决定对话的系统提示词、可用工具集合与共享工程目录。"
@@ -44,7 +44,7 @@ export function CategoryPickerState({
             {Array.from({ length: 6 }).map((_, index) => (
               <div
                 key={index}
-                className="h-[68px] animate-pulse rounded-xl border border-border-subtle bg-muted"
+                className="h-18 animate-pulse rounded-xl border border-border-subtle bg-muted"
               />
             ))}
           </div>
@@ -59,7 +59,10 @@ export function CategoryPickerState({
             )}
           </div>
         ) : (
-          <ul className="mt-7 grid w-full grid-cols-1 gap-2.5 p-0 @lg:grid-cols-2" role="list">
+          <ul
+            className="mt-7 grid w-full grid-cols-1 gap-2.5 p-0 @max-3xs:mt-4 @lg:grid-cols-2"
+            role="list"
+          >
             {categories.map((category) => (
               <li key={category.id} className="min-w-0">
                 <CategoryCard category={category} onPick={() => onPickCategory(category.id)} />
@@ -107,20 +110,20 @@ function CategoryCard({ category, onPick }: { category: ChatCategory; onPick: ()
   return (
     <button
       type="button"
-      className="group flex min-h-[68px] w-full items-center gap-3 rounded-xl border border-border-subtle bg-card px-3.5 py-3 text-left transition-colors hover:border-primary-border hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      className="group flex min-h-18 w-full items-center gap-3 rounded-xl border border-border-subtle bg-card px-3.5 py-3 text-left transition-colors hover:border-primary-border hover:shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-3xs:min-h-16 @max-3xs:py-2"
       onClick={onPick}
     >
       <span
         className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground-secondary"
         style={iconStyle}
       >
-        <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
+        <Icon className="size-icon-lg" strokeWidth={1.8} aria-hidden="true" />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-xs font-semibold text-foreground">
           {category.name}
         </span>
-        <span className="mt-1 block text-[11px] text-muted-foreground tabular-nums">
+        <span className="mt-1 block text-2xs text-muted-foreground tabular-nums">
           {category.sessionCount > 0 ? `${category.sessionCount} 个会话` : "还没有会话"}
         </span>
       </span>

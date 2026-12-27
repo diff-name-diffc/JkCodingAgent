@@ -125,7 +125,6 @@ fn parse_ssh_config(content: &str) -> Vec<SshServerConfig> {
                 private_key_passphrase: String::new(),
                 description: String::new(),
                 tags: Vec::new(),
-                review_enabled: true,
                 default_timeout_secs: DEFAULT_TIMEOUT_SECS,
                 max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
             })

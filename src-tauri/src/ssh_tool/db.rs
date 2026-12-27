@@ -128,7 +128,7 @@ impl SshDb {
         Ok(removed)
     }
 
-    /// 读取指定已启用服务器的完整配置（含 review_enabled 等字段）。
+    /// 读取指定已启用服务器的完整配置。
     pub fn find_enabled_server(&self, server_id: &str) -> Result<SshServerConfig, String> {
         let conn = self.conn()?;
         load_config_on(&conn)?
@@ -264,7 +264,6 @@ mod tests {
             private_key_passphrase: String::new(),
             description: String::new(),
             tags: Vec::new(),
-            review_enabled: true,
             default_timeout_secs: 30,
             max_output_bytes: 64 * 1024,
         }
@@ -288,7 +287,6 @@ mod tests {
             prompt_hint: None,
             elevated: false,
             error: None,
-            review: None,
         }
     }
 

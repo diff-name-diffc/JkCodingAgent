@@ -4,6 +4,8 @@ import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
 import "./styles/tailwind.css";
+// 画板模块初始化时即注册字体，须在它的异步依赖开始执行前指定本地资源根。
+import "./components/architecture/excalidraw-setup";
 import App from "./App";
 import { ToastProvider } from "./components/Toast";
 import { QueryProvider } from "./components/providers/query-provider";

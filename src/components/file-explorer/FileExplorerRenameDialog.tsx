@@ -81,7 +81,6 @@ export function FileExplorerRenameDialog({
     >
       <DialogContent
         showCloseButton
-        className="w-[min(480px,calc(100vw-2rem))]"
         onEscapeKeyDown={(event) => {
           if (saving) event.preventDefault();
         }}
@@ -98,7 +97,7 @@ export function FileExplorerRenameDialog({
           <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
             <DialogHeader>
               <DialogTitle>重命名{target.isDir ? "目录" : "文件"}</DialogTitle>
-              <DialogDescription className="break-all font-mono text-[11px]">
+              <DialogDescription className="break-all font-mono text-2xs">
                 {getRelativePathDisplay(projectPath, target.path)}
               </DialogDescription>
             </DialogHeader>
@@ -133,7 +132,7 @@ export function FileExplorerRenameDialog({
                 id={previewId}
                 className="rounded-lg border border-border-subtle bg-muted/60 p-3"
               >
-                <p className="text-[11px] text-muted-foreground">重命名后路径</p>
+                <p className="text-2xs text-muted-foreground">重命名后路径</p>
                 <p className="mt-1 break-all font-mono text-xs text-foreground">
                   {getRelativePathDisplay(projectPath, nextPathPreview)}
                 </p>

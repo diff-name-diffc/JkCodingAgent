@@ -98,6 +98,7 @@ export interface KernelTokenUsage {
   cachedInputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  usageIncomplete?: boolean;
 }
 
 export interface KernelContextReport {
@@ -126,6 +127,7 @@ export interface KernelTurnItem {
     command: string;
     aggregatedOutput: string | null;
     exitCode: number | null;
+    status?: string | null;
     subagentId: string | null;
   };
   functionCallOutput?: {
@@ -139,7 +141,12 @@ export interface KernelTurnItem {
     attachments: KernelMediaAttachment[];
   };
   contextCompaction?: boolean;
-  turnSummary?: { turnId: string; status: string; failedToolCalls: number };
+  turnSummary?: {
+    turnId: string;
+    status: string;
+    failedToolCalls: number;
+    message?: string | null;
+  };
   subagent?: {
     subagentId: string;
     taskId: string;
@@ -149,6 +156,7 @@ export interface KernelTurnItem {
     durationMs: number | null;
     modelCalls: number | null;
     totalTokens: number | null;
+    usageIncomplete?: boolean;
     error: string | null;
     modelRequestAttempts: number | null;
   };
@@ -181,6 +189,7 @@ export interface KernelThreadDetail {
   origin: KernelThreadOrigin | null;
   recordCount: number;
   turns: KernelTurnItem[];
+  nextPageToken: string | null;
   model: string;
   archived: boolean;
   compressed: boolean;

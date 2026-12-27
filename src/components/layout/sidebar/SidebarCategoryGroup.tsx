@@ -74,9 +74,10 @@ export function SidebarCategoryGroup({
     <div className="flex w-full items-center gap-1 rounded-lg px-1.5 py-0.5">
       <button
         type="button"
-        className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 text-left text-xs font-medium text-foreground-secondary transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        className="flex min-h-control-md pointer-coarse:min-h-control-touch min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 text-left text-xs font-medium text-foreground-secondary transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         onClick={onToggle}
         aria-expanded={expanded}
+        title={label}
       >
         {expanded ? (
           <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -86,16 +87,14 @@ export function SidebarCategoryGroup({
         <Icon className="size-3.5 shrink-0" style={{ color }} aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate">{label}</span>
       </button>
-      <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-        {displayedTotal}
-      </span>
+      <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">{displayedTotal}</span>
       {onNewSession && (
         <Tooltip>
           <TooltipTrigger asChild>
             <button
               type="button"
               aria-label={`在「${label}」中新建会话`}
-              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+              className="flex size-control-sm pointer-coarse:size-control-touch shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
               onClick={(event) => {
                 event.stopPropagation();
                 onNewSession();
@@ -130,7 +129,11 @@ export function SidebarCategoryGroup({
             <li className="px-2.5 py-2 text-xs text-muted-foreground">正在加载会话…</li>
           ) : categorySessionsQuery.isError && sessions.length === 0 ? (
             <li className="px-2.5 py-2 text-xs text-destructive" role="alert">
-              <button type="button" onClick={() => void categorySessionsQuery.refetch()}>
+              <button
+                type="button"
+                className="inline-flex min-h-6 items-center rounded-xs hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                onClick={() => void categorySessionsQuery.refetch()}
+              >
                 加载失败，点击重试
               </button>
             </li>

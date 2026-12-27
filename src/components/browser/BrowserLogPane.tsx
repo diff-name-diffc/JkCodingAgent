@@ -7,7 +7,7 @@ export function BrowserLogPane({ error, logs }: BrowserLogPaneProps) {
   if (!error && logs.length === 0) return null;
   return (
     <div
-      className="chat-scroll max-h-28 shrink-0 overflow-y-auto border-t border-border-subtle bg-muted/35 px-3 py-2 font-mono text-[11px] leading-4 text-muted-foreground"
+      className="chat-scroll max-h-28 shrink-0 overflow-y-auto border-t border-border-subtle bg-muted/35 px-3 py-2 font-mono text-2xs leading-4 text-muted-foreground"
       role="log"
       aria-label="浏览器运行日志"
     >

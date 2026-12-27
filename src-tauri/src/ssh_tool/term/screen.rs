@@ -1,6 +1,6 @@
 //! 终端屏幕模型胶水（avt）：UTF-8 拼帧、备用屏探测、双轨读屏。
 //!
-//! 双轨语义（设计文档 §4.3/§5.4）：
+//! 双轨读屏语义：
 //! - 增量轨（newLines）采用**光标行定稿算法**：光标推进到新行时，上一行文本定稿
 //!   入队；同行重写（`\r` 进度条、退格编辑）不重复产出，最终形态在定稿时进入。
 //!   相比设计初稿的「行数不变量」，该算法对不满屏输出同样产出增量——短命令输出
@@ -92,7 +92,7 @@ pub(crate) enum AltScreenEvent {
 }
 
 /// 备用屏探测：avt 的 `Vt` 未公开 `active_buffer_type`，在拼帧输出上做
-/// 字节级扫描的状态机补偿（设计文档 §5.3）。
+/// 字节级扫描的状态机补偿。
 pub(crate) struct AltScreenTracker {
     on_alt: bool,
     carry: String,
@@ -351,52 +351,6 @@ impl TermScreen {
 
     pub(crate) fn alt_screen(&self) -> bool {
         self.alt_tracker.is_alt()
-    }
-
-    /// 送审用的终端现场摘要：光标行 + 屏幕尾部非空行（≤5），供审查模型判断
-    /// 按键片段的语境（设计文档 §4.2/§7——`Y\r` 单看不可判，配合屏幕上的
-    /// 确认提示即可裁决）。来源侧截断，渲染层不再二次截断。
-    pub(crate) fn screen_context(&self) -> String {
-        const TAIL_LINES: usize = 5;
-        const MAX_CHARS: usize = 1_200;
-        let mut lines: Vec<String> = self
-            .vt
-            .screen()
-            .visible_rows()
-            .map(|line| line.text().trim_end().to_string())
-            .filter(|line| !line.is_empty())
-            .collect();
-        let start = lines.len().saturating_sub(TAIL_LINES);
-        let tail = lines.split_off(start);
-        let (row, _) = self.cursor();
-        let cursor_line = self
-            .vt
-            .screen()
-            .visible_rows()
-            .nth(row)
-            .map(|line| line.text().trim_end().to_string())
-            .unwrap_or_default();
-        let mut parts: Vec<String> = Vec::new();
-        let mut cursor_marked = false;
-        for line in tail {
-            // 光标行通常就是尾部行（提示符/确认提示在屏幕底部）：就地标注，
-            // 保证审查模型始终能看出按键将落在哪一行。
-            if !cursor_marked && !cursor_line.is_empty() && line == cursor_line {
-                parts.push(format!("[光标行] {line}"));
-                cursor_marked = true;
-            } else {
-                parts.push(line);
-            }
-        }
-        if !cursor_marked && !cursor_line.is_empty() {
-            parts.insert(0, format!("[光标行] {cursor_line}"));
-        }
-        let joined = parts.join("\n");
-        if joined.chars().count() > MAX_CHARS {
-            joined.chars().take(MAX_CHARS).collect()
-        } else {
-            joined
-        }
     }
 
     /// 尺寸同步（与 russh window_change 两侧一致）。reflow 会重排行布局，

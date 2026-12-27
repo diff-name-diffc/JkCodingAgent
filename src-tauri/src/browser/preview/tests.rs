@@ -7,7 +7,7 @@ use tokio::sync::Notify;
 async fn leases_are_bounded_independent_and_expire_without_starting_browser() {
     let manager = BrowserManager::default();
     manager
-        .preview_set("session", "view".into(), Some("tool".into()), true)
+        .preview_set("session", "view".into(), true)
         .await
         .unwrap();
     let session = manager.session("session").await;
@@ -15,27 +15,20 @@ async fn leases_are_bounded_independent_and_expire_without_starting_browser() {
     let now = Instant::now();
     let registry = PreviewRegistry::default();
     for i in 0..MAX_OBSERVERS {
-        registry
-            .set(i.to_string(), Some("tool".into()), true, now)
-            .unwrap();
+        registry.set(i.to_string(), true, now).unwrap();
     }
-    assert!(registry.set("overflow".into(), None, true, now).is_err());
-    registry.set("0".into(), None, false, now).unwrap();
+    assert!(registry.set("overflow".into(), true, now).is_err());
+    registry.set("0".into(), false, now).unwrap();
     registry
-        .set("manual".into(), None, true, now + Duration::from_secs(3))
+        .set("manual".into(), true, now + Duration::from_secs(3))
         .unwrap();
     let snapshot = registry.snapshot(now + Duration::from_secs(8));
     assert_eq!(snapshot["observers"].as_array().unwrap().len(), 1);
     assert_eq!(snapshot["observers"][0]["observerId"], "manual");
     assert_eq!(snapshot["observers"][0]["leaseMs"], 3_000);
-    assert_eq!(snapshot["observers"][0]["toolCallId"], Value::Null);
+    assert!(snapshot["observers"][0].get("toolCallId").is_none());
     registry
-        .set(
-            "replacement".into(),
-            None,
-            true,
-            now + Duration::from_secs(12),
-        )
+        .set("replacement".into(), true, now + Duration::from_secs(12))
         .unwrap();
     assert_eq!(
         registry.snapshot(now + Duration::from_secs(12))["observers"]
@@ -79,24 +72,18 @@ for line in sys.stdin:
         .arg(&release);
     let process = process::spawn(command, "session".into(), sink).unwrap();
     let registry = Arc::new(PreviewRegistry::default());
-    registry
-        .set("view".into(), Some("tool".into()), true, Instant::now())
-        .unwrap();
+    registry.set("view".into(), true, Instant::now()).unwrap();
     registry.attach(&process);
-    registry.attach(&process); // 同一进程只允许一个投影 worker。
+    registry.attach(&process);
     tokio::time::timeout(Duration::from_secs(2), changed.notified())
         .await
         .unwrap();
     assert_eq!(seen.lock()[0]["revision"], 1);
     assert_eq!(seen.lock()[0]["observers"][0]["observerId"], "view");
     for _ in 0..20 {
-        registry
-            .set("view".into(), Some("tool".into()), true, Instant::now())
-            .unwrap();
+        registry.set("view".into(), true, Instant::now()).unwrap();
     }
-    registry
-        .set("view".into(), None, false, Instant::now())
-        .unwrap();
+    registry.set("view".into(), false, Instant::now()).unwrap();
     std::fs::write(&release, "go").unwrap();
     tokio::time::timeout(Duration::from_secs(2), changed.notified())
         .await
@@ -104,39 +91,85 @@ for line in sys.stdin:
     assert_eq!(seen.lock().len(), 2);
     assert_eq!(seen.lock()[1]["revision"], 22);
     assert_eq!(seen.lock()[1]["observers"], json!([]));
-    assert_eq!(
-        Arc::strong_count(&registry),
-        1,
-        "worker 不得持有 registry 强引用等待通知"
-    );
+    assert_eq!(Arc::strong_count(&registry), 1);
     process.terminate("测试回收").await.unwrap();
 }
 
 #[tokio::test]
-async fn obsolete_cancel_identity_cannot_cancel_the_next_exploration() {
-    let manager = BrowserManager::default();
-    let session = manager.session("session").await;
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let mut old = session
-        .enter_exploration("old".into(), deadline, None)
+async fn timeout_keeps_request_alive_until_late_ack_then_sends_only_latest_revision() {
+    let previews = Arc::new(Mutex::new(Vec::new()));
+    let preview_ready = Arc::new(Notify::new());
+    let timeout_reported = Arc::new(Notify::new());
+    let (observed, ready, failed) = (
+        previews.clone(),
+        preview_ready.clone(),
+        timeout_reported.clone(),
+    );
+    let sink: process::EventSink = Arc::new(move |name, value| {
+        if name == "browser-log" && value.get("preview").is_some() {
+            observed.lock().push(value["preview"].clone());
+            ready.notify_one();
+        }
+        if name == "browser-preview-error" {
+            failed.notify_one();
+        }
+    });
+    // 首个预览 ACK 由独立协议命令放行；服务持续读 stdin，能识别违规的并发第二请求。
+    let mut command = Command::new("python3");
+    command.args([
+        "-u",
+        "-c",
+        r#"
+import json,sys
+count=0
+pending=None
+for line in sys.stdin:
+    req=json.loads(line)
+    if req['method']=='set_preview':
+        count+=1
+        print(json.dumps({'event':'log','sessionId':'session','preview':req['params']}),flush=True)
+        if count==1:
+            pending=req['id']
+            continue
+    if req['method']=='release_preview':
+        print(json.dumps({'id':pending,'ok':True,'result':{}}),flush=True)
+    print(json.dumps({'id':req['id'],'ok':True,'result':{'previewCount':count}}),flush=True)
+"#,
+    ]);
+    let process = process::spawn(command, "session".into(), sink).unwrap();
+    let registry = Arc::new(PreviewRegistry::default());
+    registry.set("view".into(), true, Instant::now()).unwrap();
+    registry.attach(&process);
+    tokio::time::timeout(Duration::from_secs(2), preview_ready.notified())
         .await
         .unwrap();
-    old.complete();
-    drop(old);
-    let mut current = session
-        .enter_exploration("current".into(), deadline, None)
+
+    tokio::time::pause();
+    for _ in 0..20 {
+        registry.set("view".into(), true, Instant::now()).unwrap();
+    }
+    registry.set("view".into(), false, Instant::now()).unwrap();
+    tokio::time::advance(Duration::from_secs(2)).await;
+    timeout_reported.notified().await;
+    tokio::task::yield_now().await;
+    tokio::time::resume();
+
+    // 模拟后续普通命令继续使用相同 JSONL 管道，既不能被杀，也不能收到破损协议。
+    let probe = tokio::time::timeout(Duration::from_secs(2), process.request("probe", json!({})))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        probe["previewCount"], 1,
+        "超时报告不能切断未确认请求并发出第二个预览"
+    );
+    assert!(process.is_alive());
+    process.request("release_preview", json!({})).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), preview_ready.notified())
         .await
         .unwrap();
-    assert!(manager.cancel_exploration("session", "old").is_err());
-    assert!(current
-        .run(deadline, None, Some("run"), async { Ok(()) })
-        .await
-        .is_ok());
-    manager.cancel_exploration("session", "current").unwrap();
-    let error = current
-        .run::<()>(deadline, None, Some("run"), std::future::pending())
-        .await
-        .unwrap_err();
-    assert!(error.starts_with("[cancelled]"));
-    current.complete();
+    assert_eq!(previews.lock().len(), 2);
+    assert_eq!(previews.lock()[1]["revision"], 22);
+    assert_eq!(previews.lock()[1]["observers"], json!([]));
+    process.terminate("测试回收").await.unwrap();
 }

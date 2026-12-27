@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 /**
- * shell-output-bus.test.ts —— UI-24 遗留⑧：单一全局 shell-output 监听者，
+ * shell-output-bus.test.ts —— 单一全局 shell-output 监听者，
  * 按 shell_id 分发到各终端的回调集合；退订清空则删键；重复订阅不重复注册全局监听。
  */
 

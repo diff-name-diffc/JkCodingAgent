@@ -33,7 +33,7 @@ export function CanvasNameDialog({
     >
       <DialogContent
         showCloseButton
-        className="w-[min(400px,calc(100vw-2rem))]"
+        size="sm"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           inputRef.current?.focus();

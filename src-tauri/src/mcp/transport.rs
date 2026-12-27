@@ -102,7 +102,9 @@ pub(crate) fn build_header_map(
             .map_err(|error| format!("无效的 HTTP header 名称 '{name}': {error}"))?;
         let header_value = HeaderValue::from_str(value)
             .map_err(|error| format!("无效的 HTTP header 值: {error}"))?;
-        header_map.insert(header_name, header_value);
+        if header_map.insert(header_name, header_value).is_some() {
+            return Err(format!("重复的 HTTP 请求头：{name}（不区分大小写）"));
+        }
     }
     Ok(header_map)
 }

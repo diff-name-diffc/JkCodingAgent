@@ -21,11 +21,11 @@ export function EmptyChatState({
   return (
     <div
       className={cn(
-        "@container chat-scroll flex h-full min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8",
+        "@container chat-scroll flex h-full min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 py-4 sm:py-8 short-height:py-2",
         className,
       )}
     >
-      <div className="flex w-full max-w-2xl flex-col items-center animate-fade-in">
+      <div className="my-auto flex w-full max-w-2xl flex-col items-center animate-fade-in">
         <ChatWelcomeHeading title={title} copy={copy} />
         <ul className="mt-7 grid w-full grid-cols-1 gap-2.5 p-0 @lg:grid-cols-2" role="list">
           {prompts.map((prompt) => (

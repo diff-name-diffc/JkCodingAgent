@@ -8,6 +8,7 @@ import {
   serializeConfig,
   toConfig,
   toEntries,
+  transportKind,
   type McpEntry,
 } from "./mcp-config";
 
@@ -48,9 +49,24 @@ describe("toEntries / toConfig 往返", () => {
     });
   });
 
-  it("toConfig 跳过空白名称", () => {
-    const config = toConfig([entry("ok"), entry("   "), entry("")]);
-    expect(Object.keys(config.mcpServers ?? {})).toEqual(["ok"]);
+  it("空白或重复名称不能静默覆盖服务器", () => {
+    expect(() => toConfig([entry("ok"), entry(" ")])).toThrow("不能为空");
+    expect(() => toConfig([entry("ok"), entry(" ok")])).toThrow("重复");
+    expect(Object.keys(toConfig([entry("__proto__")]).mcpServers)).toEqual(["__proto__"]);
+  });
+  it("保存时解析多行草稿，保留原始输入并移除空工作目录", () => {
+    const draft = {
+      ...entry("a"),
+      drafts: { args: "a\nb\n", env: "A=1\nB=2", headers: "Foo: value" },
+    };
+    draft.server.cwd = "";
+    expect(toConfig([draft]).mcpServers.a).toMatchObject({
+      args: ["a", "b"],
+      env: { A: "1", B: "2" },
+      headers: { Foo: "value" },
+    });
+    expect(draft.drafts.args).toBe("a\nb\n");
+    expect(toConfig([draft]).mcpServers.a.cwd).toBeUndefined();
   });
 
   it("名称两端空白被裁剪为键", () => {
@@ -73,7 +89,7 @@ describe("parseLines", () => {
 
 describe("parseKeyValueLines", () => {
   it("解析 KEY=VALUE（env）", () => {
-    expect(parseKeyValueLines("A=1\nB = two \n=novalue\nC=", /^([^=]+)=/)).toEqual({
+    expect(parseKeyValueLines("A=1\nB = two \nC=", /^([^=]+)=/)).toEqual({
       A: "1",
       B: "two",
       C: "",
@@ -87,8 +103,9 @@ describe("parseKeyValueLines", () => {
     });
   });
 
-  it("无匹配分隔符的行被忽略", () => {
-    expect(parseKeyValueLines("garbage\nA=1", /^([^=]+)=/)).toEqual({ A: "1" });
+  it("无效或重复字段阻止保存，错误不泄露输入内容", () => {
+    expect(() => parseKeyValueLines("private-data\nA=1", /^([^=]+)=/)).toThrow("格式不完整");
+    expect(() => parseKeyValueLines("A=1\nA=2", /^([^=]+)=/)).toThrow("重复");
   });
 });
 
@@ -111,6 +128,27 @@ describe("nextServerName", () => {
 });
 
 describe("parseConfigText", () => {
+  it("按宿主别名解析 HTTP 地址并拒绝歧义", () => {
+    const server = parseConfigText(
+      '{"servers":{"docs":{"type":"HTTP","uri":"https://example.test"}}}',
+    ).config!.mcpServers.docs;
+    expect(server.url).toBe("https://example.test");
+    expect(transportKind(server)).toBe("streamable_http");
+    expect(
+      parseConfigText('{"servers":{"docs":{"type":"http","transport":"stdio"}}}').error,
+    ).toContain("重复");
+  });
+
+  it.each([
+    { args: "bad" },
+    { env: [] },
+    { headers: { token: 1 } },
+    { transport: 1 },
+    { cwd: false },
+  ])("阻止格式错误的字段进入表单 %j", (data) => {
+    expect(parseConfigText(JSON.stringify({ servers: { docs: data } })).config).toBeNull();
+  });
+
   it("合法 mcpServers", () => {
     const result = parseConfigText('{"mcpServers":{"a":{"transport":"stdio"}}}');
     expect(result.error).toBeNull();
@@ -127,6 +165,16 @@ describe("parseConfigText", () => {
     const result = parseConfigText("{}");
     expect(result.error).toBeNull();
     expect(result.config).toEqual({ mcpServers: {} });
+  });
+
+  it("无效字段名、null 和重名不清空或覆盖配置", () => {
+    for (const text of [
+      '{"mcpServer":{}}',
+      '{"mcpServers":null}',
+      '{"mcpServers":{"a":{}," a ":{}}}',
+      '{"servers":{},"mcpServers":{}}',
+    ])
+      expect(parseConfigText(text).config).toBeNull();
   });
 
   it("非法 JSON 返回解析错误", () => {

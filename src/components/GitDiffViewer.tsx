@@ -37,19 +37,22 @@ interface Props {
 
 function FileStatusIcon({ file }: { file: ParsedDiffFile }) {
   if (file.isNew)
-    return <FilePlus2 size={14} className="shrink-0 text-success" aria-hidden="true" />;
+    return <FilePlus2 className="size-icon-sm shrink-0 text-success" aria-hidden="true" />;
   if (file.isDeleted) {
-    return <FileMinus2 size={14} className="shrink-0 text-destructive" aria-hidden="true" />;
+    return <FileMinus2 className="size-icon-sm shrink-0 text-destructive" aria-hidden="true" />;
   }
   if (file.renameFrom && file.renameTo) {
     return (
-      <ArrowRightLeft size={14} className="shrink-0 text-foreground-secondary" aria-hidden="true" />
+      <ArrowRightLeft
+        className="size-icon-sm shrink-0 text-foreground-secondary"
+        aria-hidden="true"
+      />
     );
   }
   if (file.isBinary) {
-    return <Binary size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />;
+    return <Binary className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />;
   }
-  return <FileText size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />;
+  return <FileText className="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />;
 }
 
 export function GitDiffViewer({
@@ -113,9 +116,9 @@ export function GitDiffViewer({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border-subtle bg-card px-3">
         {filePath ? (
-          <FileGlyph path={filePath} size={18} />
+          <FileGlyph path={filePath} className="size-icon-lg" />
         ) : (
-          <FileCode size={15} className="text-muted-foreground" aria-hidden="true" />
+          <FileCode className="size-icon-md text-muted-foreground" aria-hidden="true" />
         )}
         <span
           className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-foreground"
@@ -167,7 +170,7 @@ export function GitDiffViewer({
         ) : diff.trim() === "" ? (
           <DiffEmptyState text="没有变更" />
         ) : (
-          <div className="select-text py-2.5 pb-4 font-mono text-[13px] leading-5">
+          <div className="select-text py-2.5 pb-4 font-mono text-sm leading-5">
             {parsedFiles.map((file, fi) => (
               <DiffFileSection key={fi} file={file} viewMode={viewMode} />
             ))}
@@ -201,7 +204,7 @@ const DiffFileSection = memo(function DiffFileSection({
       {file.header && (
         <div className="sticky top-0 z-2 flex items-center gap-2 border-b border-border-subtle bg-muted px-3.5 py-2 font-sans text-xs font-semibold text-foreground">
           <FileStatusIcon file={file} />
-          <FileGlyph path={displayPath} size={18} />
+          <FileGlyph path={displayPath} className="size-icon-lg" />
           {isRename ? (
             <span
               className="min-w-0 flex-1 truncate font-mono text-xs"
@@ -259,7 +262,7 @@ const DIFF_SIGN_COLOR: Record<DiffLineInfo["type"], string> = {
 };
 
 const LINE_NUMBER_CLASS =
-  "w-10 shrink-0 select-none pr-2 text-right text-[11px] tabular-nums text-muted-foreground";
+  "w-10 shrink-0 select-none pr-2 text-right text-2xs tabular-nums text-muted-foreground";
 
 const DiffLineRow = memo(function DiffLineRow({ line }: { line: DiffLineInfo }) {
   const signChar = line.type === "add" ? "+" : line.type === "del" ? "−" : " ";
@@ -269,7 +272,10 @@ const DiffLineRow = memo(function DiffLineRow({ line }: { line: DiffLineInfo }) 
       <span className={LINE_NUMBER_CLASS}>{line.oldLn ?? ""}</span>
       <span className={LINE_NUMBER_CLASS}>{line.newLn ?? ""}</span>
       <span
-        className={cn("w-4 shrink-0 select-none text-center font-bold", DIFF_SIGN_COLOR[line.type])}
+        className={cn(
+          "w-4 shrink-0 select-none text-center font-semibold",
+          DIFF_SIGN_COLOR[line.type],
+        )}
         aria-hidden="true"
       >
         {signChar}
@@ -337,7 +343,10 @@ function SplitSideView({ side, isLeft }: { side: SplitSide; isLeft?: boolean }) 
     >
       <span className={LINE_NUMBER_CLASS}>{side.ln ?? ""}</span>
       <span
-        className={cn("w-4 shrink-0 select-none text-center font-bold", DIFF_SIGN_COLOR[side.type])}
+        className={cn(
+          "w-4 shrink-0 select-none text-center font-semibold",
+          DIFF_SIGN_COLOR[side.type],
+        )}
         aria-hidden="true"
       >
         {signChar}

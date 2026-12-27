@@ -168,6 +168,7 @@ pub fn map_thread_event(raw: v1::ThreadEvent) -> Option<KernelThreadEvent> {
             json!({
                 "totalTokens": d.total_tokens,
                 "activeContextTokens": d.active_context_tokens,
+                "usageIncomplete": d.usage_incomplete,
             }),
         ),
         Payload::Warning(d) => ("warning", json!({ "message": d.message })),
@@ -196,6 +197,7 @@ pub fn map_thread_event(raw: v1::ThreadEvent) -> Option<KernelThreadEvent> {
                 "totalTokens": d.total_tokens,
                 "error": d.error,
                 "modelRequestAttempts": d.model_request_attempts,
+                "usageIncomplete": d.usage_incomplete,
             }),
         ),
         Payload::ModelDebug(d) => (
@@ -224,6 +226,7 @@ pub fn map_thread_event(raw: v1::ThreadEvent) -> Option<KernelThreadEvent> {
                     cached_input_tokens: u.cached_input_tokens,
                     output_tokens: u.output_tokens,
                     total_tokens: u.total_tokens,
+                    usage_incomplete: u.usage_incomplete,
                 }),
                 "modelCalls": d.model_calls,
                 "modelRequestAttempts": d.model_request_attempts,
@@ -296,6 +299,7 @@ mod tests {
                 cached_input_tokens: 40,
                 output_tokens: 20,
                 total_tokens: 120,
+                usage_incomplete: true,
             }),
             model_calls: 3,
             model_request_attempts: Some(4),
@@ -311,6 +315,7 @@ mod tests {
                 "cachedInputTokens": 40,
                 "outputTokens": 20,
                 "totalTokens": 120,
+                "usageIncomplete": true,
             })
         );
 

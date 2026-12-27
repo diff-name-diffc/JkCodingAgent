@@ -3,6 +3,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { isDarkActive } from "../lib/theme";
+import { readCodeTypography } from "../lib/design-tokens";
 
 // ── Theme ───────────────────────────────────────────────────────────────────
 
@@ -272,12 +273,13 @@ export function initTerminal(
   scrollback = 1000,
   theme: typeof LIGHT_THEME = currentTerminalTheme(),
 ): InitTerminalResult {
+  const { fontFamily, fontSize } = readCodeTypography("xs");
   const term = new Terminal({
     convertEol: false,
     scrollback,
     cursorBlink: true,
-    fontFamily: "monospace",
-    fontSize: 12,
+    fontFamily,
+    fontSize,
     theme,
     allowProposedApi: true,
   });

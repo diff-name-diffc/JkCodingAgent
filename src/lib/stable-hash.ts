@@ -1,7 +1,6 @@
 /**
- * Fast, non-crypto hash (FNV-1a) for stable content identification — python
- * 代码块运行记录键（python_runs 表 PK 的一部分）等场景使用。两条 markdown
- * 管线共用，算法不可变更（改动即破坏存量运行记录的匹配）。
+ * 非加密 FNV-1a 内容哈希，用于 Python 代码块内容指纹以匹配运行记录。
+ * 算法保持稳定（改动会导致存量代码块的运行记录匹配失效）。
  */
 export function stableHash(text: string): string {
   let h = 0x811c9dc5;

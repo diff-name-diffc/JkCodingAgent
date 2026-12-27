@@ -18,7 +18,7 @@ export function StatusDockBar({
   statusText,
 }: StatusDockBarProps) {
   return (
-    <footer className="flex h-8 shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-sidebar px-2.5 text-[11px] text-muted-foreground">
+    <footer className="flex h-control-md pointer-coarse:h-12 shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-sidebar px-2.5 text-2xs text-muted-foreground">
       <span className="min-w-0 flex-1 truncate px-1" title={statusText}>
         {statusText}
       </span>
@@ -28,7 +28,7 @@ export function StatusDockBar({
             <button
               type="button"
               className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                "inline-flex h-control-sm pointer-coarse:min-h-control-touch items-center gap-1.5 rounded-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                 terminalActive
                   ? "bg-primary-soft font-medium text-primary"
                   : "text-foreground-secondary hover:bg-muted hover:text-foreground",
@@ -36,7 +36,7 @@ export function StatusDockBar({
               onClick={onToggleTerminal}
               aria-pressed={terminalActive}
             >
-              <Terminal size={13} strokeWidth={1.8} aria-hidden="true" />
+              <Terminal className="size-icon-sm" strokeWidth={1.8} aria-hidden="true" />
               终端
             </button>
           </TooltipTrigger>
@@ -48,7 +48,7 @@ export function StatusDockBar({
             <button
               type="button"
               className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                "inline-flex h-control-sm pointer-coarse:min-h-control-touch items-center gap-1.5 rounded-md px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                 browserActive
                   ? "bg-primary-soft font-medium text-primary"
                   : "text-foreground-secondary hover:bg-muted hover:text-foreground",
@@ -56,7 +56,7 @@ export function StatusDockBar({
               onClick={onToggleBrowser}
               aria-pressed={browserActive}
             >
-              <MonitorDot size={13} strokeWidth={1.8} aria-hidden="true" />
+              <MonitorDot className="size-icon-sm" strokeWidth={1.8} aria-hidden="true" />
               浏览器
             </button>
           </TooltipTrigger>

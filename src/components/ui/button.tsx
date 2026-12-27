@@ -4,7 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/cn";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-[13px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.8]",
+  "inline-flex shrink-0 pointer-coarse:min-h-control-touch pointer-coarse:min-w-control-touch cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-icon-md [&_svg]:shrink-0 [&_svg]:stroke-2",
   {
     variants: {
       variant: {
@@ -16,11 +16,12 @@ const buttonVariants = cva(
         link: "text-link underline-offset-4 hover:text-link-hover hover:underline",
       },
       size: {
-        default: "h-8 px-3",
-        sm: "h-7 rounded-md px-2.5 text-xs",
-        lg: "h-9 rounded-lg px-4 text-sm",
-        icon: "h-8 w-8",
-        "icon-sm": "h-7 w-7 rounded-md [&_svg]:size-3.5",
+        xs: "h-control-xs rounded-md px-2 text-xs",
+        default: "h-control-md px-3",
+        sm: "h-control-sm rounded-md px-2.5 text-xs",
+        lg: "h-control-lg rounded-lg px-4 text-md",
+        icon: "size-control-md",
+        "icon-sm": "size-control-sm rounded-md [&_svg]:size-icon-sm",
       },
     },
     defaultVariants: {

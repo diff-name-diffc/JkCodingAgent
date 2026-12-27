@@ -4,6 +4,9 @@
 //! 服务器行为模拟（非真实 shell）：shell 模式回显输入并在 `\r` 后补提示符；
 //! exec 模式按命令名脚本化应答（`command -v tmux` 探测 / tmux attach / 普通命令）。
 
+#[path = "dispatch_tests.rs"]
+mod dispatch;
+
 #[path = "test_support.rs"]
 mod support;
 
@@ -274,60 +277,6 @@ async fn resize_propagates_window_change_to_remote() {
 }
 
 #[tokio::test]
-async fn orphan_tmux_session_reclaimed_via_audit_backfill() {
-    let fx = fixture(true).await;
-    let opened = fx
-        .registry
-        .open(&fx.manager, open_params())
-        .await
-        .expect("open");
-    let name = opened.tmux_session.clone().expect("tmux 会话名");
-    // 模拟失联：detach 关闭（注册表移除、远端 tmux 现场保留）——正是孤儿场景
-    // 的真实路径（空闲回收 / 断连后同样只剩远端会话）。
-    fx.registry
-        .close(&opened.term_id, false)
-        .await
-        .expect("detach");
-    assert!(fx.registry.list(None).is_empty(), "注册表应已无该会话");
-    // 测试直连 registry 不经工具层，手动补 open 审计（孤儿反查的数据源）。
-    fx.manager
-        .append_term_activity_audit(
-            std::path::PathBuf::from("/tmp/ws"),
-            "ws".to_string(),
-            "orphan-test".to_string(),
-            "loop-server".to_string(),
-            "it-session".to_string(),
-            format!("ssh_term_open tmux new -A -s {name} (80x24)"),
-            None,
-        )
-        .await
-        .expect("补审计");
-    // 级联清理：注册表已无该会话，孤儿回收经审计反查 kill 远端。
-    fx.registry
-        .close_session_terms(&fx.manager, "it-session")
-        .await;
-    for _ in 0..50 {
-        if fx
-            .events
-            .lock()
-            .iter()
-            .any(|e| e == &format!("exec: tmux kill-session -t ={name}"))
-        {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    assert!(
-        fx.events
-            .lock()
-            .iter()
-            .any(|e| e == &format!("exec: tmux kill-session -t ={name}")),
-        "孤儿 tmux 会话应被反查 kill：{:?}",
-        fx.events.lock()
-    );
-}
-
-#[tokio::test]
 async fn eof_before_exit_status_does_not_disable_tmux() {
     let fx = fixture_with(ServerBehavior {
         tmux_available: true,
@@ -428,7 +377,7 @@ async fn custom_session_detaches_restores_then_kills_without_false_recovery_note
 }
 
 #[tokio::test]
-async fn reviewed_command_runs_in_new_tmux_and_is_not_replayed_on_restore() {
+async fn initial_command_runs_in_new_tmux_and_is_not_replayed_on_restore() {
     let fx = fixture(true).await;
     for _ in 0..2 {
         let mut params = open_params();

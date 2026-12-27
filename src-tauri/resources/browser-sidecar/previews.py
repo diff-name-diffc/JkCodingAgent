@@ -1,4 +1,4 @@
-"""可见观察者租约驱动的单路预览；不参与 Agent 动作和模型上下文。"""
+"""可见观察者租约驱动的单路预览。"""
 
 import asyncio
 import math
@@ -18,9 +18,6 @@ class PreviewStream:
         self.sequence = 0
         self.changed = asyncio.Event()
 
-    def notify(self):
-        self.changed.set()
-
     def replace(self, params):
         revision = params.get("revision")
         if type(revision) is not int or not 0 <= revision <= 2**64 - 1:
@@ -29,76 +26,48 @@ class PreviewStream:
             return {"revision": self.revision, "accepted": False}
         values = params.get("observers")
         if not isinstance(values, list):
-            raise ValueError("预览 observers 必须是数组")
+            raise TypeError("预览 observers 必须是数组")
         now = self.monotonic()
         observers = {}
         for value in values:
             if not isinstance(value, dict):
-                raise ValueError("预览 observer 必须是对象")
+                raise TypeError("预览 observer 必须是对象")
             observer_id = value.get("observerId")
-            tool_call_id = value.get("toolCallId")
             lease_ms = value.get("leaseMs")
             if not isinstance(observer_id, str) or not observer_id.strip():
                 raise ValueError("预览 observerId 不能为空")
             if observer_id in observers:
                 raise ValueError("预览 observerId 重复")
-            if tool_call_id is not None and (
-                not isinstance(tool_call_id, str) or not tool_call_id.strip()
-            ):
-                raise ValueError("预览 toolCallId 必须为空或非空字符串")
             if (
                 type(lease_ms) not in (int, float)
                 or not math.isfinite(lease_ms)
                 or lease_ms <= 0
             ):
                 raise ValueError("预览 leaseMs 必须为正有限数值")
-            observers[observer_id] = (tool_call_id, now + min(lease_ms, 8000) / 1000)
-        previous = {
-            key: scope
-            for key, (scope, expiry) in self.observers.items()
-            if expiry > now
-        }
-        current = {key: scope for key, (scope, _) in observers.items()}
-        if previous != current:
-            # 隐藏后重新显示也不能接收隐藏前已经在途的截图；单纯续租不失效。
+            observers[observer_id] = now + min(lease_ms, 8000) / 1000
+        active_before = {key for key, expiry in self.observers.items() if expiry > now}
+        if active_before != set(observers):
             self.epoch += 1
         self.observers = observers
         self.revision = revision
-        self.notify()
+        self.changed.set()
         return {"revision": revision, "accepted": True}
 
     def context(self):
-        runtime = self.runtime
-        if runtime.browser is None or runtime.closing:
+        browser = self.runtime.browser
+        if browser is None or self.runtime.closing:
             return None
-        explorer = runtime.explorer
-        if explorer is not None and explorer.cancelled.is_set():
-            return None
-        return (
-            runtime.browser,
-            explorer,
-            explorer.run_id if explorer else None,
-            explorer.params.get("toolCallId") if explorer else None,
-            self.epoch,
-        )
+        return (browser, self.epoch)
 
     def observed(self, context):
         if context is None:
             return False
         now = self.monotonic()
-        return any(
-            expiry > now and (scope is None or scope == context[3])
-            for scope, expiry in self.observers.values()
-        )
+        return any(expiry > now for expiry in self.observers.values())
 
     def current(self, context):
-        current = self.context()
-        return bool(
-            current is not None
-            and context[0] is current[0]
-            and context[1] is current[1]
-            and context[2:] == current[2:]
-            and self.observed(context)
+        return (
+            context is not None and self.context() == context and self.observed(context)
         )
 
     def report_error(self, context, error):
@@ -109,8 +78,6 @@ class PreviewStream:
             {
                 "event": "preview_error",
                 "sessionId": self.runtime.session_id,
-                "runId": context[2],
-                "toolCallId": context[3],
                 "message": message,
             }
         )
@@ -121,17 +88,15 @@ class PreviewStream:
         if not self.observed(context):
             return False
         try:
-            # URL 获取同样走 CDP，必须与截图共用预算，不能让预览任务挂死。
             async with asyncio.timeout(CAPTURE_TIMEOUT_SECONDS):
                 frame = await self.runtime.screenshot()
                 captured_at = int(self.wall_clock() * 1000)
                 url = await context[0].get_current_page_url()
         except asyncio.CancelledError:
             raise
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 — 预览采集失败只上报 preview_error，不中断后台采集
             self.report_error(context, error)
             return False
-        # 所有 await 完成后再检查，身份或可见性变化期间的截图不可进入 UI。
         if not self.current(context):
             return False
         self.sequence += 1
@@ -139,8 +104,6 @@ class PreviewStream:
             {
                 "event": "frame",
                 "sessionId": self.runtime.session_id,
-                "runId": context[2],
-                "toolCallId": context[3],
                 "sequence": self.sequence,
                 "capturedAt": captured_at,
                 "url": url,
@@ -167,5 +130,4 @@ class PreviewStream:
                     pass
                 continue
             await self.capture()
-            # 续租/打开第二个观察窗口只唤醒条件检查，不能绕过单路限速。
             next_capture = self.monotonic() + 1

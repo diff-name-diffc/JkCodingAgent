@@ -19,7 +19,7 @@ import type {
 export type SharedPurposeKind = "vision" | "image" | "imageEdit" | "asr" | "tts" | "embedding";
 
 export type PurposeKind =
-  SharedPurposeKind | "projectChat" | "projectSummary" | "chatChat" | "chatSummary" | "review";
+  SharedPurposeKind | "projectChat" | "projectSummary" | "chatChat" | "chatSummary";
 
 export type PurposeDef = {
   kind: PurposeKind;
@@ -102,13 +102,6 @@ export const PURPOSE_DEFS: PurposeDef[] = [
     testKind: "summary",
     isModelListFetchable: true,
   },
-  {
-    kind: "review",
-    title: "SSH 审查模型",
-    description: "SSH 命令执行前的安全审查模型。",
-    testKind: "review",
-    isModelListFetchable: true,
-  },
 ];
 
 const SHARED_FIELD_MAP: Record<SharedPurposeKind, keyof AhaSharedModels> = {
@@ -135,8 +128,6 @@ export function getPurposeConfigs(
       return settings.chat.chatModelConfigs;
     case "chatSummary":
       return settings.chat.summaryModelConfigs;
-    case "review":
-      return settings.review?.modelConfig?.url ? [settings.review.modelConfig] : [];
     default:
       return settings.shared[SHARED_FIELD_MAP[kind]];
   }
@@ -173,20 +164,9 @@ function setPurposeConfigs(
         ...settings,
         chat: setContextConfigs(settings.chat, "summaryModelConfigs", configs),
       };
-    case "review": {
-      const base = settings.review ?? { modelConfig: emptyModelConfig(), systemPrompt: "" };
-      return {
-        ...settings,
-        review: { ...base, modelConfig: configs[0] ?? emptyModelConfig() },
-      };
-    }
     default:
       return { ...settings, shared: { ...settings.shared, [SHARED_FIELD_MAP[kind]]: configs } };
   }
-}
-
-function emptyModelConfig(): DispatcherModelConfig {
-  return { url: "", apiKey: "", model: "", active: true };
 }
 
 /** 某用途当前生效的绑定（active 的那条；无则未配置）。 */
@@ -195,7 +175,6 @@ export function getPurposeBinding(
   kind: PurposeKind,
 ): DispatcherModelConfig | null {
   const configs = getPurposeConfigs(settings, kind);
-  if (kind === "review") return configs[0] ?? null;
   return configs.find((config) => config.active && config.url) ?? null;
 }
 

@@ -3,7 +3,7 @@ import { Search, Plus, Trash2, LoaderCircle, MoreHorizontal, X } from "lucide-re
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useKernelThreadStore } from "../kernel/thread-store";
 import type { Project } from "../types";
-import { formatRelativeTime } from "../utils";
+import { formatRelativeTime } from "../utils/format";
 import { Button } from "./ui/button";
 import {
   DropdownMenu,
@@ -65,7 +65,7 @@ const SessionRow = memo(function SessionRow({
             {title}
           </span>
           {isRunning && (
-            <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-primary">
+            <span className="inline-flex shrink-0 items-center gap-1 text-2xs font-medium text-primary">
               <LoaderCircle
                 className="size-3 animate-spin motion-reduce:animate-none"
                 aria-hidden="true"
@@ -74,7 +74,7 @@ const SessionRow = memo(function SessionRow({
             </span>
           )}
         </span>
-        <span className="text-[10px] leading-4 text-muted-foreground tabular-nums">
+        <span className="text-2xs leading-4 text-muted-foreground tabular-nums">
           {formatRelativeTime(updatedAt)}
         </span>
       </button>
@@ -83,7 +83,7 @@ const SessionRow = memo(function SessionRow({
           <button
             type="button"
             className={cn(
-              "absolute right-1.5 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-all hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-background data-[state=open]:text-foreground data-[state=open]:opacity-100",
+              "absolute right-1.5 top-1/2 flex size-control-sm pointer-coarse:size-control-touch -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-all hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-background data-[state=open]:text-foreground data-[state=open]:opacity-100",
               "opacity-100 hover-capable:opacity-0 hover-capable:group-hover:opacity-100 hover-capable:group-focus-within:opacity-100",
               isActive && "!opacity-100",
             )}
@@ -270,7 +270,7 @@ export function SessionPanel({
       </div>
 
       <div className="px-3 pb-2.5">
-        <div className="flex h-9 items-center rounded-md border border-control-border bg-input px-2.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
+        <div className="flex h-control-lg pointer-coarse:h-12 items-center rounded-md border border-control-border bg-input px-2.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
           {searching ? (
             <LoaderCircle
               className="size-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none"
@@ -285,14 +285,14 @@ export function SessionPanel({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleSearchKeyDown}
-            className="min-w-0 flex-1 bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+            className="h-full min-w-0 flex-1 bg-transparent px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
           {query && (
             <button
               type="button"
               aria-label="清除会话搜索"
               onClick={() => setQuery("")}
-              className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              className="flex size-control-xs pointer-coarse:size-control-touch shrink-0 items-center justify-center rounded-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
             >
               <X className="size-3" aria-hidden="true" />
             </button>
@@ -312,7 +312,7 @@ export function SessionPanel({
         aria-label="会话列表"
       >
         {hasSearchQuery && searchPending && searchResults && (
-          <p className="px-2 pb-1 text-[10px] text-muted-foreground" role="status">
+          <p className="px-2 pb-1 text-2xs text-muted-foreground" role="status">
             正在更新筛选结果…
           </p>
         )}
@@ -329,7 +329,7 @@ export function SessionPanel({
             >
               <p className="text-xs font-medium text-destructive">搜索失败</p>
               <p
-                className="mt-1 line-clamp-3 break-all text-[11px] text-muted-foreground"
+                className="mt-1 line-clamp-3 break-all text-2xs text-muted-foreground"
                 title={searchError}
               >
                 {searchError}
@@ -408,7 +408,7 @@ export function SessionPanel({
             </ul>
             {hasNextPage && <div ref={sentinelRef} className="h-px w-full" aria-hidden="true" />}
             {isFetchingNextPage && (
-              <p className="py-2 text-center text-[11px] text-muted-foreground" role="status">
+              <p className="py-2 text-center text-2xs text-muted-foreground" role="status">
                 加载更多会话…
               </p>
             )}

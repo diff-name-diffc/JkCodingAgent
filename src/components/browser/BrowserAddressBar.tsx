@@ -98,7 +98,7 @@ export function BrowserAddressBar({
               type="submit"
               aria-label="打开该地址"
               title="打开该地址"
-              className="flex size-6 shrink-0 items-center justify-center rounded text-primary transition-colors hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-ring"
+              className="flex size-6 shrink-0 items-center justify-center rounded-xs text-primary transition-colors hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-ring"
             >
               <ArrowRight className="size-3.5" aria-hidden="true" />
             </button>
@@ -112,7 +112,7 @@ export function BrowserAddressBar({
               setUrlInput(url || "");
             }}
             title={url || "输入要打开的网址"}
-            className="flex h-8 min-w-0 flex-1 items-center rounded px-1 text-left font-mono text-xs text-foreground transition-colors hover:bg-muted/60 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex h-8 min-w-0 flex-1 items-center rounded-xs px-1 text-left font-mono text-xs text-foreground transition-colors hover:bg-muted/60 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
           >
             <span
               className={

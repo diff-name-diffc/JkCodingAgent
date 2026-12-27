@@ -9,15 +9,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, Command};
 use tokio::sync::{oneshot, watch, Mutex as AsyncMutex};
 
-use super::{BrowserAgentEventCallback, BrowserStatus};
+use super::BrowserStatus;
 
 pub(super) type EventSink = Arc<dyn Fn(&str, Value) + Send + Sync>;
-
-struct AgentBinding {
-    run_id: String,
-    tool_call_id: String,
-    callback: BrowserAgentEventCallback,
-}
 
 pub(super) struct BrowserProcess {
     pub(super) session_id: String,
@@ -31,7 +25,6 @@ pub(super) struct BrowserProcess {
     exited: watch::Receiver<Option<Result<(), String>>>,
     termination_done: watch::Sender<bool>,
     events: EventSink,
-    agent: Mutex<Option<AgentBinding>>,
     stream_id: String,
     last_frame_sequence: AtomicU64,
     preview_attached: AtomicBool,
@@ -49,29 +42,6 @@ impl BrowserProcess {
 
     pub(super) fn has_exited(&self) -> bool {
         matches!(&*self.exited.borrow(), Some(Ok(()))) && self.termination_error.lock().is_none()
-    }
-
-    #[cfg(test)]
-    pub(super) fn set_agent(
-        &self,
-        run_id: String,
-        tool_call_id: String,
-        callback: BrowserAgentEventCallback,
-    ) {
-        *self.agent.lock() = Some(AgentBinding {
-            run_id,
-            tool_call_id,
-            callback,
-        });
-        self.set_state("automating", Some("浏览器探索 Agent 正在执行".into()));
-    }
-
-    #[cfg(test)]
-    pub(super) fn finish_agent(&self) {
-        self.agent.lock().take();
-        if self.is_alive() {
-            self.set_state("ready", None);
-        }
     }
 
     fn set_state(&self, state: &str, message: Option<String>) {
@@ -136,7 +106,6 @@ impl BrowserProcess {
         if self.killed.swap(true, Ordering::AcqRel) {
             return false;
         }
-        self.agent.lock().take();
         true
     }
 
@@ -251,20 +220,8 @@ impl BrowserProcess {
             return;
         }
         match value.get("event").and_then(Value::as_str) {
-            Some("agent") => {
-                let callback = self.agent.lock().as_ref().and_then(|binding| {
-                    (value.get("runId").and_then(Value::as_str) == Some(binding.run_id.as_str()))
-                        .then(|| binding.callback.clone())
-                });
-                if let Some(callback) = callback {
-                    callback(value);
-                }
-            }
             Some("status") => {
-                if let Some(mut status) = status_from_value(&value) {
-                    if self.agent.lock().is_some() && status.state != "closed" {
-                        status.state = "automating".into();
-                    }
+                if let Some(status) = status_from_value(&value) {
                     *self.status.lock() = status.clone();
                     (self.events)("browser-status", json!(status));
                 }
@@ -349,7 +306,6 @@ pub(super) fn spawn(
         exited,
         termination_done,
         events,
-        agent: Mutex::new(None),
         stream_id: uuid::Uuid::new_v4().to_string(),
         last_frame_sequence: AtomicU64::new(0),
         preview_attached: AtomicBool::new(false),

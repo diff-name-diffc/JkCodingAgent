@@ -1,18 +1,13 @@
 import { QueryClient } from "@tanstack/react-query";
 
 /**
- * Shared TanStack Query client for the refactored Chat UI.
- *
- * Used for: chat session list, single-conversation messages, model list,
- * categories. Streaming is NOT routed through Query — it continues to use the
- * existing Tauri Channel + dispatcherSessionStore pipeline, which already
- * handles 50 tokens/s with rAF batching.
+ * 应用共享的 TanStack Query client：缓存会话列表、线程元数据与分类/模型配置。
+ * 流式回合事件不经 Query，走内核 thread-store 的 Tauri Channel 增量更新。
  */
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      // The data is local (Tauri SQLite); network-style refetch-on-focus
-      // would cause redundant invokes. Keep it explicit and manual.
+      // 数据来自本机后端；窗口聚焦自动重拉只会产生多余 gRPC/SQLite 调用。
       refetchOnWindowFocus: false,
       staleTime: 30_000,
       retry: 1,

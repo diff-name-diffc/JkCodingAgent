@@ -23,6 +23,7 @@ import { McpServersPage } from "./settings/mcp/McpServersPage";
 import type { ModelCategory } from "../types";
 import { cn } from "../lib/cn";
 import { Button } from "./ui/button";
+import { EmptyState } from "./ui/empty-state";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
 export type SettingsNavKey = "general" | "providers" | "purposes" | "tools" | "mcp" | "ssh";
@@ -91,13 +92,16 @@ export function AppSettingsDialog({
     else onClose();
   }, [store.dirty, onClose]);
 
+  // 全局草稿由模块级 store 保留，局部编辑器必须先保存或显式放弃。
+  const keepDraft = Boolean(store.saveError && !hasDirtySaveSources());
   async function handleConfirmClose() {
     setConfirmingClose(false);
-    if (store.dirty || hasDirtySaveSources()) {
-      await Promise.all([
+    if (!keepDraft && (store.dirty || hasDirtySaveSources())) {
+      const results = await Promise.all([
         store.dirty ? store.flush() : Promise.resolve(true),
         flushAllSaveSources(),
       ]);
+      if (!results.every(Boolean)) return;
     }
     onClose();
   }
@@ -114,7 +118,8 @@ export function AppSettingsDialog({
         }}
       >
         <DialogContent
-          className="h-[min(760px,calc(100dvh-3rem))] max-h-[90dvh] w-[min(1040px,calc(100vw-2rem))] flex-row gap-0 rounded-xl"
+          size="settings"
+          className="flex-row gap-0"
           aria-describedby={undefined}
           onInteractOutside={(event) => {
             if (confirmingClose) event.preventDefault();
@@ -126,16 +131,16 @@ export function AppSettingsDialog({
           }}
         >
           <nav
-            className="chat-scroll flex w-52 shrink-0 flex-col overflow-y-auto border-r border-border-subtle bg-sidebar px-3 py-4 max-sm:w-14 max-sm:px-2"
+            className="chat-scroll flex w-52 shrink-0 flex-col overflow-y-auto border-r border-border-subtle bg-sidebar px-3 py-4 max-md:w-14 max-md:px-1"
             aria-label="设置分类"
           >
-            <div className="flex h-9 items-center gap-2 px-2 text-sm font-semibold text-foreground">
+            <div className="flex h-control-lg max-md:hidden items-center gap-2 px-2 text-sm font-semibold text-foreground">
               <Settings2 className="size-4 shrink-0 text-primary" aria-hidden="true" />
-              <span className="max-sm:hidden">应用设置</span>
+              <span className="max-md:hidden">应用设置</span>
             </div>
             {NAV_GROUPS.map((group) => (
               <div key={group.label} className="mt-4 space-y-1">
-                <div className="px-2 pb-1 text-[11px] font-medium text-muted-foreground max-sm:hidden">
+                <div className="px-2 pb-1 text-2xs font-medium text-muted-foreground max-md:hidden">
                   {group.label}
                 </div>
                 {group.items.map((item) => {
@@ -146,17 +151,22 @@ export function AppSettingsDialog({
                       key={item.key}
                       type="button"
                       className={cn(
-                        "flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                        "flex h-control-lg pointer-coarse:min-h-control-touch max-md:justify-center w-full items-center gap-2.5 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                         active
                           ? "bg-primary-soft text-primary"
                           : "text-foreground-secondary hover:bg-muted hover:text-foreground",
                       )}
-                      onClick={() => setActiveNav(item.key)}
+                      onClick={async () => {
+                        if (activeNav === item.key) return;
+                        if (hasDirtySaveSources() && !(await flushAllSaveSources())) return;
+                        setActiveNav(item.key);
+                      }}
+                      aria-label={item.label}
                       aria-current={active ? "page" : undefined}
                       title={item.label}
                     >
                       <Icon className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-                      <span className="truncate max-sm:hidden">{item.label}</span>
+                      <span className="truncate max-md:hidden">{item.label}</span>
                     </button>
                   );
                 })}
@@ -165,13 +175,13 @@ export function AppSettingsDialog({
           </nav>
 
           <section className="flex min-w-0 flex-1 flex-col bg-popover">
-            <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-5">
+            <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-4 sm:px-6">
               <DialogTitle className="flex min-w-0 items-center gap-2 text-sm font-semibold">
                 <ActiveIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="truncate">{activeItem.label}</span>
               </DialogTitle>
               <div className="flex shrink-0 items-center gap-2">
-                <SaveStatusIndicator />
+                {store.settings && <SaveStatusIndicator />}
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -184,7 +194,7 @@ export function AppSettingsDialog({
               </div>
             </div>
 
-            <div className="chat-scroll min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
+            <div key={activeNav} className="chat-scroll min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
               {store.loading ? (
                 <div
                   className="flex h-48 items-center justify-center gap-2 text-xs text-muted-foreground"
@@ -193,6 +203,12 @@ export function AppSettingsDialog({
                   <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                   正在加载设置…
                 </div>
+              ) : !store.settings ? (
+                <EmptyState
+                  title="设置加载失败"
+                  description="未读取到完整配置，已暂停编辑。"
+                  action={<Button onClick={() => void store.retryLoad()}>重新加载</Button>}
+                />
               ) : (
                 <>
                   {activeNav === "general" && <GeneralPage />}
@@ -221,8 +237,12 @@ export function AppSettingsDialog({
           <ConfirmDialog
             open={confirmingClose}
             title="有未保存的修改"
-            description="部分修改尚未保存或仍在保存中。关闭前将先完成保存。"
-            confirmLabel="保存并关闭"
+            description={
+              keepDraft
+                ? "保存失败。关闭后草稿在本次应用运行期间保留，退出应用前请重新保存。"
+                : "部分修改尚未保存或仍在保存中。关闭前将先完成保存。"
+            }
+            confirmLabel={keepDraft ? "保留草稿并关闭" : "保存并关闭"}
             cancelLabel="继续编辑"
             danger={false}
             onConfirm={() => void handleConfirmClose()}

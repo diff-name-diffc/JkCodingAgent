@@ -373,7 +373,7 @@ pub(super) async fn fixture_with(behavior: ServerBehavior) -> Fixture {
     ssh_db
         .save_servers(&[serde_json::from_value(json!({
             "id": "loop-server", "host": "127.0.0.1", "port": port,
-            "username": "tester", "password": "loop", "reviewEnabled": false
+            "username": "tester", "password": "loop"
         }))
         .unwrap()])
         .unwrap();

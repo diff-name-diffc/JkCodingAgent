@@ -113,10 +113,7 @@ fn fresh_database_creates_baseline_and_seeds() {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(
-            exists, 0,
-            "v20 baseline must not contain legacy table {legacy}"
-        );
+        assert_eq!(exists, 0, "baseline must not contain legacy table {legacy}");
     }
 
     drop(conn);
@@ -242,7 +239,117 @@ fn current_schema_without_project_directories_is_rejected() {
             .unwrap();
     }
     let error = DispatcherDb::new(path).unwrap_err();
-    assert!(error.to_string().contains("v20"), "{error:#}");
+    assert!(error.to_string().contains("v21"), "{error:#}");
+}
+
+#[test]
+fn v21_removes_obsolete_fields_without_losing_settings_or_execution_status() {
+    let (path, dir) = temp_db("v21");
+    {
+        let db = DispatcherDb::new(path.clone()).unwrap();
+        db.conn()
+            .unwrap()
+            .execute_batch(
+                r#"
+            INSERT INTO dispatcher_settings (settings_json) VALUES
+                ('{"theme":"dark","review":{"systemPrompt":"old"},"modelLibrary":[]}');
+            INSERT INTO ssh_servers VALUES
+                ('one','{"id":"one","password":"keep","reviewEnabled":false}', 'now');
+            INSERT INTO ssh_audit_log (created_at,server_id,record_json) VALUES
+                ('now','one','{"command":"a","error":null,"review":{"allowed":false}}'),
+                ('now','one','{"command":"b","exitCode":0,"review":{"allowed":true}}'),
+                ('now','one','{"command":"c","error":"timeout","review":null}');
+            PRAGMA user_version = 20;
+        "#,
+            )
+            .unwrap();
+    }
+    let db = DispatcherDb::new(path).unwrap();
+    let mut conn = db.conn().unwrap();
+    let tx = conn.transaction().unwrap();
+    assert_eq!(
+        tx.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
+            .unwrap(),
+        21
+    );
+    let read = |sql| -> String { tx.query_row(sql, [], |row| row.get(0)).unwrap() };
+    let check = || {
+        assert_eq!(
+            read("SELECT settings_json FROM dispatcher_settings"),
+            r#"{"theme":"dark","modelLibrary":[]}"#
+        );
+        assert_eq!(
+            read("SELECT config_json FROM ssh_servers"),
+            r#"{"id":"one","password":"keep"}"#
+        );
+        assert_eq!(
+            read("SELECT record_json FROM ssh_audit_log WHERE id=1"),
+            r#"{"command":"a","error":"命令未执行"}"#
+        );
+        assert_eq!(
+            read("SELECT record_json FROM ssh_audit_log WHERE id=2"),
+            r#"{"command":"b","exitCode":0}"#
+        );
+        assert_eq!(
+            read("SELECT record_json FROM ssh_audit_log WHERE id=3"),
+            r#"{"command":"c","error":"timeout"}"#
+        );
+    };
+    check();
+    super::migration_v21::migrate(&tx).unwrap();
+    check();
+    let backup = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v21-")
+        })
+        .expect("升级前必须备份");
+    let old = rusqlite::Connection::open(backup).unwrap();
+    assert_eq!(
+        old.query_row(
+            "SELECT json_extract(settings_json, '$.review.systemPrompt') FROM dispatcher_settings",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "old"
+    );
+}
+
+#[test]
+fn v21_invalid_json_rolls_back_all_changes() {
+    let (path, _dir) = temp_db("v21-invalid");
+    {
+        let db = DispatcherDb::new(path.clone()).unwrap();
+        db.conn()
+            .unwrap()
+            .execute_batch(
+                r#"
+            INSERT INTO dispatcher_settings (settings_json) VALUES ('{"review":{}}');
+            INSERT INTO ssh_servers VALUES ('one','broken','now');
+            PRAGMA user_version = 20;
+        "#,
+            )
+            .unwrap();
+    }
+    assert!(DispatcherDb::new(path.clone()).is_err());
+    let conn = rusqlite::Connection::open(path).unwrap();
+    assert_eq!(
+        conn.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
+            .unwrap(),
+        20
+    );
+    assert_eq!(
+        conn.query_row("SELECT settings_json FROM dispatcher_settings", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap(),
+        r#"{"review":{}}"#
+    );
 }
 
 /// 同版本库重复打开走 fast path：不重复建表/种子，版本号不变。

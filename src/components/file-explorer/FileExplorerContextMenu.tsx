@@ -16,7 +16,7 @@ function FileExplorerContextMenuContent({
   groups: FileContextActionGroup[];
 }) {
   return (
-    <ContextMenu.Content className="z-[400] w-56 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-md animate-fade-in">
+    <ContextMenu.Content className="z-popover w-56 max-w-menu-viewport rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-md animate-fade-in">
       <div className="mb-1 flex items-center gap-2.5 rounded-lg bg-muted/60 px-2.5 py-2">
         <span className="shrink-0">
           <FileGlyph
@@ -24,12 +24,12 @@ function FileExplorerContextMenuContent({
             path={node.path}
             extension={node.extension}
             isDir={node.is_dir}
-            size={18}
+            className="size-icon-lg"
           />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-xs font-semibold text-foreground">{node.name}</span>
-          <span className="mt-0.5 line-clamp-2 break-all font-mono text-[10px] leading-3.5 text-muted-foreground">
+          <span className="mt-0.5 line-clamp-2 break-all font-mono text-2xs leading-3.5 text-muted-foreground">
             {relativePath}
           </span>
         </span>
@@ -39,7 +39,7 @@ function FileExplorerContextMenuContent({
         <div key={group.id}>
           {groupIndex > 0 && <ContextMenu.Separator className="-mx-1 my-1 h-px bg-border-subtle" />}
           {group.label && (
-            <ContextMenu.Label className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+            <ContextMenu.Label className="px-2.5 py-1 text-2xs font-medium text-muted-foreground">
               {group.label}
             </ContextMenu.Label>
           )}
@@ -63,7 +63,7 @@ function FileExplorerContextMenuContent({
                 <span className="min-w-0 flex-1">
                   <span className="block leading-4">{item.label}</span>
                   {item.caption && (
-                    <span className="mt-0.5 block text-[10px] leading-3.5 text-muted-foreground">
+                    <span className="mt-0.5 block text-2xs leading-3.5 text-muted-foreground">
                       {item.caption}
                     </span>
                   )}

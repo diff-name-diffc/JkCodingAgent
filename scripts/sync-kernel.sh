@@ -44,7 +44,13 @@ else
   echo "已跳过 git pull（--skip-pull）。"
 fi
 
-KERNEL_COMMIT="$(git -C "${KERNEL_REPO_DIR}" rev-parse --short HEAD)"
+PROTO_SRC="${KERNEL_REPO_DIR}/proto/tnbs/agent/v1/agent.proto"
+# 旧版内核仍报告协议 v2，复制前确认分页 RPC，避免覆盖桌面端正在使用的契约。
+if [[ ! -f "${PROTO_SRC}" || "$(<"${PROTO_SRC}")" != *"rpc GetThreadPage("* ]]; then
+  echo "错误：内核缺少 GetThreadPage。请使用支持 thread-page-v1 的源码，再运行 pnpm kernel:sync --skip-pull。" >&2
+  exit 1
+fi
+KERNEL_COMMIT="$(git -C "${KERNEL_REPO_DIR}" describe --always --dirty --exclude='*')"
 echo "内核当前提交：${KERNEL_COMMIT}"
 
 echo "==> [2/3] 构建 release 内核包 (tnbs-agent + tnbs-parent-death-supervisor)..."
@@ -55,7 +61,6 @@ echo "==> [2/3] 构建 release 内核包 (tnbs-agent + tnbs-parent-death-supervi
 
 KERNEL_BIN="${KERNEL_REPO_DIR}/target/release/tnbs-agent"
 SUPERVISOR_BIN="${KERNEL_REPO_DIR}/target/release/tnbs-parent-death-supervisor"
-PROTO_SRC="${KERNEL_REPO_DIR}/proto/tnbs/agent/v1/agent.proto"
 
 for f in "${KERNEL_BIN}" "${SUPERVISOR_BIN}" "${PROTO_SRC}"; do
   if [[ ! -f "${f}" ]]; then

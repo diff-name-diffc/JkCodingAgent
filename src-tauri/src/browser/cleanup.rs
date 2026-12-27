@@ -56,7 +56,7 @@ impl BrowserManager {
         session: Arc<Session>,
     ) -> Result<BrowserCleanupGuard, String> {
         let mut operation = session
-            .enter(false, Instant::now() + Duration::from_secs(10), None)
+            .enter(Instant::now() + Duration::from_secs(10))
             .await?;
         session.mark_removing();
         operation.complete();

@@ -79,6 +79,14 @@ function processEntry(entries: ReturnType<typeof projectKernelRenderEntries>, in
 }
 
 describe("projectKernelRenderEntries", () => {
+  it("分页前插时无新用户消息的续跑回合也保留独立结论和列表锚点", () => {
+    const latest = { ...agentBlock("latest", "续跑"), turnId: "turn-2" };
+    const before = projectKernelRenderEntries([latest]);
+    const after = projectKernelRenderEntries([agentBlock("earlier", "较早结论"), latest]);
+    expect(after.map((e) => e.kind)).toEqual(["conclusion", "conclusion"]);
+    expect(after[1].key).toBe(before[0].key);
+  });
+
   it("turnSummary 记账块不产生空执行过程披露组", () => {
     const summary = (id: string) => ({
       id,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Gauge, Minimize2, X } from "lucide-react";
+import { X } from "lucide-react";
+import { ContextUsage } from "./chat-page-v2/ContextUsage";
 import type { ImageSegment, McpStatus } from "../types";
 import {
   cancelKernelPendingInput,
@@ -27,25 +28,19 @@ import {
 import { ChatPageOverlays } from "./chat-page-v2/ChatPageOverlays";
 import { useCurrentGitBranch } from "../hooks/use-current-git-branch";
 import { useProjectSessionTitle } from "../hooks/use-project-session-title";
-import { Button } from "./ui/button";
 
-function readFileAsBase64(file: File): Promise<string | null> {
-  return new Promise((resolve) => {
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      const result = reader.result;
-      resolve(typeof result === "string" ? (result.split(",")[1] ?? null) : null);
+      const data = typeof reader.result === "string" && reader.result.split(",")[1];
+      if (data) resolve(data);
+      else reject(new Error(`无法读取文件内容：${file.name}`));
     };
-    reader.onerror = () => resolve(null);
+    reader.onerror = () => reject(reader.error ?? new Error(`文件读取失败：${file.name}`));
+    reader.onabort = () => reject(new Error(`文件读取中止：${file.name}`));
     reader.readAsDataURL(file);
   });
-}
-
-function formatTokenAxis(tokens: number): string {
-  if (!Number.isFinite(tokens) || tokens <= 0) return "0";
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
-  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}K`;
-  return String(Math.round(tokens));
 }
 
 export interface ChatPageV2Props {
@@ -113,7 +108,7 @@ export function ChatPageV2({
     return {
       ...base,
       title: `「${activeCategory.name}」新对话`,
-      copy: `本场对话运行在「${activeCategory.name}」分类下——已启用该分类的系统提示词、共享目录与工具集。`,
+      copy: `本次会话使用「${activeCategory.name}」的系统提示词与工具配置。`,
     };
   }, [activeCategory, isPlainChat]);
 
@@ -122,16 +117,6 @@ export function ChatPageV2({
   const threadState = useKernelThreadStore((s) =>
     activeSessionId ? s.threads[activeSessionId] : undefined,
   );
-  const contextReport = useKernelThreadStore((s) =>
-    activeSessionId ? s.contextReports[activeSessionId] : undefined,
-  );
-  const autoApprove = useKernelThreadStore((s) =>
-    activeSessionId ? Boolean(s.autoApproveThreads[activeSessionId]) : false,
-  );
-  const setAutoApprove = useKernelThreadStore((s) => s.setAutoApprove);
-  const handleToggleAutoApprove = useCallback(() => {
-    if (activeSessionId) setAutoApprove(activeSessionId, !autoApprove);
-  }, [activeSessionId, autoApprove, setAutoApprove]);
   const isSessionRunning = Boolean(threadState?.running);
   const pendingSteers = useMemo(
     () => threadState?.pendingSteers ?? [],
@@ -194,7 +179,7 @@ export function ChatPageV2({
     try {
       await steerKernelTurn(activeSessionId, text);
     } catch (err) {
-      setInput(text);
+      if (currentSessionIdRef.current === activeSessionId) setInput((draft) => draft || text);
       toast.error(`纠偏发送失败：${String(err)}`);
     }
   }, [activeSessionId, input]);
@@ -203,11 +188,12 @@ export function ChatPageV2({
     if (!activeSessionId || isStopping) return;
     setIsStopping(true);
     try {
-      await cancelKernelTurn(activeSessionId);
+      if (!(await cancelKernelTurn(activeSessionId)))
+        toast.warning("没有可停止的回合，生成可能已结束。");
     } catch (err) {
-      console.error("停止生成失败:", err);
+      toast.error(`停止生成失败：${String(err)}`);
     } finally {
-      setIsStopping(false);
+      if (currentSessionIdRef.current === activeSessionId) setIsStopping(false);
     }
   }, [activeSessionId, isStopping]);
 
@@ -228,14 +214,16 @@ export function ChatPageV2({
           return;
         }
         for (const file of files) {
-          const base64 = await readFileAsBase64(file);
-          if (!base64) continue;
+          if (currentSessionIdRef.current !== activeSessionId) return;
           try {
+            const base64 = await readFileAsBase64(file);
+            if (currentSessionIdRef.current !== activeSessionId) return;
             const saved = await invoke<{ imageId: string; mimeType: string }>("save_chat_image", {
               workspaceId: activeSessionId,
               imageDataBase64: base64,
               mimeType: file.type || "image/png",
             });
+            if (currentSessionIdRef.current !== activeSessionId) return;
             setAttachedImages((prev) => [
               ...prev,
               {
@@ -268,13 +256,14 @@ export function ChatPageV2({
         }
         const uploaded: string[] = [];
         for (const file of files) {
+          if (currentSessionIdRef.current !== activeSessionId) return;
           if (file.size > MAX_UPLOAD_FILE_BYTES) {
             toast.error(`文件超过大小上限（${formatUploadSizeLimit()}），未上传：${file.name}`);
             continue;
           }
-          const base64 = await readFileAsBase64(file);
-          if (!base64) continue;
           try {
+            const base64 = await readFileAsBase64(file);
+            if (currentSessionIdRef.current !== activeSessionId) return;
             const saved = await invoke<{ path: string }>("chat_upload_file", {
               workspaceId: activeSessionId,
               fileName: file.name,
@@ -285,7 +274,7 @@ export function ChatPageV2({
             toast.error(`文件上传失败（${file.name}）：${String(err)}`);
           }
         }
-        if (uploaded.length > 0) {
+        if (uploaded.length > 0 && currentSessionIdRef.current === activeSessionId) {
           setInput((prev) => appendUploadedFileReferences(prev, uploaded));
         }
       })();
@@ -293,75 +282,28 @@ export function ChatPageV2({
     [activeSessionId],
   );
 
-  const statsBar = useMemo(() => {
-    if (!activeSessionId || !contextReport || contextReport.activeContextTokens <= 0) {
-      return undefined;
-    }
-    const used = contextReport.activeContextTokens;
-    const cap = contextReport.contextWindowTokens ?? 0;
-    const pct = cap > 0 ? Math.min(100, Math.max(1, Math.round((used / cap) * 100))) : null;
-    return (
-      <div className="flex min-w-0 items-center gap-2">
-        <span
-          className="inline-flex min-w-0 items-center gap-1.5 truncate tabular-nums text-muted-foreground"
-          title={`当前上下文 ${used.toLocaleString()} tokens${cap > 0 ? ` / ${cap.toLocaleString()}` : ""}`}
-        >
-          <Gauge className="size-3 shrink-0" aria-hidden="true" />
-          <span>
-            上下文 {formatTokenAxis(used)}
-            {cap > 0 ? ` / ${formatTokenAxis(cap)} (${pct}%)` : ""}
-          </span>
-        </span>
-        {pct !== null && (
-          <span
-            className="hidden h-1 w-12 shrink-0 overflow-hidden rounded-full bg-muted @sm:block"
-            role="progressbar"
-            aria-label="上下文占用比例"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={pct}
-          >
-            <span
-              className={`block h-full rounded-full ${pct >= 85 ? "bg-destructive" : pct >= 70 ? "bg-warning" : "bg-primary"}`}
-              style={{ width: `${pct}%` }}
-            />
-          </span>
-        )}
-        {!isRunning && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-6 shrink-0 px-1.5 text-[11px] font-normal text-muted-foreground"
-            onClick={() => void handleCompact()}
-            title="调用内核 CompactThread 压缩上下文"
-          >
-            <Minimize2 className="size-3" aria-hidden="true" />
-            压缩
-          </Button>
-        )}
-      </div>
-    );
-  }, [activeSessionId, contextReport, handleCompact, isRunning]);
-
   const composerTopBar = useMemo(() => {
     if (!activeSessionId || pendingSteers.length === 0) return undefined;
     return (
-      <div className="mx-auto mb-1.5 flex w-full max-w-[880px] flex-wrap items-center gap-1.5">
+      <div className="mx-auto mb-1.5 flex w-full max-w-chat-column flex-wrap items-center gap-1.5">
         {pendingSteers.map((steer, idx) => {
           const reqId = steer.origin?.requestId;
           return (
             <span
               key={reqId ?? idx}
-              className="inline-flex max-w-full items-center gap-1 rounded-md border border-primary-border bg-primary-subtle px-2 py-1 text-[11px] text-primary"
+              className="inline-flex max-w-full items-center gap-1 rounded-md border border-primary-border bg-primary-subtle px-2 py-1 text-2xs text-primary"
             >
               <span className="truncate">待注入纠偏：{steer.text}</span>
               {reqId && (
                 <button
                   type="button"
                   aria-label="撤回该条纠偏"
-                  className="flex size-5 shrink-0 items-center justify-center rounded text-primary hover:bg-primary-soft"
-                  onClick={() => void cancelKernelPendingInput(activeSessionId, reqId)}
+                  className="flex size-5 shrink-0 items-center justify-center rounded-xs text-primary hover:bg-primary-soft"
+                  onClick={() =>
+                    void cancelKernelPendingInput(activeSessionId, reqId).catch((err) =>
+                      toast.error(`撤回纠偏失败：${String(err)}`),
+                    )
+                  }
                 >
                   <X className="size-3" aria-hidden="true" />
                 </button>
@@ -434,10 +376,17 @@ export function ChatPageV2({
           onAttachImages={handleAttachImages}
           onAttachFiles={isPlainChat ? handleAttachFiles : undefined}
           onRemoveAttachment={handleRemoveAttachment}
-          autoApprove={autoApprove}
-          onToggleAutoApprove={activeSessionId ? handleToggleAutoApprove : undefined}
           composerTopBar={composerTopBar}
-          statsBar={statsBar}
+          statsBar={
+            activeSessionId && (
+              <ContextUsage
+                key={activeSessionId}
+                threadId={activeSessionId}
+                running={isRunning}
+                onCompact={handleCompact}
+              />
+            )
+          }
           pythonRunRecords={pythonRuns.records}
           onRunPython={pythonRuns.run}
           embedded={embedded}

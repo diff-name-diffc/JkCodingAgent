@@ -25,7 +25,7 @@ type SupportedLanguages = ReturnType<CodeHighlighterPlugin["getSupportedLanguage
 const MAX_CACHED_CODE_LENGTH = 64 * 1024;
 const TOKEN_CACHE_CAPACITY = 200;
 
-// LRU：与 utils/shiki-cache.ts 同构（Map 插入序 + get 命中提升），value 为 TokensResult。
+// LRU：Map 插入序 + get 命中后重插到末尾，容量超限时淘汰最久未用项。
 const tokenCache = new Map<string, TokenResult>();
 
 function cacheGet(key: string): TokenResult | undefined {

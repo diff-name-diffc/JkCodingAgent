@@ -1,23 +1,16 @@
 import { defaultSchema } from "rehype-sanitize";
 
 /**
- * 全应用共享的 rehype-sanitize schema：react-markdown 管线与 Streamdown
- * （聊天气泡）管线共用，保证两条渲染路径的协议白名单一致。
- *
- * 关键点：放行内部 `chat-image://` 协议（聊天图片唯一寻址）、`data:image/`
- * 与 Tauri `asset://`（`http://asset.localhost`）——缺了它 rehype-sanitize
- * 会按默认 src=['http','https'] 把这些 <img src> 静默剥掉。
+ * Markdown 渲染共享的 rehype-sanitize schema（聊天气泡与懒加载文档预览共用）。
+ * 放行 `chat-image://`、`data:image/` 与 Tauri `asset://`，避免默认 src 白名单剥掉图片。
  */
-export const chatSafeSchema = {
+export const markdownSafeSchema = {
   ...defaultSchema,
   tagNames: [...(defaultSchema.tagNames || []), "video", "audio", "source", "details", "summary"],
   attributes: {
     ...defaultSchema.attributes,
-    // "*" 不放行 style：模型输出的任意内联样式（如 background-image: url(...)）
-    // 会在渲染时发起网络/本地协议请求。span/div 单独放行 style 服务于 rehype-raw
-    // 保留的原始 HTML 片段；KaTeX 不依赖该白名单——两条管线（react-markdown 与
-    // Streamdown 聊天气泡）的 rehype-katex 都排在 rehypeSanitize 之后执行，其
-    // 输出除 span/div 外还含 svg 与 MathML 标签，若先过本 schema 会被剥掉。
+    // 不放行任意元素的 style（防 background-image 等外链请求）；span/div 的 style
+    // 供 rehypeRaw 保留的内联标记使用。KaTeX 样式不依赖业务内联样式白名单。
     "*": [...(defaultSchema.attributes?.["*"] || []), "className"],
     video: ["src", "controls", "width", "height", "muted", "autoplay", "loop"],
     audio: ["src", "controls"],
@@ -33,9 +26,6 @@ export const chatSafeSchema = {
   },
   protocols: {
     ...(defaultSchema.protocols || {}),
-    // Allow the internal chat-image:// protocol, local data URIs, and Tauri
-    // asset:// URLs on <img src> and <a href>. Without this, rehype-sanitize
-    // strips the src attribute for any non-http(s) image reference.
     src: [
       ...((defaultSchema.protocols && defaultSchema.protocols.src) || ["http", "https"]),
       "chat-image",
@@ -51,13 +41,8 @@ export const chatSafeSchema = {
 
 const SAFE_PROTOCOL = /^(?:https?:|irc?:|ircs?:|mailto:|xmpp:)$/i;
 
-/**
- * markdown URL 白名单变换：内部协议原样放行，其余沿用 react-markdown
- * 安全协议白名单默认（协议在白名单或无协议的相对/片段地址
- * 保留，其他清空）。不复用 react-markdown 的导出以避免把 react-markdown
- * 拖进 Streamdown（聊天气泡）的 chunk。
- */
-export function chatUrlTransform(url: string) {
+/** URL 白名单：内部资源协议与相对/锚点地址放行，其余仅保留 SAFE_PROTOCOL。 */
+export function markdownUrlTransform(url: string) {
   if (
     url.startsWith("data:image/") ||
     url.startsWith("asset://") ||

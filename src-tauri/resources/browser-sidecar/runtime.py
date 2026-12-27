@@ -1,10 +1,10 @@
-"""一个 dispatcher session 对应一个共享的本地浏览器。"""
+"""一个浏览器会话对应一个共享的本地手动浏览器。"""
 
 import asyncio
 from pathlib import Path
 
 import bootstrap  # noqa: F401
-from browser_use import BrowserProfile
+from browser_use import Browser, BrowserProfile
 from browser_use.browser.events import (
     ClickCoordinateEvent,
     GoBackEvent,
@@ -12,10 +12,8 @@ from browser_use.browser.events import (
     RefreshEvent,
 )
 from browser_use.browser.profile import ProxySettings
-
 from dialogs import install_dialog_policy
-from explorer import Explorer
-from navigation import ManagedBrowser, install_navigation_policy
+from navigation import install_navigation_policy
 from previews import PreviewStream
 
 
@@ -24,7 +22,6 @@ class BrowserRuntime:
         self.session_id = session_id
         self.emit = emit
         self.browser = None
-        self.explorer = None
         self.user_data_dir = None
         self.locale = None
         self.timezone = None
@@ -36,8 +33,6 @@ class BrowserRuntime:
         self.preview = PreviewStream(self)
         self.mutation_lock = asyncio.Lock()
         self.close_lock = asyncio.Lock()
-        self.run_done = asyncio.Event()
-        self.run_done.set()
         install_dialog_policy(self)
         install_navigation_policy(self)
 
@@ -56,40 +51,7 @@ class BrowserRuntime:
         self.emit({"event": "status", "sessionId": self.session_id, "status": value})
         return value
 
-    def agent_event(self, run_id, kind, data):
-        # 密钥不能从上游错误或动作参数流入 UI/台账。
-        self.emit(
-            {
-                "event": "agent",
-                "sessionId": self.session_id,
-                "runId": run_id,
-                "kind": kind,
-                "data": bootstrap.redact_value(data),
-            }
-        )
-
-    def allow_dialog(self):
-        return bool(
-            self.explorer and not self.explorer.cancelled.is_set() and not self.closing
-        )
-
-    def dialog_event(self, kind, message, accepted):
-        outcome = "确认" if accepted else "取消"
-        preview = " ".join(message.split())[:500]
-        data = {
-            "message": f"自动弹窗处理：{kind}，{outcome}；页面提示：{preview}",
-            "dialogType": kind,
-            "accepted": accepted,
-            "dialogMessage": message[:1000],
-        }
-        if self.explorer:
-            self.agent_event(self.explorer.run_id, "progress", data)
-        else:
-            self.log(data["message"])
-
-    def require_idle(self):
-        if self.explorer is not None:
-            raise RuntimeError("浏览器探索进行中，暂不允许手动修改页面")
+    def require_open(self):
         if self.closing:
             raise RuntimeError("浏览器正在关闭")
 
@@ -100,7 +62,7 @@ class BrowserRuntime:
 
     async def start(self, params):
         async with self.mutation_lock:
-            self.require_idle()
+            self.require_open()
             if self.browser is not None:
                 return self.status()
             raw_dir = params.get("userDataDir")
@@ -115,8 +77,8 @@ class BrowserRuntime:
             if isinstance(proxy, str):
                 proxy = {"server": proxy}
             self.closing = False
-            self.status("starting", "正在启动 Browser Use 本地浏览器")
-            self.browser = ManagedBrowser(
+            self.status("starting", "正在启动本地浏览器")
+            self.browser = Browser(
                 browser_profile=BrowserProfile(
                     user_data_dir=self.user_data_dir,
                     profile_directory=params.get("profileDirectory") or "Default",
@@ -135,7 +97,6 @@ class BrowserRuntime:
                     args=[f"--lang={self.locale}"] if self.locale else [],
                 )
             )
-            self.browser._runtime = self
             try:
                 await self.browser.start()
             except BaseException:
@@ -147,7 +108,6 @@ class BrowserRuntime:
             return self.status("ready")
 
     def _report_frames_exit(self, task):
-        # 预览采集意外死亡只表现为画面不再刷新；留痕一条日志才可排查。
         if not task.cancelled() and task.exception() is not None:
             self.log(f"浏览器预览采集已停止：{type(task.exception()).__name__}")
 
@@ -161,7 +121,7 @@ class BrowserRuntime:
 
     async def manual(self, method, params):
         async with self.mutation_lock:
-            self.require_idle()
+            self.require_open()
             browser = self.require_browser()
             if method == "open_url":
                 await self.dispatch(NavigateToUrlEvent(url=str(params["url"])))
@@ -189,56 +149,22 @@ class BrowserRuntime:
         )
         return {"data": f"data:image/jpeg;base64,{result['data']}", **self.viewport}
 
-    async def explore(self, params, llm=None):
-        async with self.mutation_lock:
-            self.require_idle()
-            self.require_browser()
-            if not str(params.get("runId", "")).strip():
-                raise ValueError("runId 不能为空")
-            self.explorer = Explorer(self, params, llm=llm)
-            self.preview.notify()
-            self.run_done.clear()
-            self.status("busy", "浏览器探索中")
-        try:
-            return await self.explorer.execute()
-        finally:
-            self.explorer = None
-            self.preview.notify()
-            self.run_done.set()
-            if self.browser is not None and not self.closing:
-                self.url = await self.browser.get_current_page_url()
-                self.status("ready")
-
-    async def cancel(self, run_id):
-        current = self.explorer
-        if current is None:
-            return {"cancelled": False, "runId": run_id}
-        if current.run_id != run_id:
-            raise ValueError("runId 与正在执行的探索不一致")
-        self.closing = True
-        self.preview.notify()
-        current.cancel()
-        await asyncio.wait_for(self.run_done.wait(), timeout=10)
-        await self.close_browser()
-        return {"cancelled": True, "runId": run_id}
-
     async def close_browser(self):
         async with self.close_lock:
             self.closing = True
-            if self.frames:
-                self.frames.cancel()
-                await asyncio.gather(self.frames, return_exceptions=True)
-                self.frames = None
-            if self.browser is not None:
-                # 失败必须向 Rust 返回，宿主仍拥有进程组回收的最终保障。
-                await asyncio.wait_for(self.browser.kill(), timeout=8)
-                self.browser = None
-            self.url = None
-            self.status("closed")
-            self.closing = False
+            try:
+                if self.frames:
+                    self.frames.cancel()
+                    await asyncio.gather(self.frames, return_exceptions=True)
+                    self.frames = None
+                if self.browser is not None:
+                    await asyncio.wait_for(self.browser.kill(), timeout=8)
+                    self.browser = None
+                self.url = None
+                self.status("closed")
+            finally:
+                self.closing = False
 
     async def close(self):
-        if self.explorer:
-            await self.cancel(self.explorer.run_id)
         await self.close_browser()
         return self.status()

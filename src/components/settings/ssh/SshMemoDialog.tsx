@@ -77,7 +77,7 @@ export function SshMemoDialog({
     >
       <DialogContent
         showCloseButton={!saving}
-        className="w-[min(640px,calc(100vw-2rem))]"
+        size="lg"
         onEscapeKeyDown={(event) => {
           if (saving) event.preventDefault();
         }}
@@ -110,7 +110,7 @@ export function SshMemoDialog({
               spellCheck={false}
               aria-invalid={overLimit}
               aria-describedby={counterId}
-              className="max-h-[55dvh] min-h-56 resize-y font-mono text-xs leading-relaxed"
+              className="max-h-memo-body min-h-56 resize-y font-mono text-xs leading-relaxed"
               placeholder={
                 "## 部署路径\n\n- /opt/app：应用代码\n\n## 特殊命令与操作方式\n\n- 重启服务：…"
               }

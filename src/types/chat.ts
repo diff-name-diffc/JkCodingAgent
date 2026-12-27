@@ -29,7 +29,9 @@ export interface DispatcherModelConfig {
 
 export type AgentContext = "project" | "chat";
 
+export type AgentToolGroup = "ssh" | "ssh_term" | "log_snapshot" | "media" | "browser";
 export interface AgentToolInfo {
+  group: AgentToolGroup;
   name: string;
   description: string;
 }
@@ -78,11 +80,6 @@ export interface AhaSharedModels {
   embeddingModelConfigs: DispatcherModelConfig[];
 }
 
-export interface SshReviewConfig {
-  modelConfig: DispatcherModelConfig;
-  systemPrompt: string;
-}
-
 /** 模型库分类：按模型调用方式划分，「模型服务」页按此分标签管理。 */
 export type ModelCategory = "text" | "vision" | "image" | "imageEdit" | "asr" | "tts" | "embedding";
 
@@ -112,7 +109,6 @@ export interface AhaSettingsV2 {
   shared: AhaSharedModels;
   project: AhaContextConfig;
   chat: AhaContextConfig;
-  review: SshReviewConfig;
   modelLibrary: ModelLibraryEntry[];
   /** 图片业务工具的用户默认超时；权威源为后端（db/settings.rs 手工同步，越界键归一化时剥离）。 */
   toolTimeouts?: ToolTimeoutSettings;

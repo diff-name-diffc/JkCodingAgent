@@ -118,16 +118,24 @@ pub async fn mcp_global_config_save(
     config: McpConfig,
 ) -> Result<McpConfig, String> {
     let db = state.db().clone();
-    tokio::task::spawn_blocking(move || db.save_global_mcp_config(&config))
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?;
+    let saved = tokio::task::spawn_blocking(move || {
+        // 表单自动保存不能把输入到一半的命令或 URL 覆盖到正在使用的全局注册表。
+        for (name, server) in &config.servers {
+            if name.trim().is_empty() {
+                return Err("MCP 服务器名称不能为空".to_owned());
+            }
+            if server.enabled != Some(false) {
+                super::registry::resolve::resolve_server_config(None, name, server.clone())?;
+            }
+        }
+        db.save_global_mcp_config(&config)
+            .map_err(|e| e.to_string())?;
+        db.get_global_mcp_config().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     registry.invalidate_all();
-    let db = state.db().clone();
-    tokio::task::spawn_blocking(move || db.get_global_mcp_config())
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
+    Ok(saved)
 }
 
 /// 校验前端传入的项目路径并构造项目作用域（canonicalize 失败/未注册即报错）。

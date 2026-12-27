@@ -8,11 +8,11 @@ import type { AhaSettingsV2, ToolTimeoutSettings } from "../../../types";
  * 上限一致）。生效值 = clamp(调用声明 ?? 此处默认 ?? 策略表默认)。
  */
 
-/** 声明区间（与 src-tauri 的 agent/tool_policy.rs 常量组镜像，改动两处同步）。 */
-export const IMAGE_TIMEOUT_RANGE = { min: 30, max: 300 } as const;
-export const FETCH_TIMEOUT_RANGE = { min: 10, max: 300 } as const;
+/** 声明区间（镜像 src-tauri/src/agent/tool_policy.rs 常量组，由测试直接读取 Rust 源守护同步）。 */
+const IMAGE_TIMEOUT_RANGE = { min: 30, max: 300 } as const;
+const FETCH_TIMEOUT_RANGE = { min: 10, max: 300 } as const;
 
-export type ToolTimeoutFieldKey = keyof ToolTimeoutSettings;
+type ToolTimeoutFieldKey = keyof ToolTimeoutSettings;
 
 export type ToolTimeoutFieldDef = {
   key: ToolTimeoutFieldKey;
@@ -20,7 +20,7 @@ export type ToolTimeoutFieldDef = {
   tip: string;
   min: number;
   max: number;
-  /** 策略表默认（秒），仅用于 placeholder 展示（镜像 spec.rs 常量）。 */
+  /** 策略默认（秒），仅用于 placeholder 展示（镜像 tool_policy.rs 常量）。 */
   defaultSecs: number;
 };
 
@@ -44,10 +44,10 @@ export const TOOL_TIMEOUT_FIELD_DEFS: ToolTimeoutFieldDef[] = [
   {
     key: "fetchImageSecs",
     label: "图片下载",
-    tip: "fetch_image 工具的默认超时。慢速图源可调大，默认 60；Agent 也可在调用时声明更长（上限 300）。",
+    tip: "fetch_image 工具的默认超时。慢速图源可调大，默认 30；Agent 也可在调用时声明更长（上限 300）。",
     min: FETCH_TIMEOUT_RANGE.min,
     max: FETCH_TIMEOUT_RANGE.max,
-    defaultSecs: 60,
+    defaultSecs: 30,
   },
 ];
 

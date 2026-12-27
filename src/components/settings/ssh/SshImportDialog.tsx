@@ -39,7 +39,7 @@ const ImportEntryRow = memo(function ImportEntryRow({
         checked={checked}
         disabled={duplicated}
         onChange={() => onToggle(index)}
-        className="size-4 shrink-0 rounded"
+        className="size-4 shrink-0 rounded-xs"
       />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-1.5">
@@ -53,7 +53,7 @@ const ImportEntryRow = memo(function ImportEntryRow({
           )}
           {duplicated && <Badge variant="neutral">已存在</Badge>}
         </span>
-        <span className="truncate font-mono text-[11px] text-muted-foreground">
+        <span className="truncate font-mono text-2xs text-muted-foreground">
           {entry.username ? `${entry.username}@` : ""}
           {entry.host}
           {entry.port !== 22 ? `:${entry.port}` : ""}
@@ -103,7 +103,7 @@ export function SshImportDialog({
         if (!next) onCancel();
       }}
     >
-      <DialogContent showCloseButton className="w-[min(560px,calc(100vw-2rem))]">
+      <DialogContent showCloseButton size="lg">
         <DialogHeader>
           <DialogTitle>导入本机 SSH 配置</DialogTitle>
           <DialogDescription>

@@ -1,23 +1,30 @@
 import { lazy, memo, Suspense } from "react";
-import type { MarkdownRendererProps as StreamdownMarkdownProps } from "../chat/markdown-renderer";
+import type { MarkdownRendererProps } from "../chat/markdown-renderer";
+import { cn } from "../../lib/cn";
 
 const StreamdownMarkdownRenderer = lazy(() =>
   import("../chat/markdown-renderer").then((module) => ({ default: module.MarkdownRenderer })),
 );
 
-export type MarkdownRendererProps = Pick<StreamdownMarkdownProps, "content" | "variant">;
+export type { MarkdownRendererProps };
 
-/** Static document / explanation entry sharing the single Streamdown renderer. */
+/** 首条正文出现后才加载 Streamdown，保留流式、代码运行及文档预览选项。 */
 export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRendererProps) {
   return (
     <Suspense
       fallback={
-        <div className="ai-streamdown text-[15px] leading-7 text-foreground">
+        <div
+          className={cn(
+            "ai-streamdown text-md text-foreground",
+            props.variant === "document" ? "leading-content" : "leading-7",
+            props.className,
+          )}
+        >
           <pre className="whitespace-pre-wrap break-words font-sans">{props.content}</pre>
         </div>
       }
     >
-      <StreamdownMarkdownRenderer {...props} streaming={false} />
+      <StreamdownMarkdownRenderer {...props} />
     </Suspense>
   );
 });

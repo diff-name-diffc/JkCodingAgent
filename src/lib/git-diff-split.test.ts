@@ -108,7 +108,7 @@ describe("buildSplitRows", () => {
     expect(rows.slice(1).every((r) => r.right === EMPTY_SIDE)).toBe(true);
   });
 
-  // ── 行内 word-level 高亮（UI-17 遗留第三批）──────────────────────────────
+  // ── 行内 word-level 高亮──────────────────────────────
 
   it("配对 del/add 行两侧携带 segments，变更词高亮、公共词不高亮", () => {
     const rows = buildSplitRows(hunk([del(1, "the quick fox"), add(1, "the slow fox")]));

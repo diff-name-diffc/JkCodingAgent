@@ -1,4 +1,4 @@
-//! `tnbs-agent serve` 子进程托管器（参考 `rust-intro/ui/electron/kernel-process.cjs` 与文档 §8 / §11）。
+//! `tnbs-agent serve` 子进程托管器（进程组回收参考内核仓库 `ui/electron/kernel-process.cjs`）。
 //!
 //! 生命周期约定：
 //! - 启动参数：`tnbs-agent serve --data-root <DIR> --listen 127.0.0.1:<PORT> --owner-pid <PID>`
@@ -14,10 +14,13 @@ use anyhow::{anyhow, Context, Result};
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
+use tonic::transport::Channel;
 
 use super::client::KernelGrpcClient;
+use super::proto::v1::tnbs_agent_client::TnbsAgentClient;
 use super::types::KernelServerInfo;
 
+type ReadyClient = (TnbsAgentClient<Channel>, KernelServerInfo);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
 const PROBE_INTERVAL: Duration = Duration::from_millis(60);
 const FALLBACK_LOCAL_REPO_BIN: &str =
@@ -28,7 +31,7 @@ struct ManagedChild {
     pid: Option<u32>,
     endpoint: String,
     executable_path: PathBuf,
-    server_info: Option<KernelServerInfo>,
+    ready: ReadyClient,
 }
 
 pub struct KernelProcessManager {
@@ -90,37 +93,28 @@ impl KernelProcessManager {
         ))
     }
 
-    /// 确保内核进程存活且已通过 `GetServerInfo` 探活，返回 `(endpoint, KernelServerInfo)`。
-    pub async fn ensure_started(&self) -> Result<(String, KernelServerInfo)> {
+    /// 每个子进程独占一个已探活的 HTTP/2 通道，克隆客户端可并行发送 RPC。
+    pub async fn ensure_started(&self) -> Result<ReadyClient> {
         let mut guard = self.inner.lock().await;
         if let Some(existing) = guard.as_mut() {
-            match existing.child.try_wait() {
-                Ok(None) => {
-                    if let Some(info) = existing.server_info.clone() {
-                        return Ok((existing.endpoint.clone(), info));
-                    }
-                }
-                Ok(Some(_)) | Err(_) => {
-                    *guard = None;
-                }
+            if existing
+                .child
+                .try_wait()
+                .context("检查内核进程状态失败")?
+                .is_none()
+            {
+                return Ok(existing.ready.clone());
             }
+            *guard = None;
         }
 
         let started = self.spawn_and_probe().await;
         match started {
             Ok(managed) => {
-                let endpoint = managed.endpoint.clone();
-                let info = managed
-                    .server_info
-                    .clone()
-                    .unwrap_or_else(|| KernelServerInfo {
-                        server_version: String::new(),
-                        protocol_version: "v2".to_string(),
-                        capabilities: Vec::new(),
-                    });
+                let ready = managed.ready.clone();
                 *self.last_error.lock().await = None;
                 *guard = Some(managed);
-                Ok((endpoint, info))
+                Ok(ready)
             }
             Err(err) => {
                 *self.last_error.lock().await = Some(format!("{err:#}"));
@@ -129,7 +123,7 @@ impl KernelProcessManager {
         }
     }
 
-    pub async fn restart(&self) -> Result<(String, KernelServerInfo)> {
+    pub async fn restart(&self) -> Result<ReadyClient> {
         self.stop().await;
         self.ensure_started().await
     }
@@ -153,17 +147,21 @@ impl KernelProcessManager {
         Option<String>,
     ) {
         let mut guard = self.inner.lock().await;
-        let last_err = self.last_error.lock().await.clone();
+        let mut last_err = self.last_error.lock().await;
         if let Some(existing) = guard.as_mut() {
-            if let Ok(None) = existing.child.try_wait() {
-                return (
-                    true,
-                    existing.pid,
-                    existing.endpoint.clone(),
-                    existing.executable_path.display().to_string(),
-                    existing.server_info.clone(),
-                    last_err,
-                );
+            match existing.child.try_wait() {
+                Ok(None) => {
+                    return (
+                        true,
+                        existing.pid,
+                        existing.endpoint.clone(),
+                        existing.executable_path.display().to_string(),
+                        Some(existing.ready.1.clone()),
+                        last_err.clone(),
+                    )
+                }
+                Ok(Some(status)) => *last_err = Some(format!("内核进程意外退出（{status}）")),
+                Err(err) => *last_err = Some(format!("检查内核进程状态失败：{err}")),
             }
             *guard = None;
         }
@@ -171,7 +169,7 @@ impl KernelProcessManager {
             .resolve_executable()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
-        (false, None, String::new(), exe, None, last_err)
+        (false, None, String::new(), exe, None, last_err.clone())
     }
 
     async fn spawn_and_probe(&self) -> Result<ManagedChild> {
@@ -209,7 +207,8 @@ impl KernelProcessManager {
             .arg(&owner_pid)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+            // 内核会持续输出诊断。无人读取的 pipe 缓冲写满后会阻塞模型与工具调用。
+            .stderr(Stdio::inherit())
             .kill_on_drop(true);
 
         let mut child = cmd
@@ -226,19 +225,23 @@ impl KernelProcessManager {
                 ));
             }
             if TcpStream::connect(&endpoint).await.is_ok() {
-                match KernelGrpcClient::probe_server_info(&endpoint).await {
-                    Ok(info) => {
+                match tokio::time::timeout_at(
+                    deadline.into(),
+                    KernelGrpcClient::probe_server_info(&endpoint),
+                )
+                .await
+                {
+                    Ok(Ok(ready)) => {
                         return Ok(ManagedChild {
                             child,
                             pid,
                             endpoint,
                             executable_path,
-                            server_info: Some(info),
+                            ready,
                         });
                     }
-                    Err(err) => {
-                        last_probe_err = err;
-                    }
+                    Ok(Err(err)) => last_probe_err = err,
+                    Err(_) => last_probe_err = "GetServerInfo 未及时响应".to_string(),
                 }
             }
             if Instant::now() >= deadline {
@@ -259,4 +262,123 @@ fn pick_ephemeral_port() -> Result<u16> {
         .context("读取空闲端口地址失败")?
         .port();
     Ok(port)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::proto::v1::{CreateThreadRequest, DeleteThreadRequest};
+    use crate::test_util::TempDirGuard;
+
+    #[tokio::test]
+    async fn failed_start_is_reported_by_snapshot() {
+        let root = TempDirGuard::new("kernel-start-fail");
+        let mut manager = KernelProcessManager::new(root.path(), None);
+        manager.candidate_bins.clear();
+        assert!(manager.ensure_started().await.is_err());
+        let (running, pid, _, _, info, error) = manager.snapshot().await;
+        assert!(!running && pid.is_none() && info.is_none());
+        assert!(error.unwrap().contains("未找到 tnbs-agent"));
+    }
+
+    #[tokio::test]
+    #[ignore = "需要本机 tnbs-agent 和 supervisor 二进制"]
+    async fn live_kernel_restarts_and_serves_persisted_threads() {
+        let root = TempDirGuard::new("kernel-process-smoke");
+        let manager = KernelProcessManager::new(root.path(), None);
+        let identity = KernelGrpcClient::new("smoke".into());
+        let (mut client, info) = manager.ensure_started().await.unwrap();
+        assert_eq!(info.protocol_version, "v2");
+        assert!(info.capabilities.iter().any(|c| c == "thread-page-v1"));
+        let pid = manager.snapshot().await.1.unwrap();
+        let cwd = root.path().canonicalize().unwrap().display().to_string();
+        let create = identity
+            .identity_request(CreateThreadRequest { cwd: cwd.clone() }, Some("chat.tech"))
+            .unwrap();
+        let thread_id = client
+            .create_thread(create)
+            .await
+            .unwrap()
+            .into_inner()
+            .thread_id;
+        let (mut client, _) = manager.ensure_started().await.unwrap();
+        assert_eq!(manager.snapshot().await.1, Some(pid));
+        let page = identity
+            .thread_page(&mut client, thread_id.clone(), 1, String::new())
+            .await
+            .unwrap();
+        assert!(page.turns.is_empty() && page.next_page_token.is_none());
+        assert_eq!(page.origin.unwrap().cwd, cwd);
+        let (mut client, _) = manager.restart().await.unwrap();
+        assert_ne!(manager.snapshot().await.1, Some(pid));
+        assert_eq!(
+            identity
+                .thread_page(&mut client, thread_id.clone(), 1, String::new())
+                .await
+                .unwrap()
+                .thread_id,
+            thread_id
+        );
+        client
+            .delete_thread(
+                identity
+                    .identity_request(DeleteThreadRequest { thread_id }, None)
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        manager.stop().await;
+        assert!(!manager.snapshot().await.0);
+    }
+
+    #[tokio::test]
+    #[ignore = "需要本机 tnbs-agent 和 supervisor 二进制"]
+    async fn live_kernel_discovers_authenticated_business_tools() {
+        use crate::agent::db::DispatcherDb;
+        use crate::kernel::proto::v1::CheckMcpServersRequest;
+        use crate::kernel::turn_config::assemble_turn_mcp_servers;
+        use crate::mcp::McpRegistry;
+        use crate::mcp_tools_server::{deps_tests::make_server, BusinessMcpHttpHost};
+
+        let root = TempDirGuard::new("kernel-mcp-smoke");
+        let server = make_server(&root);
+        let host = BusinessMcpHttpHost::start(server).await.unwrap();
+        let registry =
+            McpRegistry::new(DispatcherDb::new(root.path().join("registry.sqlite3")).unwrap());
+        let mcp_servers = assemble_turn_mcp_servers(
+            &registry,
+            (host.url(), host.token()),
+            "global",
+            root.path(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(mcp_servers.len(), 1);
+        let manager = KernelProcessManager::new(root.path(), None);
+        let (mut client, _) = manager.ensure_started().await.unwrap();
+        let request = KernelGrpcClient::new("smoke".into())
+            .identity_request(
+                CheckMcpServersRequest {
+                    cwd: root.path().display().to_string(),
+                    mcp_servers,
+                },
+                None,
+            )
+            .unwrap();
+        let response = client
+            .check_mcp_servers(request)
+            .await
+            .unwrap()
+            .into_inner();
+        manager.stop().await;
+        assert_eq!(response.servers.len(), 1);
+        let health = &response.servers[0];
+        assert!(health.healthy, "{}", health.error);
+        assert_eq!(health.discovered_tool_count, 25);
+        assert!(
+            health.skipped_tools.is_empty(),
+            "{:?}",
+            health.skipped_tools
+        );
+    }
 }

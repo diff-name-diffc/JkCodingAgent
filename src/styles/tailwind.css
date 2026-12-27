@@ -1,9 +1,13 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
-@import "tailwindcss/utilities.css" layer(utilities);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant hover-capable (@media (hover: hover));
+@custom-variant medium-window (@media (37.5rem <= width < 52.5rem));
+@custom-variant expanded-window (@media (52.5rem <= width < 75rem));
+@custom-variant short-height (@media (max-height: 640px));
 @source "../**/*.{ts,tsx}";
+@source not "../**/*.test.{ts,tsx}";
 @source "../../index.html";
 @source "../../node_modules/streamdown/dist/*.js";
 @source "../../node_modules/@streamdown/*/dist/*.js";
@@ -54,16 +58,87 @@
   --radius-xl: var(--radius-xl);
   --radius-full: var(--radius-full);
 
+  --color-overlay: var(--overlay);
+
+  --text-2xs: var(--font-size-2xs);
+  --text-2xs--line-height: 1rem;
+  --text-xs: var(--font-size-xs);
+  --text-xs--line-height: 1rem;
+  --text-sm: var(--font-size-sm);
+  --text-sm--line-height: 1.25rem;
+  --text-md: var(--font-size-md);
+  --text-md--line-height: 1.25rem;
+  --text-base: var(--font-size-base);
+  --text-base--line-height: 1.5rem;
+  --text-lg: var(--font-size-lg);
+  --text-lg--line-height: 1.75rem;
+  --text-xl: var(--font-size-xl);
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: var(--font-size-2xl);
+  --text-2xl--line-height: 2rem;
+  --leading-content: var(--leading-content);
+
+  --spacing: var(--space-1);
+
+  --spacing-control-xs: var(--control-h-xs);
+  --spacing-control-sm: var(--control-h-sm);
+  --spacing-control-md: var(--control-h-md);
+  --spacing-control-lg: var(--control-h-lg);
+  --spacing-control-xl: var(--control-h-xl);
+  --spacing-control-touch: var(--control-h-touch);
+  --spacing-icon-xs: var(--size-icon-xs);
+  --spacing-icon-sm: var(--size-icon-sm);
+  --spacing-icon-md: var(--size-icon-md);
+  --spacing-icon-lg: var(--size-icon-lg);
+  --spacing-icon-xl: var(--size-icon-xl);
+  --spacing-rail: var(--size-rail);
+  --spacing-nav-collapsed: var(--size-nav-collapsed);
+  --spacing-window-toolbar: var(--size-window-toolbar);
+  --spacing-switch-thumb: var(--size-switch-thumb-offset);
+  --spacing-dialog-sm: var(--size-dialog-sm);
+  --spacing-dialog-md: var(--size-dialog-md);
+  --spacing-dialog-lg: var(--size-dialog-lg);
+  --spacing-dialog-xl: var(--size-dialog-xl);
+  --spacing-dialog-settings: var(--size-dialog-settings);
+  --spacing-dialog-settings-h: var(--size-dialog-settings-h);
+  --spacing-dialog-settings-max-h: var(--size-dialog-settings-max-h);
+  --spacing-dialog-preview: var(--size-dialog-preview);
+  --spacing-dialog-max: var(--size-dialog-max-h);
+  --spacing-lightbox: var(--size-lightbox-max-h);
+  --spacing-image-inline: var(--size-image-inline-max-h);
+  --spacing-image-viewport: var(--size-image-viewport-max-h);
+  --spacing-sheet: var(--size-sheet);
+  --spacing-drawer: var(--size-drawer);
+  --spacing-toast: var(--size-toast);
+  --spacing-chat-column: var(--size-chat-column);
+  --spacing-menu-viewport: var(--size-menu-viewport-max);
+  --spacing-overlay-safe: var(--size-overlay-safe);
+  --spacing-command-list: var(--size-command-list-max-h);
+  --spacing-memo-body: var(--size-memo-body-max-h);
+  --spacing-select-trigger-width: var(--radix-select-trigger-width);
+  --spacing-menu-trigger-width: var(--radix-dropdown-menu-trigger-width);
+  --spacing-popover-trigger-width: var(--radix-popover-trigger-width);
+  --z-index-modal: 100;
+  --z-index-modal-content: 101;
+  --z-index-sheet: 110;
+  --z-index-sheet-content: 111;
+  --z-index-menu: 300;
+  --z-index-popover: 400;
+  --z-index-tooltip: 500;
+  --z-index-toast: 600;
+  --blur-overlay: var(--blur-overlay);
+  --breakpoint-sm: 37.5rem;
+  --breakpoint-md: 52.5rem;
+  --breakpoint-lg: 75rem;
+  --breakpoint-xl: 100rem;
+  --breakpoint-2xl: initial;
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
-
   --shadow-xs: var(--shadow-xs);
   --shadow-sm: var(--shadow-sm);
   --shadow-md: var(--shadow-md);
   --shadow-lg: var(--shadow-lg);
-
   --animate-fade-in: ui-fade-in var(--motion-normal) var(--motion-ease);
-
   @keyframes ui-fade-in {
     from {
       opacity: 0;
@@ -73,7 +148,9 @@
     }
   }
 }
-
+@utility rounded-inherit {
+  border-radius: inherit;
+}
 @layer components {
   @media (prefers-reduced-motion: no-preference) {
     .ui-dialog-overlay[data-state="open"] {
@@ -95,7 +172,6 @@
       animation: ui-sheet-out 120ms ease-in;
     }
   }
-
   @keyframes ui-overlay-in {
     from {
       opacity: 0;
@@ -158,7 +234,7 @@
   }
   .ai-streamdown :where(h1, h2, h3, h4, h5, h6) {
     margin: 1.3em 0 0.5em;
-    line-height: 1.28;
+    line-height: var(--line-height-prose-heading);
     font-weight: 650;
     letter-spacing: -0.015em;
     color: var(--foreground);
@@ -205,7 +281,7 @@
   }
   .ai-streamdown blockquote {
     margin: 0.9em 0;
-    padding: 2px 0 2px 14px;
+    padding: var(--space-0-5) 0 var(--space-0-5) var(--space-3-5);
     border-left: 2px solid var(--border-strong);
     color: var(--foreground-secondary);
   }
@@ -232,7 +308,7 @@
   .ai-streamdown :not(pre) > code {
     padding: 0.12em 0.36em;
     border: 1px solid var(--markdown-inline-border);
-    border-radius: 5px;
+    border-radius: var(--radius-xs);
     background: var(--markdown-inline-bg);
     color: var(--markdown-inline-text);
     font-family: var(--font-mono);
@@ -251,7 +327,7 @@
   }
   .ai-streamdown .katex {
     cursor: copy;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     transition: background-color 0.18s ease;
   }
   .ai-streamdown .katex:hover {
@@ -268,16 +344,17 @@
   }
   .ai-md-table {
     width: 100%;
+    min-width: var(--size-table-min-width);
     border-collapse: collapse;
     border-top: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
-    font-size: 13.5px;
-    line-height: 1.6;
+    font-size: var(--font-size-sm);
+    line-height: var(--leading-content);
     font-variant-numeric: tabular-nums;
   }
   .ai-md-table th,
   .ai-md-table td {
-    padding: 8px 24px 8px 0;
+    padding: var(--space-2) var(--space-6) var(--space-2) 0;
     text-align: left;
     vertical-align: top;
   }
@@ -286,10 +363,10 @@
     padding-right: 0;
   }
   .ai-md-table thead th {
-    padding-top: 6px;
-    padding-bottom: 7px;
+    padding-top: var(--space-1-5);
+    padding-bottom: var(--space-1-5);
     border-bottom: 1px solid var(--border);
-    font-size: 12.5px;
+    font-size: var(--font-size-xs);
     font-weight: 600;
     white-space: nowrap;
     color: var(--foreground-secondary);
@@ -323,8 +400,8 @@
       scrollbar-width: auto;
     }
     .chat-scroll::-webkit-scrollbar {
-      width: 8px;
-      height: 8px;
+      width: var(--space-2);
+      height: var(--space-2);
     }
     .chat-scroll::-webkit-scrollbar-thumb {
       border-radius: var(--radius-full);
@@ -348,14 +425,14 @@
     margin-block: 1em;
     overflow: hidden;
     border: 1px solid var(--streamdown-code-border);
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     padding: 0;
     background: var(--streamdown-code-bg);
     box-shadow: var(--streamdown-code-shadow);
   }
   .ai-streamdown [data-streamdown="code-block-header"] {
-    height: 36px;
-    padding: 0 12px;
+    height: var(--control-h-lg);
+    padding: 0 var(--space-3);
     border-bottom: 1px solid var(--streamdown-code-border);
     background: var(--streamdown-code-toolbar-bg);
     color: var(--streamdown-code-muted);
@@ -363,15 +440,15 @@
   .ai-streamdown [data-streamdown="code-block-header"] > span {
     margin-left: 0;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--font-size-2xs);
     font-weight: 600;
     letter-spacing: 0.04em;
   }
   .ai-streamdown [data-streamdown="code-block"] > .sticky {
     position: absolute;
     top: 0;
-    right: 8px;
-    height: 36px;
+    right: var(--space-2);
+    height: var(--control-h-lg);
     margin: 0;
   }
   .ai-streamdown [data-streamdown="code-block-actions"] {
@@ -385,7 +462,7 @@
     backdrop-filter: none;
   }
   .ai-streamdown [data-streamdown="code-block-actions"] button {
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     color: inherit;
     transition:
       color var(--motion-fast) var(--motion-ease),
@@ -398,17 +475,17 @@
   .ai-streamdown [data-streamdown="code-block-body"] {
     border: 0;
     border-radius: 0;
-    padding: 14px 16px 16px;
+    padding: var(--space-3-5) var(--space-4) var(--space-4);
     background: var(--streamdown-code-bg);
     color: var(--streamdown-code-text);
     font-family: var(--font-mono);
-    font-size: 13px;
-    line-height: 1.65;
+    font-size: var(--font-size-sm);
+    line-height: var(--line-height-code);
   }
   .ai-streamdown [data-streamdown="code-block-body"] pre,
   .ai-streamdown [data-streamdown="code-block-body"] code,
   .ai-streamdown [data-streamdown="code-block-body"] span {
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: var(--font-size-sm);
   }
 }

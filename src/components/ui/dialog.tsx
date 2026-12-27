@@ -15,7 +15,7 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "ui-dialog-overlay fixed inset-0 z-[100] bg-[var(--overlay)] backdrop-blur-[2px]",
+      "ui-dialog-overlay fixed inset-0 z-modal bg-overlay backdrop-blur-overlay",
       className,
     )}
     {...props}
@@ -23,43 +23,61 @@ const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+type DialogSize = "sm" | "md" | "lg" | "xl" | "settings" | "preview";
+
+const DIALOG_SIZE_CLASSES: Record<DialogSize, string> = {
+  sm: "w-dialog-sm",
+  md: "w-dialog-md",
+  lg: "w-dialog-lg",
+  xl: "w-dialog-xl",
+  settings: "h-dialog-settings-h max-h-dialog-settings-max-h w-dialog-settings",
+  preview: "w-dialog-preview max-h-lightbox",
+};
+
 interface DialogContentProps extends React.ComponentPropsWithoutRef<
   typeof DialogPrimitive.Content
 > {
   showCloseButton?: boolean;
   overlayClassName?: string;
+  size?: DialogSize;
 }
 
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, showCloseButton = false, overlayClassName, ...props }, ref) => (
-  <DialogPortal>
-    <DialogOverlay className={overlayClassName} />
-    <DialogPrimitive.Content
-      ref={ref}
-      className={cn(
-        "ui-dialog-content fixed left-1/2 top-1/2 z-[101] flex max-h-[min(88dvh,900px)] w-[min(540px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg focus:outline-none",
-        className,
-      )}
-      {...props}
-    >
-      {children}
-      {showCloseButton && (
-        <DialogClose asChild>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="absolute right-3 top-3 bg-popover/95 shadow-xs"
-            aria-label="关闭对话框"
-          >
-            <X />
-          </Button>
-        </DialogClose>
-      )}
-    </DialogPrimitive.Content>
-  </DialogPortal>
-));
+>(
+  (
+    { className, children, showCloseButton = false, overlayClassName, size = "md", ...props },
+    ref,
+  ) => (
+    <DialogPortal>
+      <DialogOverlay className={overlayClassName} />
+      <DialogPrimitive.Content
+        ref={ref}
+        className={cn(
+          "ui-dialog-content fixed left-1/2 top-1/2 z-modal-content flex max-h-dialog-max -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg focus:outline-none",
+          DIALOG_SIZE_CLASSES[size],
+          className,
+        )}
+        {...props}
+      >
+        {children}
+        {showCloseButton && (
+          <DialogClose asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="absolute right-3 top-3 bg-popover/95 shadow-xs"
+              aria-label="关闭对话框"
+            >
+              <X />
+            </Button>
+          </DialogClose>
+        )}
+      </DialogPrimitive.Content>
+    </DialogPortal>
+  ),
+);
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (

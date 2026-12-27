@@ -33,7 +33,6 @@ async fn silent_command_completes_instead_of_interactive_blocked() {
             None,
             Some(30),
             None,
-            None,
             false,
         )
         .await
@@ -73,7 +72,6 @@ async fn hard_timeout_reports_124_not_interactive() {
             None,
             Some(1),
             None,
-            None,
             false,
         )
         .await
@@ -107,7 +105,6 @@ async fn eof_without_exit_status_is_unknown_not_interactive() {
             "echo done".to_string(),
             None,
             Some(10),
-            None,
             None,
             false,
         )
@@ -144,7 +141,6 @@ async fn timeout_with_prompt_like_tail_reports_prompt_hint() {
             "passwd".to_string(),
             None,
             Some(1),
-            None,
             None,
             false,
         )

@@ -1,11 +1,13 @@
-import { memo, useMemo } from "react";
-import { AlertCircle, Info, Loader2, RefreshCw, RotateCcw } from "lucide-react";
+import { memo, useCallback, useMemo, useRef } from "react";
+import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
+import { AlertCircle, ChevronUp, Info, Loader2, RefreshCw, RotateCcw } from "lucide-react";
 import type { PythonCodeRunRecord } from "../../types";
 import { createKernelChatState, type KernelBlock, type UserBlock } from "../../kernel/chat-types";
-import { groupKernelRenderEntries } from "../../kernel/chat-load";
+import { groupKernelRenderEntries, type KernelRenderEntry } from "../../kernel/chat-load";
 import {
   RECOVERABLE_STREAM_CODES,
   continueKernelTurn,
+  loadEarlierKernelHistory,
   useKernelThreadStore,
 } from "../../kernel/thread-store";
 import { useAutoScroll } from "../../hooks/use-auto-scroll";
@@ -24,15 +26,15 @@ const KernelUserBubble = memo(function KernelUserBubble({ block }: { block: User
   const isSteer = block.originKind === "steer";
   return (
     <div className="flex items-start justify-end gap-3">
-      <div className="flex max-w-[72%] flex-col items-end gap-1">
+      <div className="flex max-w-3/4 flex-col items-end gap-1">
         {isSteer && (
-          <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+          <span className="rounded-xs bg-primary/10 px-1.5 py-0.5 text-2xs font-medium text-primary">
             运行时纠偏
           </span>
         )}
         <div
           className={cn(
-            "rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-[15px] leading-7 text-bubble-foreground select-text",
+            "max-w-full rounded-xl rounded-br-md bg-bubble px-4 py-2.5 text-md leading-7 text-bubble-foreground select-text",
             block.optimistic && "opacity-80",
           )}
         >
@@ -96,7 +98,44 @@ export function KernelMessageList({
     () => groupKernelRenderEntries(state.blocks, state.running),
     [state.blocks, state.running],
   );
-  const { containerRef } = useAutoScroll(threadId);
+  const { containerRef, adjustScrollPosition, stopFollowing } = useAutoScroll(threadId);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const attachScroll = useCallback(
+    (element: HTMLDivElement | null) => {
+      scrollRef.current = element;
+      containerRef(element);
+    },
+    [containerRef],
+  );
+  // 待回复卡片始终挂载，滚动查看历史时不能丢失已经输入的内容。
+  const { history, pending } = useMemo(() => {
+    const index = entries.findIndex(
+      (entry) =>
+        entry.kind === "block" &&
+        entry.block.type === "userInput" &&
+        entry.block.status === "pending",
+    );
+    return index < 0
+      ? { history: entries, pending: [] }
+      : { history: entries.slice(0, index), pending: entries.slice(index) };
+  }, [entries]);
+  // 从第一页起就保持同一虚拟列表。向前插入时按原消息 key 锚定阅读位置。
+  const virtual = state.hasPagedHistory || history.length > 40;
+  const getItemKey = useCallback(
+    (index: number) => `${threadId}:${history[index].key}`,
+    [history, threadId],
+  );
+  const rows = useVirtualizer({
+    count: history.length,
+    enabled: virtual,
+    getScrollElement: () => scrollRef.current,
+    getItemKey,
+    anchorTo: "end",
+    estimateSize: () => 104,
+    overscan: 6,
+    scrollToFn: (offset, options, instance) =>
+      adjustScrollPosition(() => elementScroll(offset, options, instance)),
+  });
 
   const renderNonGroupBlock = (block: KernelBlock) => {
     switch (block.type) {
@@ -118,7 +157,7 @@ export function KernelMessageList({
       case "compaction":
         return (
           <div key={block.id}>
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2.5 py-1 text-[11px] text-muted-foreground">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2.5 py-1 text-2xs text-muted-foreground">
               <RefreshCw
                 className={cn("h-3 w-3", block.status === "running" && "animate-spin")}
                 aria-hidden
@@ -151,7 +190,7 @@ export function KernelMessageList({
               ) : (
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
               )}
-              <span className="whitespace-pre-wrap break-words">{block.message}</span>
+              <span className="min-w-0 whitespace-pre-wrap break-words">{block.message}</span>
             </div>
           </div>
         );
@@ -160,7 +199,33 @@ export function KernelMessageList({
     }
   };
 
-  const isEmpty = entries.length === 0 && !state.error && !state.running;
+  const renderEntry = (entry: KernelRenderEntry) => {
+    if (entry.kind === "process") {
+      return (
+        <KernelProcessGroup
+          key={entry.key}
+          entry={entry}
+          threadId={threadId ?? ""}
+          renderExtra={renderNonGroupBlock}
+          pythonRunRecords={pythonRunRecords}
+          onRunPython={state.running ? undefined : onRunPython}
+        />
+      );
+    }
+    if (entry.kind === "conclusion") {
+      return (
+        <KernelDraftMessage
+          key={entry.key}
+          block={entry.block}
+          pythonRunRecords={pythonRunRecords}
+          onRunPython={state.running ? undefined : onRunPython}
+        />
+      );
+    }
+    return renderNonGroupBlock(entry.block);
+  };
+
+  const isEmpty = !state.nextPageToken && entries.length === 0 && !state.error && !state.running;
   if (isEmpty) {
     return (
       <EmptyChatState
@@ -180,53 +245,83 @@ export function KernelMessageList({
   return (
     <div className={cn("relative min-h-0 flex-1", className)}>
       <div
-        ref={containerRef}
-        className="chat-scroll h-full overflow-y-auto overflow-x-hidden"
+        ref={attachScroll}
+        className="chat-scroll h-full overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
         role="log"
         tabIndex={0}
         aria-label="会话消息"
         aria-live="polite"
-        aria-busy={state.running}
+        aria-busy={state.loadingHistory || (state.running && !pending.length)}
       >
-        <div className="mx-auto flex w-full max-w-[880px] flex-col gap-6 px-1 py-6">
-          {entries.map((entry) => {
-            if (entry.kind === "process") {
-              return (
-                <KernelProcessGroup
-                  key={entry.key}
-                  entry={entry}
-                  threadId={threadId ?? ""}
-                  renderExtra={renderNonGroupBlock}
-                  pythonRunRecords={pythonRunRecords}
-                  onRunPython={state.running ? undefined : onRunPython}
-                />
-              );
-            }
-            if (entry.kind === "conclusion") {
-              return (
-                <KernelDraftMessage
-                  key={entry.key}
-                  block={entry.block}
-                  pythonRunRecords={pythonRunRecords}
-                  onRunPython={state.running ? undefined : onRunPython}
-                />
-              );
-            }
-            return renderNonGroupBlock(entry.block);
-          })}
-
-          {state.running && !state.blocks.some((b) => b.type === "agent" && b.streaming) && (
-            <div
-              className="ml-10 flex items-center gap-2 text-xs text-muted-foreground"
-              role="status"
-            >
-              <Loader2
-                className="h-3.5 w-3.5 animate-spin text-primary motion-reduce:animate-none"
-                aria-hidden
-              />
-              <span>思考与执行中…</span>
+        <div className="mx-auto flex w-full max-w-chat-column flex-col gap-6 px-1 py-6">
+          {threadId && state.hasPagedHistory && (
+            <div className="flex min-h-control-sm flex-col items-center justify-center gap-1 text-xs text-muted-foreground">
+              {state.historyError && (
+                <span role="alert" className="max-w-full break-words text-center text-destructive">
+                  {state.historyError}
+                </span>
+              )}
+              {state.nextPageToken ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={state.loadingHistory}
+                  onClick={() => {
+                    stopFollowing();
+                    void loadEarlierKernelHistory(threadId);
+                  }}
+                >
+                  {state.loadingHistory ? (
+                    <Loader2 aria-hidden className="motion-safe:animate-spin" />
+                  ) : state.historyError ? (
+                    <RotateCcw aria-hidden />
+                  ) : (
+                    <ChevronUp aria-hidden />
+                  )}
+                  {state.loadingHistory
+                    ? "正在加载…"
+                    : state.historyError
+                      ? "重新加载"
+                      : "加载更早消息"}
+                </Button>
+              ) : (
+                <span>已到会话开头</span>
+              )}
             </div>
           )}
+          {virtual ? (
+            <div className="relative w-full" style={{ height: rows.getTotalSize() }}>
+              {rows.getVirtualItems().map((row) => (
+                <div
+                  key={row.key}
+                  data-index={row.index}
+                  ref={rows.measureElement}
+                  className="absolute start-0 top-0 w-full pb-6"
+                  style={{ transform: `translateY(${row.start}px)` }}
+                >
+                  {renderEntry(history[row.index])}
+                </div>
+              ))}
+            </div>
+          ) : (
+            history.map(renderEntry)
+          )}
+          {pending.map(renderEntry)}
+
+          {state.running &&
+            !pending.length &&
+            !state.blocks.some((b) => b.type === "agent" && b.streaming) && (
+              <div
+                className="ml-10 flex items-center gap-2 text-xs text-muted-foreground"
+                role="status"
+              >
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin text-primary motion-reduce:animate-none"
+                  aria-hidden
+                />
+                <span>思考与执行中…</span>
+              </div>
+            )}
 
           {state.error && threadId && (
             <div

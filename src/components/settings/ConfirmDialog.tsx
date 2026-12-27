@@ -33,7 +33,8 @@ export function ConfirmDialog({
     >
       <DialogContent
         role="alertdialog"
-        className="w-[min(440px,calc(100vw-2rem))] gap-0"
+        size="sm"
+        className="gap-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancelRef.current?.focus();
@@ -41,7 +42,7 @@ export function ConfirmDialog({
       >
         <div className="flex items-start gap-3 px-5 pb-4 pt-5">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
-            <TriangleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
+            <TriangleAlert className="size-icon-lg" strokeWidth={1.8} aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
             <DialogTitle>{title}</DialogTitle>

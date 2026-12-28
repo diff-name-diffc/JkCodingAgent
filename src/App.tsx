@@ -122,7 +122,7 @@ export default function App() {
   });
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+    <div className="flex h-full w-full flex-col overflow-hidden text-foreground">
       <WindowToolbar space={space} project={mounted.find((p) => p.id === activeId)} />
       <div className="flex min-h-0 flex-1">
         <AppRail space={space} onNavigate={dispatch} />

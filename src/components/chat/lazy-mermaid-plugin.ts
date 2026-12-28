@@ -27,7 +27,10 @@ export function createLazyMermaidPlugin(): DiagramPlugin {
             const getMermaid = mod.mermaid.getMermaid as (
               c?: Record<string, unknown>,
             ) => MermaidInstanceLike;
-            return getMermaid(config as Record<string, unknown> | undefined);
+            return getMermaid({
+              theme: "dark",
+              ...(config as Record<string, unknown> | undefined),
+            });
           });
         }
         return innerPromise;

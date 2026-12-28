@@ -244,7 +244,6 @@ async fn execute_update_inner(
                         .execute_stream(
                             context.session_root.clone(),
                             context.workspace_id.clone(),
-                            String::new(),
                             source.server_id().unwrap_or_default().to_string(),
                             session_id.clone(),
                             command,

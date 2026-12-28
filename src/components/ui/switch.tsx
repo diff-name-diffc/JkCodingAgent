@@ -34,7 +34,7 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
         <span
           className={cn(
             "block size-icon-md rounded-full shadow-xs motion-safe:transition-transform motion-reduce:transition-none",
-            checked ? "translate-x-switch-thumb bg-primary-foreground" : "bg-muted-foreground",
+            checked ? "translate-x-switch-thumb bg-primary-foreground" : "bg-foreground-secondary",
           )}
         />
       </span>

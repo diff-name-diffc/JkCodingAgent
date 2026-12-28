@@ -24,7 +24,6 @@ impl SshSessionManager {
                 workspace_path: normalize_project_key(&workspace_path),
                 session_id: workspace_id.clone(),
                 workspace_id,
-                session_title: String::new(),
                 server_id,
                 command,
                 exit_code: None,
@@ -45,11 +44,9 @@ impl SshSessionManager {
 }
 
 impl SshAuditRecord {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn from_execution(
         workspace_path: &Path,
         workspace_id: String,
-        session_title: String,
         server_id: String,
         session_id: String,
         command: String,
@@ -61,7 +58,6 @@ impl SshAuditRecord {
                 created_at: Utc::now().to_rfc3339(),
                 workspace_path: normalize_project_key(workspace_path),
                 workspace_id,
-                session_title,
                 server_id,
                 session_id,
                 command,
@@ -81,7 +77,6 @@ impl SshAuditRecord {
                 created_at: Utc::now().to_rfc3339(),
                 workspace_path: normalize_project_key(workspace_path),
                 workspace_id,
-                session_title,
                 server_id,
                 session_id,
                 command,

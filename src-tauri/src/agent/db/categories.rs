@@ -33,8 +33,6 @@ pub struct ChatCategoryAgentConfig {
     pub category_name: String,
     pub allowed_tools: Vec<String>,
     pub system_prompt: String,
-    #[serde(default)]
-    pub project_directories: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
 }

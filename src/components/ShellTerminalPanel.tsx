@@ -76,7 +76,7 @@ export function ShellTerminalPanel({
   return (
     <div
       className={cn(
-        "relative flex w-full shrink-0 flex-col overflow-hidden border-t border-border-subtle bg-card",
+        "relative flex w-full shrink-0 flex-col overflow-hidden border-t border-border-subtle bg-background",
         !visible && "hidden",
       )}
       style={{ height: renderedHeight }}
@@ -90,7 +90,7 @@ export function ShellTerminalPanel({
           className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border-subtle motion-safe:transition-colors group-hover:bg-primary group-focus-visible:bg-primary"
         />
       </div>
-      <div className="flex min-h-control-md shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-sidebar px-3">
+      <div className="flex min-h-control-md shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-sidebar backdrop-blur-glass px-3">
         <span className="text-xs font-medium text-foreground">终端</span>
         {ended && (
           <>

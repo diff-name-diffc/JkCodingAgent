@@ -120,7 +120,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 role={item.kind === "error" ? "alert" : "status"}
                 aria-atomic="true"
                 className={cn(
-                  "pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-popover p-3 text-popover-foreground shadow-md motion-safe:animate-fade-in",
+                  "pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-popover backdrop-blur-glass backdrop-saturate-150 p-3 text-popover-foreground shadow-md motion-safe:animate-fade-in",
                   meta.borderClass,
                 )}
               >

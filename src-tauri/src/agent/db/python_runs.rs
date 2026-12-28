@@ -18,8 +18,6 @@ pub struct PythonCodeRunRecord {
     pub status: String,
     pub stdout: String,
     pub stderr: String,
-    pub installed_packages_json: String,
-    pub tool_events_json: String,
     pub explanation_markdown: String,
     pub error_reason: Option<String>,
     pub created_at: String,
@@ -38,12 +36,10 @@ fn map_python_code_run_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<Pytho
         status: row.get(6)?,
         stdout: row.get(7)?,
         stderr: row.get(8)?,
-        installed_packages_json: row.get(9)?,
-        tool_events_json: row.get(10)?,
-        explanation_markdown: row.get(11)?,
-        error_reason: row.get(12)?,
-        created_at: row.get(13)?,
-        updated_at: row.get(14)?,
+        explanation_markdown: row.get(9)?,
+        error_reason: row.get(10)?,
+        created_at: row.get(11)?,
+        updated_at: row.get(12)?,
     })
 }
 
@@ -69,15 +65,13 @@ impl DispatcherDb {
         // 时自然排到最后，不影响其余行的正确顺序。
         let sql = if message_id.is_some() {
             "SELECT run_id, workspace_id, message_id, code_block_index, code_hash, code, status,
-                    stdout, stderr, installed_packages_json, tool_events_json, explanation_markdown,
-                    error_reason, created_at, updated_at
+                    stdout, stderr, explanation_markdown, error_reason, created_at, updated_at
              FROM python_code_runs
              WHERE workspace_id = ?1 AND message_id = ?2
              ORDER BY code_block_index ASC"
         } else {
             "SELECT run_id, workspace_id, message_id, code_block_index, code_hash, code, status,
-                    stdout, stderr, installed_packages_json, tool_events_json, explanation_markdown,
-                    error_reason, created_at, updated_at
+                    stdout, stderr, explanation_markdown, error_reason, created_at, updated_at
              FROM python_code_runs
              WHERE workspace_id = ?1
              ORDER BY julianday(updated_at) DESC, message_id ASC, code_block_index ASC"
@@ -134,16 +128,17 @@ impl DispatcherDb {
         only_existing_run: bool,
     ) -> Result<bool> {
         let conn = self.conn()?;
-        let changed = conn.execute(
-            "INSERT INTO python_code_runs (
+        let changed = conn
+            .execute(
+                "INSERT INTO python_code_runs (
                 run_id, workspace_id, message_id, code_block_index, code_hash, code, status,
                 stdout, stderr, installed_packages_json, tool_events_json, explanation_markdown,
                 error_reason, created_at, updated_at
              )
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '[]', '[]', ?10, ?11, ?12, ?13
              WHERE EXISTS (
                 SELECT 1 FROM kernel_threads t WHERE t.thread_id = ?2 AND length(?3) > 0
-             ) AND (?16 = 0 OR EXISTS (
+             ) AND (?14 = 0 OR EXISTS (
                 SELECT 1 FROM python_code_runs
                 WHERE workspace_id = ?2 AND message_id = ?3 AND code_block_index = ?4 AND run_id = ?1
              ))
@@ -154,31 +149,27 @@ impl DispatcherDb {
                 status = excluded.status,
                 stdout = excluded.stdout,
                 stderr = excluded.stderr,
-                installed_packages_json = excluded.installed_packages_json,
-                tool_events_json = excluded.tool_events_json,
                 explanation_markdown = excluded.explanation_markdown,
                 error_reason = excluded.error_reason,
                 updated_at = excluded.updated_at",
-            params![
-                &record.run_id,
-                &record.workspace_id,
-                &record.message_id,
-                i64::from(record.code_block_index),
-                &record.code_hash,
-                &record.code,
-                &record.status,
-                &record.stdout,
-                &record.stderr,
-                &record.installed_packages_json,
-                &record.tool_events_json,
-                &record.explanation_markdown,
-                &record.error_reason,
-                &record.created_at,
-                &record.updated_at,
-                only_existing_run,
-            ],
-        )
-        .context("upsert python code run")?;
+                params![
+                    &record.run_id,
+                    &record.workspace_id,
+                    &record.message_id,
+                    i64::from(record.code_block_index),
+                    &record.code_hash,
+                    &record.code,
+                    &record.status,
+                    &record.stdout,
+                    &record.stderr,
+                    &record.explanation_markdown,
+                    &record.error_reason,
+                    &record.created_at,
+                    &record.updated_at,
+                    only_existing_run,
+                ],
+            )
+            .context("upsert python code run")?;
         Ok(changed > 0)
     }
 
@@ -245,8 +236,6 @@ mod tests {
             status: "succeeded".to_string(),
             stdout: String::new(),
             stderr: String::new(),
-            installed_packages_json: "[]".to_string(),
-            tool_events_json: "[]".to_string(),
             explanation_markdown: String::new(),
             error_reason: None,
             created_at: updated_at.to_string(),

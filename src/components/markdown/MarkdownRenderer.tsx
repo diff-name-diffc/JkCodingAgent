@@ -6,8 +6,6 @@ const StreamdownMarkdownRenderer = lazy(() =>
   import("../chat/markdown-renderer").then((module) => ({ default: module.MarkdownRenderer })),
 );
 
-export type { MarkdownRendererProps };
-
 /** 首条正文出现后才加载 Streamdown，保留流式、代码运行及文档预览选项。 */
 export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRendererProps) {
   return (

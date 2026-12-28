@@ -24,20 +24,10 @@ fn bind_thread(
 }
 
 #[test]
-fn chat_python_inherits_category_directories_and_keeps_sessions_separate() {
+fn chat_python_keeps_sessions_separate_inside_session_workspace() {
     let dir = TempDirGuard::new("python-chat-workspace");
     let db = DispatcherDb::new(dir.path().join("test.sqlite3")).unwrap();
-    let project = dir.path().join("shared-project");
-    let artifacts = dir.path().join("shared-artifacts");
-    std::fs::create_dir(&project).unwrap();
-    std::fs::create_dir(&artifacts).unwrap();
-    let mut config = db.list_chat_category_agent_configs().unwrap().remove(0);
-    config.project_directories = vec![
-        project.display().to_string(),
-        artifacts.display().to_string(),
-    ];
-    db.save_chat_category_agent_configs(&[config.clone()])
-        .unwrap();
+    let config = db.list_chat_category_agent_configs().unwrap().remove(0);
     let first = bind_thread(&db, "first", "chat", &config.category_id, "");
     let second = bind_thread(&db, "second", "chat", &config.category_id, "");
     let root_dir = dir.path().join("app-data");
@@ -48,17 +38,6 @@ fn chat_python_inherits_category_directories_and_keeps_sessions_separate() {
         .unwrap()
         .unwrap();
     assert_ne!(first_workspace.session_root, second_workspace.session_root);
-    assert_eq!(
-        first_workspace.project_roots,
-        second_workspace.project_roots
-    );
-    assert_eq!(
-        first_workspace.project_roots,
-        vec![
-            project.canonicalize().unwrap(),
-            artifacts.canonicalize().unwrap()
-        ]
-    );
     assert!(first_workspace
         .session_root
         .ends_with(Path::new("plain-chat-browser").join(session_workspace_dir_name(&first))));
@@ -66,10 +45,6 @@ fn chat_python_inherits_category_directories_and_keeps_sessions_separate() {
     assert!(paths.run_dir.starts_with(&first_workspace.session_root));
     assert!(paths.temp_dir.as_ref().unwrap().is_dir());
     assert!(!root_dir.join("python-runner/runs").exists());
-
-    std::fs::remove_dir(&artifacts).unwrap();
-    let error = workspace::resolve_chat_workspace(&db, &root_dir, &first).unwrap_err();
-    assert!(format!("{error:#}").contains("共享工程目录不存在或无法访问"));
 }
 
 #[test]
@@ -85,23 +60,18 @@ fn project_python_keeps_the_original_directory_and_prompt_contract() {
 }
 
 #[tokio::test]
-async fn python_shared_directory_writer_waits_and_cancellation_releases_the_queue() {
+async fn python_session_directory_writer_waits_and_cancellation_releases_the_queue() {
     let dir = TempDirGuard::new("python-chat-resource-lease");
     let root = dir.path().canonicalize().unwrap();
-    let first = ChatWorkspace {
+    let shared = ChatWorkspace {
         session_root: root.join("session-one"),
-        project_roots: vec![root.join("project-one"), root.join("shared-artifacts")],
-    };
-    let second = ChatWorkspace {
-        session_root: root.join("session-two"),
-        project_roots: vec![root.join("project-two"), root.join("shared-artifacts")],
     };
     let (_first_tx, first_rx) = watch::channel(false);
-    let lease = workspace::acquire_chat_workspace(Some(&first), first_rx)
+    let lease = workspace::acquire_chat_workspace(Some(&shared), first_rx)
         .await
         .unwrap();
     let (cancel_tx, cancel_rx) = watch::channel(false);
-    let waiting = workspace::acquire_chat_workspace(Some(&second), cancel_rx);
+    let waiting = workspace::acquire_chat_workspace(Some(&shared), cancel_rx);
     tokio::pin!(waiting);
     assert!(timeout(Duration::from_millis(20), waiting.as_mut())
         .await
@@ -117,7 +87,7 @@ async fn python_shared_directory_writer_waits_and_cancellation_releases_the_queu
     let (_retry_tx, retry_rx) = watch::channel(false);
     let retry = timeout(
         Duration::from_secs(1),
-        workspace::acquire_chat_workspace(Some(&second), retry_rx),
+        workspace::acquire_chat_workspace(Some(&shared), retry_rx),
     )
     .await
     .unwrap()
@@ -139,8 +109,6 @@ async fn assert_cleanup_while_queued_does_not_recreate_run_files(delete_session:
         status: "running".to_string(),
         stdout: String::new(),
         stderr: String::new(),
-        installed_packages_json: "[]".to_string(),
-        tool_events_json: "[]".to_string(),
         explanation_markdown: String::new(),
         error_reason: None,
         created_at: Utc::now().to_rfc3339(),

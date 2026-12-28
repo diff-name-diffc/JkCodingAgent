@@ -19,7 +19,9 @@
         "minHeight": 680,
         "acceptFirstMouse": true,
         "titleBarStyle": "Overlay",
-        "hiddenTitle": true
+        "hiddenTitle": true,
+        "theme": "Dark",
+        "backgroundColor": "#0c0d0f"
       }
     ],
     "security": {

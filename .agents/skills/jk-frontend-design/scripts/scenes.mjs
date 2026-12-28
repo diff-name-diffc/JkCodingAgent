@@ -233,7 +233,6 @@ export function installHost(catalog) {
       categoryName: name,
       allowedTools: id === "category-0" ? ["mcp__docs__search", "mcp__retired__read"] : [],
       systemPrompt: "",
-      projectDirectories: [],
     })),
     chat_list_categories: categories,
     kernel_list_threads: { threads: conversations, nextPageToken: "", archived: null },
@@ -276,17 +275,18 @@ export function installHost(catalog) {
     },
   };
   let callback = 0;
+  const resolvedInputs = new Set();
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
     convertFileSrc(id, protocol) {
       if (id !== imageId || protocol !== "chat-image") throw new Error("图片引用与示例会话不匹配");
       const chart = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="120">
-        <rect width="360" height="120" fill="#fff"/>
-        <text x="14" y="24" font-size="13" fill="#24463a" font-family="sans-serif">GET /api/search · P95</text>
-        <text x="306" y="24" font-size="13" fill="#a53a21" font-family="sans-serif">30 s</text>
-        <path d="M14 38H346M14 68H346M14 98H346" stroke="#e2ebe5"/>
-        <path d="M14 95L66 89 98 96 130 89 165 95 210 90 245 88 270 45 309 44 346 38" fill="none" stroke="#18745a" stroke-width="3"/>
+        <rect width="360" height="120" fill="#15171c"/>
+        <text x="14" y="24" font-size="13" fill="#dce2ee" font-family="sans-serif">GET /api/search · P95</text>
+        <text x="306" y="24" font-size="13" fill="#f0b443" font-family="sans-serif">30 s</text>
+        <path d="M14 38H346M14 68H346M14 98H346" stroke="#2a2e38"/>
+        <path d="M14 95L66 89 98 96 130 89 165 95 210 90 245 88 270 45 309 44 346 38" fill="none" stroke="#4da3ff" stroke-width="3"/>
       </svg>`;
       return "data:image/svg+xml," + encodeURIComponent(chart);
     },
@@ -335,21 +335,27 @@ export function installHost(catalog) {
       if (command === "kernel_search_threads")
         return conversations.filter((row) => row.title.includes(args.query));
       if (command === "kernel_get_pending_user_input" && args.threadId === "diff")
-        return {
-          callId: "approval-1",
-          question: "允许在当前项目运行 pnpm test，验证这次修改吗？",
-          options: [
-            {
-              id: "yes",
-              label: "仅允许本次",
-              description: "本次执行后重新询问",
-              recommended: false,
-            },
-            { id: "no", label: "拒绝", description: "跳过本次执行", recommended: false },
-          ],
-          timeoutMs: 0,
-          kind: "approval",
-        };
+        return resolvedInputs.has("approval-1")
+          ? null
+          : {
+              callId: "approval-1",
+              question: "允许在当前项目运行 pnpm test，验证这次修改吗？",
+              options: [
+                {
+                  id: "yes",
+                  label: "仅允许本次",
+                  description: "本次执行后重新询问",
+                  recommended: false,
+                },
+                { id: "no", label: "拒绝", description: "跳过本次执行", recommended: false },
+              ],
+              timeoutMs: 0,
+              kind: "approval",
+            };
+      if (command === "kernel_resolve_user_input") {
+        resolvedInputs.add(args.callId);
+        return true;
+      }
       if (command === "kernel_get_thread" && args.threadId === "history")
         return {
           ...responses.kernel_get_thread,
@@ -469,6 +475,12 @@ export const scenes = {
     openNav: "展开侧边栏",
     click: '[data-sidebar-session-row][title="梳理这次提交的主要修改"]',
     ready: '[aria-label="需要审批确认"]',
+  },
+  autoApprove: {
+    label: "内核免审",
+    after: "approval",
+    click: 'main button[aria-label="免审"]',
+    ready: 'main button[aria-label="免审"][aria-pressed="true"]',
   },
   canvas: {
     label: "架构画板",
@@ -745,7 +757,7 @@ export async function showScene({
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   if (
     document.documentElement.classList.contains("dark") ||
-    getComputedStyle(document.documentElement).colorScheme !== "light" ||
+    getComputedStyle(document.documentElement).colorScheme !== "dark" ||
     document.querySelector('[aria-label*="切换为深色"],[aria-label*="切换为浅色"]')
   )
     throw new Error("固定外观随系统配色变化：" + preference);

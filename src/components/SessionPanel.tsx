@@ -38,7 +38,7 @@ export function SessionPanel({
 
   return (
     <aside
-      className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar"
+      className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar backdrop-blur-glass"
       aria-label={project ? "项目会话" : "会话侧边栏"}
     >
       <div className="shrink-0 space-y-3 px-3 pt-3">
@@ -95,7 +95,7 @@ export function SessionPanel({
           >
             <SelectTrigger
               aria-label="筛选聊天分类"
-              className="h-control-md w-auto min-w-0 gap-1.5 border-0 bg-transparent px-0 text-xs font-medium text-foreground-secondary [&>span]:truncate"
+              className="h-control-md w-auto min-w-0 gap-1.5 border-0 bg-transparent px-0 text-xs font-medium text-foreground-secondary shadow-none [&>span]:truncate"
             >
               <SelectValue />
             </SelectTrigger>

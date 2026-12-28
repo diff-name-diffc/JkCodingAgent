@@ -85,7 +85,7 @@ impl ToolDispatcher {
         self.tools
             .values()
             .map(|tool| &tool.spec)
-            .filter(|spec| self.surface.allows(spec.group, spec.name))
+            .filter(|spec| self.surface.allows(spec.name))
     }
 
     pub async fn dispatch(
@@ -102,7 +102,7 @@ impl ToolDispatcher {
         let start = Instant::now();
         let spec = &entry.spec;
         let result = async {
-            if !self.surface.allows(spec.group, spec.name) {
+            if !self.surface.allows(spec.name) {
                 return Err(ToolError::new(format!("当前回合未启用工具 {}", spec.name))
                     .with_code("tool_disabled"));
             }

@@ -47,7 +47,7 @@ fn binding(kind: &str, category_id: &str, cwd: &Path) -> KernelThreadBinding {
     }
 }
 
-fn set_tech_tools(db: &DispatcherDb, tools: Vec<String>, dirs: Vec<String>) {
+fn set_tech_tools(db: &DispatcherDb, tools: Vec<String>) {
     let mut configs = db.list_chat_category_agent_configs().unwrap();
     let tech_idx = configs
         .iter()
@@ -55,7 +55,6 @@ fn set_tech_tools(db: &DispatcherDb, tools: Vec<String>, dirs: Vec<String>) {
         .unwrap();
     let mut tech = configs.remove(tech_idx);
     tech.allowed_tools = tools;
-    tech.project_directories = dirs;
     db.save_chat_category_agent_configs(&[tech]).unwrap();
 }
 
@@ -107,14 +106,7 @@ fn prepare_thread_cwd_validates_project_and_uses_category_cwd() {
     assert_eq!(chat_kind, "chat");
     assert!(chat_cwd.starts_with(dir.path().canonicalize().unwrap()));
 
-    let shared = dir.path().join("shared-proj");
-    std::fs::create_dir(&shared).unwrap();
-    set_tech_tools(
-        &db,
-        vec!["browser_open_url".into()],
-        vec![shared.to_string_lossy().into()],
-    );
-    // 即使旧库中残留 project_directories，聊天会话也不再绑定共享工程目录，统一使用分类单目录。
+    set_tech_tools(&db, vec!["browser_open_url".into()]);
     let (bound_cwd, _, _) =
         prepare_thread_cwd(&db, dir.path(), "chat", Some("tech"), None).unwrap();
     assert_eq!(bound_cwd, chat_cwd);
@@ -123,11 +115,7 @@ fn prepare_thread_cwd_validates_project_and_uses_category_cwd() {
 #[test]
 fn retired_only_tool_list_falls_back_to_full_business_surface() {
     let (dir, db, reg, agent_cfg) = make_env("turn-retired-tools");
-    set_tech_tools(
-        &db,
-        vec!["local_zsh".into(), "call_sub_agent".into()],
-        Vec::new(),
-    );
+    set_tech_tools(&db, vec!["local_zsh".into(), "call_sub_agent".into()]);
     let b = binding("chat", "tech", dir.path());
     let prepared = build_turn_config(
         &db,
@@ -158,7 +146,6 @@ fn explicit_whitelist_and_sanitized_mcp_server_prefix_work_together() {
     set_tech_tools(
         &db,
         vec!["browser_open_url".into(), "mcp__my_server__read".into()],
-        Vec::new(),
     );
     let mut servers = BTreeMap::new();
     servers.insert(
@@ -268,7 +255,7 @@ fn explicit_off_is_distinct_from_default_and_preserves_external_tools() {
     assert!(
         matches!(&servers[0].transport, Some(crate::kernel::proto::v1::mcp_server::Transport::Http(t)) if t.headers["authorization"] == LOCAL_MCP.1)
     );
-    set_tech_tools(&db, vec!["ssh_memo_read".into()], Vec::new());
+    set_tech_tools(&db, vec!["ssh_memo_read".into()]);
     assert_eq!(db.chat_turn_config("tech").unwrap().0, ["ssh_memo_get"]);
 }
 

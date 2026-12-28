@@ -230,25 +230,17 @@ impl DispatcherDb {
         Ok(())
     }
 
-    /// Python 只读取本线程的共享目录，避免每次运行都解析所有分类和模型提示词。
-    pub(crate) fn chat_python_directories(&self, thread_id: &str) -> Result<Option<Vec<String>>> {
-        let (kind, category, raw): (String, String, Option<String>) = self.conn()?.query_row(
-            "SELECT t.kind, t.category_id, cfg.project_directories_json
-             FROM kernel_threads t LEFT JOIN chat_category_agent_configs cfg ON cfg.category_id=t.category_id
-             WHERE t.thread_id=?1",
-            [thread_id],
-            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
-        ).with_context(|| format!("读取 Python 执行所属会话失败：{thread_id}"))?;
-        if kind != "chat" {
-            return Ok(None);
-        }
-        if category.is_empty() {
-            return Ok(Some(Vec::new()));
-        }
-        let raw = raw.with_context(|| format!("聊天分类 {category} 的共享工程目录配置缺失"))?;
-        serde_json::from_str(&raw)
-            .map(Some)
-            .with_context(|| format!("聊天分类 {category} 的共享工程目录配置 JSON 损坏"))
+    /// 判断给定会话是否为普通聊天线程，供 Python 运行器决定是否在会话专属目录内隔离临时文件。
+    pub(crate) fn is_chat_thread(&self, thread_id: &str) -> Result<bool> {
+        let kind: String = self
+            .conn()?
+            .query_row(
+                "SELECT kind FROM kernel_threads WHERE thread_id = ?1",
+                [thread_id],
+                |row| row.get(0),
+            )
+            .with_context(|| format!("读取 Python 执行所属会话失败：{thread_id}"))?;
+        Ok(kind == "chat")
     }
 }
 

@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { useCopy } from "../../hooks/use-copy";
 import { Check, Copy } from "lucide-react";
-import type { PythonCodeRunRecord, PythonCodeRunTarget } from "../../types";
+import type { PythonRunnerBinding } from "../../types";
 import type { AgentBlock } from "../../kernel/chat-types";
 import { cn } from "../../lib/cn";
 import { ChatAvatar } from "../chat/chat-avatar";
@@ -11,8 +11,7 @@ import { Button } from "../ui/button";
 interface KernelDraftMessageProps {
   block: AgentBlock;
   showAvatar?: boolean;
-  pythonRunRecords?: Record<string, PythonCodeRunRecord>;
-  onRunPython?: (target: PythonCodeRunTarget) => void;
+  pythonRunner?: PythonRunnerBinding;
   className?: string;
 }
 
@@ -24,8 +23,7 @@ interface KernelDraftMessageProps {
 export const KernelDraftMessage = memo(function KernelDraftMessage({
   block,
   showAvatar = true,
-  pythonRunRecords,
-  onRunPython,
+  pythonRunner,
   className,
 }: KernelDraftMessageProps) {
   const { copied, copy } = useCopy(block.text);
@@ -47,8 +45,7 @@ export const KernelDraftMessage = memo(function KernelDraftMessage({
           content={block.text}
           streaming={block.streaming}
           messageId={block.itemId ?? block.id}
-          onRunPython={onRunPython}
-          pythonRunRecords={pythonRunRecords}
+          pythonRunner={pythonRunner}
         />
         <div className="mt-1 flex items-center gap-1">
           <Button

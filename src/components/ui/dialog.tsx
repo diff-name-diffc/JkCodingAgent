@@ -37,7 +37,7 @@ const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "ui-dialog-content fixed left-1/2 top-1/2 z-modal-content flex max-h-dialog-max -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg focus:outline-none",
+        "ui-dialog-content fixed left-1/2 top-1/2 z-modal-content flex max-h-dialog-max -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-popover backdrop-blur-glass backdrop-saturate-150 text-popover-foreground shadow-lg focus:outline-none",
         DIALOG_SIZE_CLASSES[size],
         className,
       )}
@@ -49,7 +49,7 @@ const DialogContent = React.forwardRef<
           <Button
             variant="ghost"
             size="icon-sm"
-            className="absolute right-3 top-3 bg-popover/95 shadow-xs"
+            className="absolute right-3 top-3 bg-muted/80 hover:bg-surface-hover"
             aria-label="关闭对话框"
           >
             <X />

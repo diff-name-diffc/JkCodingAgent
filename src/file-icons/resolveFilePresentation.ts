@@ -1,375 +1,317 @@
-import { getFileIconSpec } from "./iconRegistry";
-import type { FilePresentation, ResolveFilePresentationInput } from "./types";
+export interface ResolveFilePresentationInput {
+  name?: string;
+  path?: string;
+  extension?: string;
+  isDir?: boolean;
+}
+
+export interface FilePresentation {
+  name: string;
+  path: string | null;
+  normalizedName: string;
+  extension: string;
+  isDir: boolean;
+  iconName: string;
+  monacoLanguage: string;
+  isMarkdown: boolean;
+  isPreviewableImage: boolean;
+}
 
 const PREVIEWABLE_IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"]);
-const BINARY_LIKE_ICON_KEYS = new Set([
-  "image",
-  "svg",
-  "video",
-  "audio",
-  "archive",
-  "binary",
-  "wasm",
-  "font",
-  "pdf",
-  "database",
-]);
 
-const EXACT_FILE_ICON_RULES: Record<string, string> = {
-  dockerfile: "docker",
-  "docker-compose.yml": "docker",
-  "docker-compose.yaml": "docker",
-  makefile: "make",
-  gnumakefile: "make",
-  justfile: "make",
-  procfile: "config",
-  gemfile: "ruby",
-  rakefile: "ruby",
-  "cargo.toml": "rust",
-  "cargo.lock": "lock",
-  "go.mod": "go",
-  "go.sum": "lock",
-  "package.json": "package",
-  "package-lock.json": "lock",
-  "yarn.lock": "lock",
-  "pnpm-lock.yaml": "lock",
-  "pnpm-workspace.yaml": "package",
-  "bun.lock": "lock",
-  "bun.lockb": "lock",
-  "tsconfig.json": "config",
-  "tsconfig.base.json": "config",
-  "jsconfig.json": "config",
-  "vite.config.ts": "config",
-  "vite.config.js": "config",
-  "vite.config.mts": "config",
-  "vite.config.mjs": "config",
-  "vitest.config.ts": "config",
-  "vitest.config.js": "config",
-  "eslint.config.js": "config",
-  "eslint.config.mjs": "config",
-  "eslint.config.ts": "config",
-  "prettier.config.js": "config",
-  "prettier.config.mjs": "config",
-  "tailwind.config.js": "config",
-  "tailwind.config.ts": "config",
-  "postcss.config.js": "config",
-  "postcss.config.cjs": "config",
-  "next.config.js": "config",
-  "next.config.mjs": "config",
-  "nuxt.config.ts": "config",
-  "svelte.config.js": "config",
-  "astro.config.mjs": "config",
-  "readme.md": "markdown",
-  "readme.mdx": "markdown",
-  "changelog.md": "markdown",
-  license: "text",
-  notice: "text",
-  "requirements.txt": "python",
-  "pyproject.toml": "python",
-  "poetry.lock": "lock",
-  pipfile: "python",
-  "pipfile.lock": "lock",
-  ".env": "env",
-  ".env.local": "env",
-  ".env.example": "env",
-  ".gitignore": "git",
-  ".gitattributes": "git",
-  ".gitmodules": "git",
-  ".dockerignore": "docker",
-  ".editorconfig": "config",
-  ".npmrc": "config",
-  ".nvmrc": "config",
-  ".prettierrc": "config",
-  ".prettierignore": "config",
-  ".eslintrc": "config",
-  ".eslintignore": "config",
-  ".stylelintrc": "config",
-  ".tool-versions": "config",
-  ".bashrc": "shell",
-  ".bash_profile": "shell",
-  ".zshrc": "shell",
-  ".zprofile": "shell",
-  ".profile": "shell",
+const EXACT_FOLDER_ICONS: Record<string, string> = {
+  ".git": "git_folder",
+  ".github": "github",
 };
 
-const SUFFIX_ICON_RULES: Array<[string, string]> = [
-  [".stories.tsx", "storybook"],
-  [".stories.jsx", "storybook"],
-  [".stories.ts", "storybook"],
-  [".stories.js", "storybook"],
-  [".story.tsx", "storybook"],
-  [".story.jsx", "storybook"],
-  [".story.ts", "storybook"],
-  [".story.js", "storybook"],
-  [".test.tsx", "test"],
-  [".test.jsx", "test"],
-  [".test.ts", "test"],
-  [".test.js", "test"],
-  [".spec.tsx", "test"],
-  [".spec.jsx", "test"],
-  [".spec.ts", "test"],
-  [".spec.js", "test"],
-  [".module.scss", "sass"],
-  [".module.sass", "sass"],
-  [".module.css", "css"],
-  [".tar.gz", "archive"],
-  [".tar.bz2", "archive"],
-  [".tar.xz", "archive"],
-  [".d.ts", "typescript"],
-];
+const EXACT_FILE_ICONS: Record<string, string> = {
+  ".bash_profile": "shell",
+  ".bashrc": "shell",
+  ".dockerignore": "docker",
+  ".editorconfig": "editorconfig",
+  ".env": "settings",
+  ".eslintignore": "eslint",
+  ".eslintrc": "eslint",
+  ".gitattributes": "git",
+  ".gitignore": "git_ignore",
+  ".gitmodules": "git",
+  ".npmrc": "npm",
+  ".nvmrc": "config",
+  ".prettierignore": "config",
+  ".prettierrc": "config",
+  ".profile": "shell",
+  ".stylelintrc": "config",
+  ".tool-versions": "config",
+  ".yarnrc.yml": "yarn",
+  ".zprofile": "shell",
+  ".zshrc": "shell",
+  "bun.lock": "lock",
+  "bun.lockb": "lock",
+  "cargo.lock": "lock",
+  "cargo.toml": "rust",
+  "docker-compose.yaml": "docker",
+  "docker-compose.yml": "docker",
+  dockerfile: "docker",
+  "eslint.config.js": "eslint",
+  "eslint.config.mjs": "eslint",
+  "eslint.config.ts": "eslint",
+  gemfile: "ruby",
+  gnumakefile: "makefile",
+  "go.mod": "go",
+  "go.sum": "lock",
+  "gulpfile.js": "gulp",
+  "gulpfile.mjs": "gulp",
+  "gulpfile.ts": "gulp",
+  "jsconfig.json": "tsconfig",
+  justfile: "makefile",
+  license: "license",
+  "license.md": "license",
+  "license.txt": "license",
+  makefile: "makefile",
+  notice: "license",
+  "notice.md": "license",
+  "package-lock.json": "npm",
+  "package.json": "npm",
+  pipfile: "python",
+  "pipfile.lock": "lock",
+  "pnpm-lock.yaml": "npm",
+  "pnpm-workspace.yaml": "npm",
+  "poetry.lock": "lock",
+  procfile: "config",
+  "pyproject.toml": "python",
+  rakefile: "ruby",
+  "requirements.txt": "python",
+  "rollup.config.js": "rollup",
+  "rollup.config.mjs": "rollup",
+  "rollup.config.ts": "rollup",
+  "tsconfig.base.json": "tsconfig",
+  "tsconfig.json": "tsconfig",
+  "uv.lock": "lock",
+  "vite.config.cts": "vite",
+  "vite.config.js": "vite",
+  "vite.config.mjs": "vite",
+  "vite.config.mts": "vite",
+  "vite.config.ts": "vite",
+  "vitest.config.js": "vite",
+  "vitest.config.ts": "vite",
+  "webpack.config.js": "webpack",
+  "webpack.config.mjs": "webpack",
+  "webpack.config.ts": "webpack",
+  "yarn.lock": "yarn",
+};
 
-const PREFIX_ICON_RULES: Array<[string, string]> = [
+const PREFIX_FILE_ICONS: Array<[string, string]> = [
+  [".env.", "settings"],
   ["dockerfile.", "docker"],
-  [".env.", "env"],
-  [".git", "git"],
+  ["tsconfig.", "tsconfig"],
 ];
 
-const EXTENSION_ICON_RULES: Record<string, string> = {
-  ts: "typescript",
-  mts: "typescript",
-  cts: "typescript",
-  tsx: "tsx",
-  js: "javascript",
-  mjs: "javascript",
-  cjs: "javascript",
-  jsx: "jsx",
-  json: "json",
-  jsonc: "json",
-  json5: "json",
-  md: "markdown",
-  mdx: "markdown",
-  markdown: "markdown",
-  txt: "text",
-  rst: "text",
-  adoc: "text",
-  log: "log",
-  py: "python",
-  pyw: "python",
-  rs: "rust",
-  go: "go",
-  java: "java",
-  kt: "kotlin",
-  kts: "kotlin",
-  swift: "swift",
-  rb: "ruby",
-  php: "php",
-  cs: "csharp",
+const SUFFIX_FILE_ICONS: Array<[string, string]> = [
+  [".test.tsx", "checkbox-unchecked"],
+  [".test.jsx", "checkbox-unchecked"],
+  [".test.ts", "checkbox-unchecked"],
+  [".test.js", "checkbox-unchecked"],
+  [".test.mjs", "checkbox-unchecked"],
+  [".spec.tsx", "checkbox-unchecked"],
+  [".spec.jsx", "checkbox-unchecked"],
+  [".spec.ts", "checkbox-unchecked"],
+  [".spec.js", "checkbox-unchecked"],
+  [".d.ts", "typescript"],
+  [".tar.gz", "zip"],
+  [".tar.bz2", "zip"],
+  [".tar.xz", "zip"],
+];
+
+const EXTENSION_FILE_ICONS: Record<string, string> = {
+  "7z": "zip",
+  aac: "audio",
+  asc: "lock",
+  avif: "image",
+  bash: "shell",
+  bmp: "image",
+  bz2: "zip",
   c: "c",
-  h: "c",
-  cpp: "cpp",
-  cxx: "cpp",
   cc: "cpp",
-  hpp: "cpp",
-  hxx: "cpp",
-  lua: "lua",
-  r: "r",
-  sql: "sql",
+  cer: "lock",
+  cert: "lock",
+  cfg: "config",
+  cjs: "javascript",
+  command: "shell",
+  conf: "config",
+  cpp: "cpp",
+  crt: "lock",
+  cs: "c-sharp",
+  css: "css",
+  csv: "xls",
+  cts: "typescript",
+  cxx: "cpp",
+  db: "db",
+  db3: "db",
+  dockerfile: "docker",
+  eot: "font",
+  fish: "shell",
+  flac: "audio",
+  font: "font",
+  gif: "image",
+  go: "go",
   gql: "graphql",
   graphql: "graphql",
-  html: "html",
+  gz: "zip",
+  h: "c",
+  hpp: "cpp",
   htm: "html",
-  css: "css",
-  scss: "sass",
-  sass: "sass",
+  html: "html",
+  hxx: "cpp",
+  ico: "image",
+  ini: "config",
+  ipynb: "notebook",
+  jar: "zip",
+  java: "java",
+  jpeg: "image",
+  jpg: "image",
+  js: "javascript",
+  json: "json",
+  json5: "json",
+  jsonc: "json",
+  jsx: "react",
+  key: "lock",
+  kt: "kotlin",
+  kts: "kotlin",
   less: "sass",
-  vue: "vue",
+  lock: "lock",
+  lua: "lua",
+  m4a: "audio",
+  markdown: "markdown",
+  md: "markdown",
+  mdx: "markdown",
+  mjs: "javascript",
+  mk: "makefile",
+  mkv: "video",
+  mov: "video",
+  mp3: "audio",
+  mp4: "video",
+  mts: "typescript",
+  ogg: "audio",
+  otf: "font",
+  p12: "lock",
+  pdf: "pdf",
+  pem: "lock",
+  php: "php",
+  png: "image",
+  properties: "config",
+  pub: "lock",
+  py: "python",
+  pyi: "python",
+  pyw: "python",
+  r: "R",
+  rar: "zip",
+  rb: "ruby",
+  rmd: "R",
+  rs: "rust",
+  sass: "sass",
+  scss: "sass",
+  sh: "shell",
+  sql: "db",
+  sqlite: "db",
+  sqlite3: "db",
+  sqlitedb: "db",
   svelte: "svelte",
-  astro: "astro",
+  svg: "svg",
+  tar: "zip",
+  tgz: "zip",
+  toml: "settings",
+  ts: "typescript",
+  tsv: "xls",
+  tsx: "react",
+  ttf: "font",
+  vue: "vue",
+  war: "zip",
+  wasm: "wasm",
+  wav: "audio",
+  webm: "video",
+  webp: "image",
+  woff: "font",
+  woff2: "font",
+  xls: "xls",
+  xlsx: "xls",
   xml: "xml",
   xsd: "xml",
   xsl: "xml",
-  svg: "svg",
-  png: "image",
-  jpg: "image",
-  jpeg: "image",
-  gif: "image",
-  webp: "image",
-  bmp: "image",
-  avif: "image",
-  ico: "image",
-  mp4: "video",
-  webm: "video",
-  mov: "video",
-  mkv: "video",
-  mp3: "audio",
-  wav: "audio",
-  flac: "audio",
-  ogg: "audio",
-  m4a: "audio",
-  zip: "archive",
-  gz: "archive",
-  bz2: "archive",
-  xz: "archive",
-  rar: "archive",
-  "7z": "archive",
-  tar: "archive",
-  tgz: "archive",
-  jar: "archive",
-  war: "archive",
-  pdf: "pdf",
-  csv: "spreadsheet",
-  tsv: "spreadsheet",
-  xls: "spreadsheet",
-  xlsx: "spreadsheet",
-  exe: "binary",
-  dll: "binary",
-  so: "binary",
-  dylib: "binary",
-  bin: "binary",
-  dat: "binary",
-  class: "binary",
-  o: "binary",
-  a: "binary",
-  obj: "binary",
-  db: "database",
-  sqlite: "database",
-  sqlite3: "database",
-  db3: "database",
-  sqlitedb: "database",
-  wasm: "wasm",
-  proto: "protobuf",
-  toml: "toml",
-  yaml: "yaml",
-  yml: "yaml",
-  ini: "ini",
-  conf: "config",
-  cfg: "config",
-  properties: "config",
-  lock: "lock",
-  pem: "certificate",
-  crt: "certificate",
-  cert: "certificate",
-  cer: "certificate",
-  p12: "certificate",
-  key: "key",
-  pub: "key",
-  asc: "key",
-  sh: "shell",
-  bash: "shell",
+  xz: "zip",
+  yaml: "yml",
+  yml: "yml",
+  zip: "zip",
   zsh: "shell",
-  fish: "shell",
-  command: "shell",
-  dockerfile: "docker",
-  font: "font",
-  ttf: "font",
-  otf: "font",
-  woff: "font",
-  woff2: "font",
-  eot: "font",
-  ipynb: "notebook",
-};
-
-const EXACT_FOLDER_ICON_RULES: Record<string, string> = {
-  src: "folder-src",
-  components: "folder-components",
-  component: "folder-components",
-  pages: "folder-pages",
-  page: "folder-pages",
-  routes: "folder-pages",
-  route: "folder-pages",
-  app: "folder-pages",
-  hooks: "folder-hooks",
-  hook: "folder-hooks",
-  assets: "folder-assets",
-  asset: "folder-assets",
-  images: "folder-assets",
-  image: "folder-assets",
-  icons: "folder-assets",
-  public: "folder-public",
-  static: "folder-public",
-  styles: "folder-styles",
-  style: "folder-styles",
-  css: "folder-styles",
-  scss: "folder-styles",
-  scripts: "folder-scripts",
-  script: "folder-scripts",
-  bin: "folder-scripts",
-  docs: "folder-docs",
-  doc: "folder-docs",
-  test: "folder-tests",
-  tests: "folder-tests",
-  __tests__: "folder-tests",
-  spec: "folder-tests",
-  ".github": "folder-github",
-  ".git": "folder-git",
-  ".config": "folder-config",
-  config: "folder-config",
-  configs: "folder-config",
-  node_modules: "folder-node",
-  dist: "folder-dist",
-  build: "folder-build",
-  out: "folder-dist",
-  coverage: "folder-build",
 };
 
 const EXACT_LANGUAGE_RULES: Record<string, string> = {
-  dockerfile: "dockerfile",
-  makefile: "makefile",
-  ".gitignore": "shell",
   ".dockerignore": "shell",
   ".env": "shell",
-  ".env.local": "shell",
-  ".env.example": "shell",
+  ".gitignore": "shell",
   ".npmrc": "ini",
-  "readme.md": "markdown",
-  "readme.mdx": "markdown",
-  "changelog.md": "markdown",
+  dockerfile: "dockerfile",
+  gnumakefile: "makefile",
+  justfile: "makefile",
+  makefile: "makefile",
 };
 
 const EXTENSION_LANGUAGE_RULES: Record<string, string> = {
-  ts: "typescript",
-  mts: "typescript",
-  cts: "typescript",
-  tsx: "typescript",
-  js: "javascript",
-  mjs: "javascript",
-  cjs: "javascript",
-  jsx: "javascript",
-  json: "json",
-  jsonc: "json",
-  json5: "json",
-  md: "markdown",
-  mdx: "markdown",
-  markdown: "markdown",
-  py: "python",
-  rs: "rust",
-  go: "go",
-  java: "java",
-  c: "cpp",
-  h: "cpp",
-  cpp: "cpp",
-  cxx: "cpp",
-  cc: "cpp",
-  hpp: "cpp",
-  hxx: "cpp",
-  css: "css",
-  scss: "scss",
-  sass: "scss",
-  less: "css",
-  html: "html",
-  htm: "html",
-  xml: "xml",
-  yml: "yaml",
-  yaml: "yaml",
-  toml: "ini",
-  ini: "ini",
-  conf: "ini",
-  cfg: "ini",
-  sh: "shell",
   bash: "shell",
-  zsh: "shell",
+  c: "cpp",
+  cc: "cpp",
+  cfg: "ini",
+  cjs: "javascript",
+  conf: "ini",
+  cpp: "cpp",
+  cs: "csharp",
+  css: "css",
+  cts: "typescript",
+  cxx: "cpp",
   fish: "shell",
-  sql: "sql",
-  lua: "lua",
-  swift: "swift",
+  go: "go",
+  gql: "graphql",
+  graphql: "graphql",
+  h: "cpp",
+  hpp: "cpp",
+  htm: "html",
+  html: "html",
+  hxx: "cpp",
+  ini: "ini",
+  java: "java",
+  js: "javascript",
+  json: "json",
+  json5: "json",
+  jsonc: "json",
+  jsx: "javascript",
   kt: "kotlin",
   kts: "kotlin",
-  rb: "ruby",
+  less: "css",
+  lua: "lua",
+  markdown: "markdown",
+  md: "markdown",
+  mdx: "markdown",
+  mjs: "javascript",
+  mts: "typescript",
   php: "php",
-  r: "r",
   proto: "protobuf",
-  graphql: "graphql",
-  gql: "graphql",
+  py: "python",
+  pyi: "python",
+  pyw: "python",
+  r: "r",
+  rb: "ruby",
+  rs: "rust",
+  sass: "scss",
+  scss: "scss",
+  sh: "shell",
+  sql: "sql",
+  swift: "swift",
+  toml: "ini",
+  ts: "typescript",
+  tsx: "typescript",
+  xml: "xml",
+  yaml: "yaml",
+  yml: "yaml",
+  zsh: "shell",
 };
 
 function getDisplayName(input: ResolveFilePresentationInput): string {
@@ -378,85 +320,39 @@ function getDisplayName(input: ResolveFilePresentationInput): string {
   return normalized.split("/").pop() ?? normalized;
 }
 
-function getNormalizedName(name: string): string {
-  return name.trim().toLowerCase();
-}
-
 function getExtension(name: string, explicitExtension?: string): string {
-  if (explicitExtension) {
-    return explicitExtension.toLowerCase();
-  }
-
+  if (explicitExtension) return explicitExtension.toLowerCase();
   const lastDot = name.lastIndexOf(".");
-  if (lastDot <= 0 || lastDot === name.length - 1) {
-    return "";
-  }
-
+  if (lastDot <= 0 || lastDot === name.length - 1) return "";
   return name.slice(lastDot + 1).toLowerCase();
 }
 
-function resolveFolderIconKey(name: string): string {
-  return EXACT_FOLDER_ICON_RULES[name] ?? "folder";
-}
-
-function resolveFileIconKey(name: string, extension: string): string {
-  if (EXACT_FILE_ICON_RULES[name]) {
-    return EXACT_FILE_ICON_RULES[name];
+function resolveIconName(name: string, extension: string, isDir: boolean): string {
+  if (isDir) return EXACT_FOLDER_ICONS[name] ?? "folder";
+  if (EXACT_FILE_ICONS[name]) return EXACT_FILE_ICONS[name];
+  for (const [prefix, icon] of PREFIX_FILE_ICONS) {
+    if (name.startsWith(prefix)) return icon;
   }
-
-  for (const [prefix, iconKey] of PREFIX_ICON_RULES) {
-    if (name.startsWith(prefix)) {
-      return iconKey;
-    }
+  for (const [suffix, icon] of SUFFIX_FILE_ICONS) {
+    if (name.endsWith(suffix)) return icon;
   }
-
-  for (const [suffix, iconKey] of SUFFIX_ICON_RULES) {
-    if (name.endsWith(suffix)) {
-      return iconKey;
-    }
-  }
-
-  if (extension && EXTENSION_ICON_RULES[extension]) {
-    return EXTENSION_ICON_RULES[extension];
-  }
-
-  return "default";
+  if (name.startsWith(".git")) return "git";
+  return (extension && EXTENSION_FILE_ICONS[extension]) || "default";
 }
 
 function resolveMonacoLanguage(name: string, extension: string, isDir: boolean): string {
-  if (isDir) {
-    return "plaintext";
-  }
-
-  if (EXACT_LANGUAGE_RULES[name]) {
-    return EXACT_LANGUAGE_RULES[name];
-  }
-
-  if (name.startsWith("dockerfile.")) {
-    return "dockerfile";
-  }
-
-  if (name.startsWith(".env.")) {
-    return "shell";
-  }
-
+  if (isDir) return "plaintext";
+  if (EXACT_LANGUAGE_RULES[name]) return EXACT_LANGUAGE_RULES[name];
+  if (name.startsWith("dockerfile.")) return "dockerfile";
+  if (name.startsWith(".env.")) return "shell";
   return EXTENSION_LANGUAGE_RULES[extension] ?? "plaintext";
 }
 
 export function resolveFilePresentation(input: ResolveFilePresentationInput): FilePresentation {
   const name = getDisplayName(input);
-  const normalizedName = getNormalizedName(name);
+  const normalizedName = name.trim().toLowerCase();
   const isDir = Boolean(input.isDir);
   const extension = isDir ? "" : getExtension(normalizedName, input.extension);
-  const iconKey = isDir
-    ? resolveFolderIconKey(normalizedName)
-    : resolveFileIconKey(normalizedName, extension);
-  const icon = getFileIconSpec(iconKey);
-  const monacoLanguage = resolveMonacoLanguage(normalizedName, extension, isDir);
-  const isMarkdown =
-    !isDir && (extension === "md" || extension === "mdx" || extension === "markdown");
-  const isPreviewableImage = !isDir && PREVIEWABLE_IMAGE_EXTENSIONS.has(extension);
-  const isBinaryLike = !isDir && BINARY_LIKE_ICON_KEYS.has(iconKey);
 
   return {
     name,
@@ -464,12 +360,9 @@ export function resolveFilePresentation(input: ResolveFilePresentationInput): Fi
     normalizedName,
     extension,
     isDir,
-    iconKey,
-    category: icon.category,
-    accentColor: icon.accent,
-    monacoLanguage,
-    isMarkdown,
-    isPreviewableImage,
-    isBinaryLike,
+    iconName: resolveIconName(normalizedName, extension, isDir),
+    monacoLanguage: resolveMonacoLanguage(normalizedName, extension, isDir),
+    isMarkdown: !isDir && (extension === "md" || extension === "mdx" || extension === "markdown"),
+    isPreviewableImage: !isDir && PREVIEWABLE_IMAGE_EXTENSIONS.has(extension),
   };
 }

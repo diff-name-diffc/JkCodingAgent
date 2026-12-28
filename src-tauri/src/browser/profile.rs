@@ -6,7 +6,7 @@ use crate::shared::path::managed_path;
 
 use tauri::{AppHandle, Manager};
 
-use super::{read_global_browser_config, BrowserLaunchOptions, BrowserProfileImportResult};
+use super::{BrowserLaunchOptions, BrowserProfileImportResult};
 
 pub(super) fn workspace_for_session(
     db: &crate::agent::db::DispatcherDb,
@@ -95,19 +95,15 @@ pub(super) fn load_launch_options(
     app: &AppHandle,
     session_id: &str,
 ) -> Result<BrowserLaunchOptions, String> {
-    let (config, project_path) = {
+    let project_path = {
         let dispatcher = app.state::<crate::agent::DispatcherState>();
-        (
-            read_global_browser_config(dispatcher.db())?,
-            workspace_for_session(dispatcher.db(), session_id)?,
-        )
+        workspace_for_session(dispatcher.db(), session_id)?
     };
     let (user_data_dir, profile_directory) =
         resolve_browser_profile_dir(&project_path, session_id)?;
     Ok(BrowserLaunchOptions {
         user_data_dir,
         profile_directory,
-        config,
     })
 }
 

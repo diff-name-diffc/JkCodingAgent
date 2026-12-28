@@ -10,7 +10,7 @@ use super::process::{self, BrowserProcess};
 use super::session::{Operation, Session};
 use super::{
     import_chrome_profile_blocking, load_launch_options, BrowserManager,
-    BrowserProfileImportResult, BrowserStatus,
+    BrowserProfileImportResult, BrowserStatus, VIEWPORT_HEIGHT, VIEWPORT_WIDTH,
 };
 
 impl BrowserManager {
@@ -139,9 +139,6 @@ async fn ensure_started(
     })
     .await
     .map_err(|error| format!("读取浏览器启动配置失败：{error}"))??;
-    if !options.config.enabled {
-        return Err("浏览器已在全局浏览器设置中禁用".into());
-    }
     let events = session.event_sink(Arc::new(move |name, value| {
         let _ = app.emit(name, value);
     }));
@@ -151,10 +148,14 @@ async fn ensure_started(
         .request(
             "start",
             json!({
-                "sessionId": session_id, "userDataDir": options.user_data_dir, "headless": true,
-                "proxy": empty_to_null(&options.config.proxy), "locale": empty_to_null(&options.config.locale),
-                "timezone": empty_to_null(&options.config.timezone), "profileDirectory": options.profile_directory,
-                "viewport": { "width": options.config.viewport_width, "height": options.config.viewport_height }
+                "sessionId": session_id,
+                "userDataDir": options.user_data_dir,
+                "headless": true,
+                "proxy": Value::Null,
+                "locale": Value::Null,
+                "timezone": Value::Null,
+                "profileDirectory": options.profile_directory,
+                "viewport": { "width": VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT }
             }),
         )
         .await
@@ -169,12 +170,4 @@ async fn ensure_started(
     }
     session.preview.attach(&process);
     Ok(process)
-}
-
-fn empty_to_null(value: &str) -> Value {
-    if value.trim().is_empty() {
-        Value::Null
-    } else {
-        Value::String(value.trim().into())
-    }
 }

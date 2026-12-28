@@ -1,7 +1,6 @@
 import { cn } from "../lib/cn";
-import { resolveFilePresentation } from "./resolveFilePresentation";
+import { resolveFilePresentation, type FilePresentation } from "./resolveFilePresentation";
 import { getSetiIconSvgMarkup } from "./setiIconRegistry";
-import type { FilePresentation } from "./types";
 
 export function FileGlyph({
   presentation,
@@ -27,8 +26,6 @@ export function FileGlyph({
       isDir,
     });
 
-  const iconMarkup = getSetiIconSvgMarkup(resolved);
-
   return (
     <span
       className={cn("inline-flex size-icon-md shrink-0 items-center justify-center", className)}
@@ -36,7 +33,7 @@ export function FileGlyph({
       <span
         aria-hidden="true"
         className="block size-full"
-        dangerouslySetInnerHTML={{ __html: iconMarkup }}
+        dangerouslySetInnerHTML={{ __html: getSetiIconSvgMarkup(resolved.iconName) }}
       />
     </span>
   );

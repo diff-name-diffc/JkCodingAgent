@@ -44,7 +44,7 @@ const customMerge = extendTailwindMerge({
         "popover-trigger-width",
       ],
       leading: ["content"],
-      blur: ["overlay"],
+      blur: ["overlay", "glass"],
       radius: ["inherit"],
     },
     classGroups: {

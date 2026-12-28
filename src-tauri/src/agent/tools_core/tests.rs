@@ -87,32 +87,23 @@ fn catalog_groups_are_complete_and_exclude_kernel_builtin_tools() {
 }
 
 fn group_policy(group: ToolGroup) -> ToolSurfacePolicy {
-    ToolSurfacePolicy {
-        enabled_groups: [group].into_iter().collect(),
-        ..ToolSurfacePolicy::default()
-    }
+    ToolSurfacePolicy::from_tools(
+        business_tool_catalog()
+            .filter(|spec| spec.group == group)
+            .map(|spec| spec.name),
+    )
 }
 
 #[test]
-fn surface_policy_filters_groups_and_builds_submit_turn_mcp_filter() {
-    let policy = ToolSurfacePolicy {
-        enabled_groups: [ToolGroup::Ssh, ToolGroup::SshTerm].into_iter().collect(),
-        explicit_tools: ["browser_open_url".to_string()].into_iter().collect(),
-        disabled_tools: ["ssh_exec".to_string()].into_iter().collect(),
-    };
+fn surface_policy_filters_tools_and_builds_submit_turn_mcp_filter() {
+    let policy = ToolSurfacePolicy::from_tools(["ssh_list_servers", "browser_open_url"]);
 
     let dispatcher = ToolDispatcher::with_default_groups(policy.clone());
     let visible: Vec<&str> = dispatcher.visible_specs().map(|s| s.name).collect();
     let filter = policy.to_mcp_filter();
 
-    assert_eq!(visible.len(), 15);
-    assert!(!visible.contains(&"ssh_exec"));
-    assert!(visible.contains(&"ssh_list_servers"));
-    assert!(visible.contains(&"ssh_term_open"));
-    assert!(visible.contains(&"browser_open_url"));
-    assert!(!visible.contains(&"generate_image"));
-
-    assert_eq!(filter.enabled_tools.len(), visible.len());
+    assert_eq!(visible, vec!["browser_open_url", "ssh_list_servers"]);
+    assert_eq!(filter.enabled_tools.len(), 2);
     assert_eq!(filter.enabled_tools.len() + filter.disabled_tools.len(), 25);
     assert!(filter.disabled_tools.contains(&"ssh_exec".to_string()));
     assert!(filter

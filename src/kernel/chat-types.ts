@@ -11,7 +11,6 @@
 import type {
   KernelMediaAttachment,
   KernelThreadInput,
-  KernelTokenUsage,
   KernelUserInputOption,
 } from "../types/kernel";
 
@@ -163,12 +162,6 @@ export type KernelBlock =
   | CompactionBlock
   | TurnSummaryBlock;
 
-interface KernelRunUsage {
-  usage: KernelTokenUsage | null;
-  modelCalls: number | null;
-  modelRequestAttempts: number | null;
-}
-
 export interface KernelChatState {
   threadId: string;
   blocks: KernelBlock[];
@@ -186,10 +179,6 @@ export interface KernelChatState {
   /** 流异常中断的 gRPC 码名（可恢复时供「继续上轮」使用）。 */
   streamErrorCode: string | null;
   pendingSteers: KernelThreadInput[];
-  activeContextTokens: number | null;
-  totalTokens: number | null;
-  usageIncomplete: boolean;
-  lastRun: KernelRunUsage | null;
   /** 事件缓冲溢出（eventsDropped）：需要经 GetThreadPage 重新对账。 */
   needsReload: boolean;
   loaded: boolean;
@@ -214,10 +203,6 @@ export function createKernelChatState(threadId: string): KernelChatState {
     error: null,
     streamErrorCode: null,
     pendingSteers: [],
-    activeContextTokens: null,
-    totalTokens: null,
-    usageIncomplete: false,
-    lastRun: null,
     needsReload: false,
     loaded: false,
     nextPageToken: null,

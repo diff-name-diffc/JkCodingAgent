@@ -20,11 +20,11 @@ const SheetContent = React.forwardRef<
   }
 >(({ className, children, size = "sm", side = "right", ...props }, ref) => (
   <DialogPrimitive.Portal>
-    <DialogPrimitive.Overlay className="ui-dialog-overlay fixed inset-0 z-sheet bg-overlay" />
+    <DialogPrimitive.Overlay className="ui-dialog-overlay fixed inset-0 z-sheet bg-overlay backdrop-blur-overlay" />
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed inset-y-0 z-sheet-content flex flex-col border-border bg-card text-card-foreground shadow-lg focus:outline-none",
+        "fixed inset-y-0 z-sheet-content flex flex-col border-border bg-popover backdrop-blur-glass backdrop-saturate-150 text-popover-foreground shadow-lg focus:outline-none",
         side === "right"
           ? "ui-sheet-content right-0 border-l"
           : "left-0 border-r motion-safe:animate-fade-in",

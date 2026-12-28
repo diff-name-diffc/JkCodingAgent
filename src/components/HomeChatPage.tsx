@@ -77,7 +77,7 @@ export function HomeChatPage() {
   return (
     <div
       ref={container}
-      className="relative flex h-full w-full min-w-0 flex-1 overflow-hidden bg-background"
+      className="relative flex h-full w-full min-w-0 flex-1 overflow-hidden bg-background/82"
     >
       <ChatCommands
         controller={controller}

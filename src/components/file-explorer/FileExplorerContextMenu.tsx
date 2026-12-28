@@ -41,7 +41,7 @@ export function FileExplorerContextMenu({
       <Menu.Trigger asChild>{children}</Menu.Trigger>
       {open && (
         <Menu.Portal>
-          <Menu.Content className="chat-scroll z-popover max-h-dialog-max w-56 max-w-menu-viewport overflow-y-auto rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-md">
+          <Menu.Content className="chat-scroll z-popover max-h-dialog-max w-56 max-w-menu-viewport overflow-y-auto rounded-lg border border-border bg-popover backdrop-blur-glass backdrop-saturate-150 p-1.5 text-popover-foreground shadow-md">
             <Menu.Label
               className="block truncate px-2 py-2 font-mono text-xs text-muted-foreground"
               title={relativePath}

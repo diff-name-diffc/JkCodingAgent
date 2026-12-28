@@ -1,11 +1,14 @@
 import { useRef, useState, type Ref } from "react";
-import { Loader2, Paperclip, X } from "lucide-react";
+import { Loader2, Paperclip, Shield, ShieldCheck, X } from "lucide-react";
+import { useKernelAutoApprove } from "../../kernel/auto-approve";
 import {
   cancelKernelPendingInput,
+  setKernelAutoApprove,
   steerKernelTurn,
   submitKernelTurn,
   useKernelThreadStore,
 } from "../../kernel/thread-store";
+import { cn } from "../../lib/cn";
 import { editDraft, useDraft } from "../../stores/composer-store";
 import { MarkdownImage } from "../markdown/MarkdownImage";
 import { toast } from "../Toast";
@@ -29,7 +32,7 @@ function PendingInputs({ threadId }: { threadId: string }) {
     return (
       <div
         key={id ?? i}
-        className="mb-1 flex items-center gap-1 rounded-md bg-primary-subtle px-2 text-xs text-primary"
+        className="mb-1 flex items-center gap-1 rounded-md border border-primary-border bg-primary-subtle px-2 text-xs text-link"
       >
         <span className="min-w-0 grow truncate py-1" title={item.text}>
           等待纠偏 · {item.text}
@@ -56,6 +59,7 @@ function PendingInputs({ threadId }: { threadId: string }) {
 export function PromptInput({ threadId, inputRef, imagesOnly, model }: PromptInputProps) {
   const { text, images, uploading } = useDraft(threadId);
   const running = useKernelThreadStore((state) => !!state.threads[threadId]?.running);
+  const autoApprove = useKernelAutoApprove(threadId);
   const [steering, setSteering] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const canSubmit =
@@ -134,6 +138,25 @@ export function PromptInput({ threadId, inputRef, imagesOnly, model }: PromptInp
             onClick={() => picker.current?.click()}
           >
             {uploading ? <Loader2 className="motion-safe:animate-spin" /> : <Paperclip />}
+          </Button>
+          <Button
+            size="sm"
+            variant={autoApprove ? "outline" : "ghost"}
+            className={cn(
+              "gap-1 px-2",
+              autoApprove && "border-warning/50 bg-warning/10 text-warning hover:bg-warning/15",
+            )}
+            aria-label="免审"
+            aria-pressed={autoApprove}
+            title={
+              autoApprove
+                ? "免审已开启：高危命令审批将自动允许执行，点击关闭（仅当前应用运行期间有效）"
+                : "开启免审：自动允许高危命令审批，开启时立即放行当前待审批项（仅当前应用运行期间有效）"
+            }
+            onClick={() => setKernelAutoApprove(threadId, !autoApprove)}
+          >
+            {autoApprove ? <ShieldCheck aria-hidden /> : <Shield aria-hidden />}
+            <span>免审</span>
           </Button>
         </>
       }

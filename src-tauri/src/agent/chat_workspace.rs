@@ -1,4 +1,4 @@
-//! 普通聊天的目录快照：分类共享工程目录与会话独立临时目录。
+//! 普通聊天的会话专属临时与上传目录。
 
 use std::path::{Path, PathBuf};
 
@@ -30,7 +30,6 @@ pub(crate) fn ensure_workspace(app_root: &Path, dir: &Path) -> Result<PathBuf, S
 #[derive(Clone, Debug)]
 pub(crate) struct ChatWorkspace {
     pub session_root: PathBuf,
-    pub project_roots: Vec<PathBuf>,
 }
 
 impl ChatWorkspace {
@@ -40,17 +39,10 @@ impl ChatWorkspace {
             .join(session_workspace_dir_name(session_id))
     }
 
-    pub(crate) fn resolve(
-        root: &Path,
-        session_id: &str,
-        directories: &[String],
-    ) -> anyhow::Result<Self> {
-        let project_roots =
-            crate::agent::chat_directories::normalize_project_directories(directories)?;
+    pub(crate) fn resolve(root: &Path, session_id: &str) -> anyhow::Result<Self> {
         Ok(Self {
             session_root: managed_path(root, &Self::session_directory(root, session_id))
                 .map_err(anyhow::Error::msg)?,
-            project_roots,
         })
     }
 }

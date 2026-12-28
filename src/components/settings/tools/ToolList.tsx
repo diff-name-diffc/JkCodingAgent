@@ -76,7 +76,7 @@ export function ToolList({
           <span
             className={cn(
               "flex size-control-md shrink-0 items-center justify-center rounded-md",
-              count ? "bg-primary-soft text-primary" : "bg-muted text-muted-foreground",
+              count ? "bg-primary-soft text-link" : "bg-muted text-muted-foreground",
             )}
           >
             <Icon className="size-icon-md" aria-hidden />

@@ -61,7 +61,7 @@ export function ChatCategoryToolsTab() {
                 className={cn(
                   "max-w-full rounded-full text-xs",
                   selected &&
-                    "border-primary-border bg-primary-soft text-primary hover:bg-primary-soft",
+                    "border-primary-border bg-primary-soft text-link hover:bg-primary-soft",
                 )}
                 onClick={() => setActiveChatCategoryId(config.categoryId)}
               >

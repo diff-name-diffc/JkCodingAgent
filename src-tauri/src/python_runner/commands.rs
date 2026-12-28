@@ -67,8 +67,6 @@ pub async fn python_runner_start(
         status: "running".to_string(),
         stdout: String::new(),
         stderr: String::new(),
-        installed_packages_json: "[]".to_string(),
-        tool_events_json: "[]".to_string(),
         explanation_markdown: String::new(),
         error_reason: None,
         created_at: now.clone(),

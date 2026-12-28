@@ -25,11 +25,22 @@ impl Target {
     fn plan(&self, db: &DispatcherDb, root: &Path) -> anyhow::Result<(Vec<String>, Vec<PathBuf>)> {
         let mut dirs = Vec::new();
         let ids = match self {
-            Self::Thread(id) => db
-                .get_kernel_thread_binding(id)?
-                .into_iter()
-                .map(|binding| binding.thread_id)
-                .collect(),
+            Self::Thread(id) => match db.get_kernel_thread_binding(id)? {
+                Some(binding) => {
+                    if binding.kind == "architecture" && !binding.cwd.is_empty() {
+                        let arch_root = root
+                            .canonicalize()
+                            .context("解析应用目录失败")?
+                            .join("architecture-workspaces");
+                        let cwd = PathBuf::from(&binding.cwd);
+                        if cwd.parent() == Some(arch_root.as_path()) {
+                            dirs.push(cwd);
+                        }
+                    }
+                    vec![binding.thread_id]
+                }
+                None => Vec::new(),
+            },
             Self::Project(id) => {
                 let project = db.find_project(id)?.context("项目不存在或已删除")?;
                 // 只删除宿主管理的运行目录。配置文件和项目源码原地保留。

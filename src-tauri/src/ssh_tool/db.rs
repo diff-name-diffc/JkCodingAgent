@@ -284,7 +284,6 @@ mod tests {
             created_at: created_at.to_string(),
             workspace_path: "/tmp/ws".to_string(),
             workspace_id: "ws".to_string(),
-            session_title: "t".to_string(),
             server_id: server_id.to_string(),
             session_id: "s".to_string(),
             command: "ls".to_string(),

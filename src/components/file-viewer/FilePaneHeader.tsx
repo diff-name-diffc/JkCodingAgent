@@ -34,7 +34,7 @@ export function FilePaneHeader({
   const savePill = saveStatus === "idle" ? null : statusLabels[saveStatus];
 
   return (
-    <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-card px-3 py-1.5 text-xs">
+    <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3 py-1.5 text-xs">
       <div className="flex min-w-0 items-center gap-1.5" title={filePath}>
         {relativeDir ? (
           <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">
@@ -50,7 +50,7 @@ export function FilePaneHeader({
           onClick={copy}
           aria-label={copied ? "已复制文件路径" : "复制完整路径"}
           title={copied ? "已复制" : "复制完整路径"}
-          className="size-6"
+          className="size-control-xs"
         >
           {copied ? (
             <Check className="text-success" aria-hidden="true" />
@@ -70,7 +70,7 @@ export function FilePaneHeader({
             size="sm"
             aria-pressed={previewMode}
             onClick={onTogglePreview}
-            className="h-7 px-2 text-xs"
+            className="px-2"
           >
             {previewMode ? <PencilLine aria-hidden="true" /> : <Eye aria-hidden="true" />}
             {previewMode ? "编辑" : "预览"}

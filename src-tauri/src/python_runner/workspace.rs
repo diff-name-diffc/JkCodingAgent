@@ -1,18 +1,18 @@
-//! 普通聊天 Python 执行继承当前分类目录；项目会话保留原有运行方式。
+//! 普通聊天 Python 执行落在会话专属目录内；项目会话保留原有运行方式。
 
 use super::*;
 use crate::shared::resources::{acquire_directories, DirectoryLease};
 
-/// 同步数据库与目录访问；调用方必须放入 spawn_blocking。
+/// 同步数据库与目录解析；调用方必须放入 spawn_blocking。
 pub(super) fn resolve_chat_workspace(
     db: &DispatcherDb,
     root_dir: &Path,
     session_id: &str,
 ) -> Result<Option<ChatWorkspace>> {
-    let Some(directories) = db.chat_python_directories(session_id)? else {
+    if !db.is_chat_thread(session_id)? {
         return Ok(None);
-    };
-    ChatWorkspace::resolve(root_dir, session_id, &directories)
+    }
+    ChatWorkspace::resolve(root_dir, session_id)
         .map(Some)
         .context("解析聊天 Python 执行目录失败")
 }
@@ -37,13 +37,10 @@ pub(super) async fn acquire_chat_workspace(
     let Some(workspace) = workspace else {
         return Ok(None);
     };
-    let paths = std::iter::once(&workspace.session_root)
-        .chain(&workspace.project_roots)
-        .cloned()
-        .collect();
+    let paths = vec![workspace.session_root.clone()];
     tokio::select! {
         biased;
-        _ = stop_rx.wait_for(|stop|*stop) => anyhow::bail!("Python 执行已取消，尚未取得目录写入权限"),
-        lease = acquire_directories(paths,Duration::from_secs(60))=>lease.map(Some).map_err(anyhow::Error::msg)
+        _ = stop_rx.wait_for(|stop| *stop) => anyhow::bail!("Python 执行已取消，尚未取得目录写入权限"),
+        lease = acquire_directories(paths, Duration::from_secs(60)) => lease.map(Some).map_err(anyhow::Error::msg)
     }
 }

@@ -103,7 +103,6 @@ export interface SshAuditRecord {
   createdAt: string;
   workspacePath: string;
   workspaceId: string;
-  sessionTitle: string;
   serverId: string;
   sessionId: string;
   command: string;

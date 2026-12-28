@@ -63,7 +63,7 @@ describe("直播与历史回放的一致性", () => {
     ]);
   });
 
-  it("子智能体与主回合的用量缺失标记保留在流状态及历史回放中", () => {
+  it("子智能体的用量缺失标记保留在流状态及历史回放中", () => {
     const subagent = {
       subagentId: "s",
       taskId: "task",
@@ -79,13 +79,10 @@ describe("直播与历史回放的一致性", () => {
     };
     let state = beginKernelStream(createKernelChatState("th"));
     state = emit(state, "subagentCompleted", subagent);
-    state = emit(state, "tokenCount", { totalTokens: 55, usageIncomplete: true });
     state = emit(state, "turnFinished", { usage: { totalTokens: 55, usageIncomplete: true } });
     expect(state).toMatchObject({
+      running: false,
       blocks: [{ totalTokens: 33, usageIncomplete: true }],
-      totalTokens: 55,
-      usageIncomplete: true,
-      lastRun: { usage: { usageIncomplete: true } },
     });
     const replay = loadKernelTurnItems(state, [
       { id: "s", turnId: "turn", timestamp: null, subagent },

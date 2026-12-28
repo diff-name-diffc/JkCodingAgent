@@ -30,6 +30,7 @@ import {
   markKernelStreamEnded,
 } from "./chat-reducer";
 import { mergeLatestHistory, reconcilePendingUserInput } from "./chat-load";
+import { pickApprovalAllowOptionId, useAutoApproveStore } from "./auto-approve";
 
 /** 可通过 `ContinueTurn` 断点续跑的 gRPC 错误码。 */
 export const RECOVERABLE_STREAM_CODES = new Set([
@@ -65,6 +66,9 @@ export const useKernelThreadStore = create<KernelThreadStore>((set, get) => ({
   removeThread: (threadId) => {
     streams.delete(threadId);
     discardDraft(threadId);
+    useAutoApproveStore.getState().clear(threadId);
+    for (const key of autoApproveRejected)
+      if (key.startsWith(`${threadId}:`)) autoApproveRejected.delete(key);
     queries.removeThread(threadId);
     set((state) => {
       const threads = { ...state.threads };
@@ -87,6 +91,39 @@ interface ThreadStream {
 }
 
 const streams = new Map<string, ThreadStream>();
+const autoApproveInFlight = new Set<string>();
+const autoApproveRejected = new Set<string>();
+
+function autoApprovePendingApprovals(threadId: string): void {
+  if (!useAutoApproveStore.getState().enabled[threadId]) return;
+  const blocks = useKernelThreadStore.getState().getThreadState(threadId).blocks;
+  for (const block of blocks) {
+    if (block.type !== "userInput" || block.status !== "pending" || block.kind !== "approval")
+      continue;
+    const key = `${threadId}:${block.callId}`;
+    if (autoApproveInFlight.has(key) || autoApproveRejected.has(key)) continue;
+    autoApproveInFlight.add(key);
+    void resolveKernelUserInput({
+      threadId,
+      callId: block.callId,
+      optionId: pickApprovalAllowOptionId(block.options),
+    })
+      .then((accepted) => {
+        if (!accepted) autoApproveRejected.add(key);
+      })
+      .catch(() => {
+        autoApproveRejected.add(key);
+      })
+      .finally(() => {
+        autoApproveInFlight.delete(key);
+      });
+  }
+}
+
+export function setKernelAutoApprove(threadId: string, enabled: boolean): void {
+  useAutoApproveStore.getState().setEnabled(threadId, enabled);
+  if (enabled) autoApprovePendingApprovals(threadId);
+}
 
 function startStream(threadId: string): ThreadStream {
   queries.invalidateContext(threadId);
@@ -119,6 +156,7 @@ async function refreshPending(stream: ThreadStream): Promise<void> {
     if (!isCurrent(stream) || stream.closed || stream.inputRevision !== revision) return;
     const store = useKernelThreadStore.getState();
     store.updateThread(threadId, (prev) => reconcilePendingUserInput(prev, pending));
+    autoApprovePendingApprovals(threadId);
   } catch (err) {
     if (!stream.closed && stream.inputRevision === revision)
       showSyncError(stream, "同步待回答请求失败", err);
@@ -151,6 +189,7 @@ async function refreshThreadSnapshot(stream: ThreadStream): Promise<boolean> {
     if (wasActive && !stream.closed) state = { ...state, running: true };
     return reconcilePendingUserInput(state, request);
   });
+  if (!stream.closed) autoApprovePendingApprovals(threadId);
   if (detail.status === "rejected") showSyncError(stream, "加载会话历史失败", detail.reason);
   if (pending.status === "rejected") showSyncError(stream, "同步待回答请求失败", pending.reason);
   if (inputs.status === "rejected") showSyncError(stream, "同步纠偏状态失败", inputs.reason);
@@ -174,6 +213,7 @@ async function runStream(
       const ev = packet.payload;
       if (ev.threadId !== threadId || ev.sequence <= current.lastSequence) return;
       store.updateThread(threadId, (prev) => applyKernelThreadEvent(prev, ev));
+      if (ev.kind === "userInputRequested") autoApprovePendingApprovals(threadId);
       if (
         ev.kind === "userInputRequested" ||
         ev.kind === "userInputResolved" ||

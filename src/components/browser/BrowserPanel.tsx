@@ -1,5 +1,4 @@
 import { useRef } from "react";
-import { BrowserAddressBar } from "./BrowserAddressBar";
 import { BrowserLogPane } from "./BrowserLogPane";
 import { BrowserPanelHeader } from "./BrowserPanelHeader";
 import { BrowserStage } from "./BrowserStage";
@@ -51,6 +50,7 @@ export function BrowserPanel({
       className="flex h-full w-full min-h-0 flex-col overflow-hidden bg-background"
     >
       <BrowserPanelHeader
+        url={status?.url ?? ""}
         statusText={statusText}
         connected={connected}
         busy={busy}
@@ -58,6 +58,8 @@ export function BrowserPanel({
         hasSession={Boolean(sessionId)}
         canOpenCurrentUrl={canOpenCurrentUrl}
         onGoBack={commands.goBack}
+        onReload={commands.reloadPage}
+        onNavigate={commands.navigateTo}
         onStart={commands.startBrowser}
         onStop={commands.stopBrowser}
         onImportProfile={commands.importChromeProfile}
@@ -65,14 +67,6 @@ export function BrowserPanel({
         expanded={expanded}
         onToggleExpanded={onToggleExpanded}
         onClose={onClose}
-      />
-      <BrowserAddressBar
-        url={status?.url ?? ""}
-        connected={connected}
-        busy={busy || stopping}
-        hasSession={Boolean(sessionId)}
-        onReload={commands.reloadPage}
-        onNavigate={commands.navigateTo}
       />
       <BrowserStage
         canvasRef={canvasRef}

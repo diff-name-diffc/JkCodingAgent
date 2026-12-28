@@ -28,7 +28,6 @@ const initialCategory: ChatCategoryAgentConfig = {
   categoryName: "工程",
   allowedTools: [],
   systemPrompt: "原提示词",
-  projectDirectories: [],
   createdAt: "2026-10-16T00:00:00Z",
   updatedAt: "2026-10-16T00:00:00Z",
 };
@@ -83,7 +82,7 @@ async function loadStore(
   return mocks.read!;
 }
 
-describe("分类工程目录自动保存", () => {
+describe("分类配置自动保存", () => {
   it("读取失败不允许写入空设置，原地重试恢复完整配置", async () => {
     mocks.invoke.mockRejectedValueOnce(new Error("无法读库")).mockResolvedValueOnce([]);
     const { useAhaSettings: connectStore } = await import("./use-aha-settings");
@@ -104,36 +103,34 @@ describe("分类工程目录自动保存", () => {
       loading: false,
     });
   });
-  it("回填服务端 canonical 路径，异步目录选择继续基于最新目录追加", async () => {
+
+  it("回填服务端归一化后的工具白名单，后续基于旧快照引用的更新继续在最新列表上追加", async () => {
     const read = await loadStore(async (configs) =>
       configs.map((config) => ({
         ...config,
-        projectDirectories: config.projectDirectories.map((path) =>
-          path.replace("/linked/", "/real/"),
-        ),
+        allowedTools: [...new Set(config.allowedTools)].sort(),
       })),
     );
     const originalStore = read();
     originalStore.updateChatCategoryConfigs((configs) =>
-      configs.map((config) => ({ ...config, projectDirectories: ["/linked/project-a"] })),
+      configs.map((config) => ({
+        ...config,
+        allowedTools: ["ssh_exec", "ssh_exec"],
+      })),
     );
     await originalStore.flush();
-    expect(read().chatCategoryConfigs[0].projectDirectories).toEqual(["/real/project-a"]);
+    expect(read().chatCategoryConfigs[0].allowedTools).toEqual(["ssh_exec"]);
 
-    // 模拟选择器打开期间完成自动保存，再使用打开前捕获的 action 添加另一目录。
     originalStore.updateChatCategoryConfigs((configs) =>
       configs.map((config) => ({
         ...config,
-        projectDirectories: [...config.projectDirectories, "/real/project-b"],
+        allowedTools: [...config.allowedTools, "browser_open_url"],
       })),
     );
-    expect(read().chatCategoryConfigs[0].projectDirectories).toEqual([
-      "/real/project-a",
-      "/real/project-b",
-    ]);
+    expect(read().chatCategoryConfigs[0].allowedTools).toEqual(["ssh_exec", "browser_open_url"]);
   });
 
-  it("保存期间的新目录和提示词不被旧响应覆盖，补存后再回填 canonical 路径", async () => {
+  it("保存期间的新工具和提示词不被旧响应覆盖，补存后再回填服务端归一化结果", async () => {
     const first = deferred<ChatCategoryAgentConfig[]>();
     const second = deferred<ChatCategoryAgentConfig[]>();
     const requests: ChatCategoryAgentConfig[][] = [];
@@ -142,7 +139,7 @@ describe("分类工程目录自动保存", () => {
       return requests.length === 1 ? first.promise : second.promise;
     });
     read().updateChatCategoryConfigs((configs) =>
-      configs.map((config) => ({ ...config, projectDirectories: ["/linked/project-a"] })),
+      configs.map((config) => ({ ...config, allowedTools: ["ssh_exec", "ssh_exec"] })),
     );
     const saving = read().flush();
     const done = vi.fn();
@@ -152,28 +149,26 @@ describe("分类工程目录自动保存", () => {
       configs.map((config) => ({
         ...config,
         systemPrompt: "新提示词",
-        projectDirectories: [...config.projectDirectories, "/real/project-b"],
+        allowedTools: [...config.allowedTools, "browser_open_url"],
       })),
     );
-    first.resolve([{ ...requests[0][0], projectDirectories: ["/real/project-a"] }]);
+    first.resolve([{ ...requests[0][0], allowedTools: ["ssh_exec"] }]);
     await vi.advanceTimersByTimeAsync(0);
     expect(done).not.toHaveBeenCalled();
     expect(requests).toHaveLength(2);
     expect(requests[1][0]).toMatchObject({
       systemPrompt: "新提示词",
-      projectDirectories: ["/linked/project-a", "/real/project-b"],
+      allowedTools: ["ssh_exec", "ssh_exec", "browser_open_url"],
     });
     expect(read().chatCategoryConfigs[0]).toEqual(requests[1][0]);
 
-    second.resolve([
-      { ...requests[1][0], projectDirectories: ["/real/project-a", "/real/project-b"] },
-    ]);
+    second.resolve([{ ...requests[1][0], allowedTools: ["browser_open_url", "ssh_exec"] }]);
     expect(await saving).toBe(true);
     await vi.advanceTimersByTimeAsync(500);
     expect(requests).toHaveLength(2);
     expect(read().chatCategoryConfigs[0]).toMatchObject({
       systemPrompt: "新提示词",
-      projectDirectories: ["/real/project-a", "/real/project-b"],
+      allowedTools: ["browser_open_url", "ssh_exec"],
     });
     expect(mocks.toastError).not.toHaveBeenCalled();
   });

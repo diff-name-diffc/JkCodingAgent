@@ -25,6 +25,13 @@ import { useCanvasDocument } from "./use-canvas-document";
 import { useArchitectureChat } from "./chat/useArchitectureChat";
 import { ArchitectureChatPanel } from "./chat/ArchitectureChatPanel";
 
+const EXCALIDRAW_UI_OPTIONS = {
+  canvasActions: {
+    toggleTheme: false,
+    changeViewBackgroundColor: false,
+  },
+} as const;
+
 const ArchitectureCanvas = memo(function ArchitectureCanvas({
   apiRef,
   getScene,
@@ -55,6 +62,7 @@ const ArchitectureCanvas = memo(function ArchitectureCanvas({
       excalidrawAPI={onApi}
       theme="light"
       langCode="zh-CN"
+      UIOptions={EXCALIDRAW_UI_OPTIONS}
       onChange={onChange}
     />
   );

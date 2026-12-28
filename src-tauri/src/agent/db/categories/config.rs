@@ -4,7 +4,6 @@ use anyhow::{Context, Result};
 use rusqlite::{params, Connection, TransactionBehavior};
 
 use super::ChatCategoryAgentConfig;
-use crate::agent::chat_directories::normalize_project_directories;
 use crate::agent::db::schema::{backfill_chat_category_agent_configs_tx, current_category_prompt};
 use crate::agent::db::util::now;
 use crate::agent::db::DispatcherDb;
@@ -13,11 +12,14 @@ use crate::agent::tools_core::surface::{normalize_tool_names, BUSINESS_TOOLS_OFF
 impl DispatcherDb {
     /// 回合与业务调用只读取目标分类。权限损坏必须报错，不能按「空列表 = 全量」处理。
     pub(crate) fn chat_turn_config(&self, category_id: &str) -> Result<(Vec<String>, String)> {
-        let (raw, prompt): (String, String) = self.conn()?.query_row(
-            "SELECT allowed_tools_json, system_prompt FROM chat_category_agent_configs WHERE category_id = ?1",
-            [category_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        ).with_context(|| format!("无法读取聊天分类 {category_id} 的工具配置"))?;
+        let (raw, prompt): (String, String) = self
+            .conn()?
+            .query_row(
+                "SELECT allowed_tools_json, system_prompt FROM chat_category_agent_configs WHERE category_id = ?1",
+                [category_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .with_context(|| format!("无法读取聊天分类 {category_id} 的工具配置"))?;
         let mut tools: Vec<String> = serde_json::from_str(&raw).with_context(|| {
             format!("聊天分类 {category_id} 的工具配置已损坏，请在设置中重新选择")
         })?;
@@ -26,7 +28,6 @@ impl DispatcherDb {
     }
 
     pub fn list_chat_category_agent_configs(&self) -> Result<Vec<ChatCategoryAgentConfig>> {
-        // 常规路径：无锁只读，不再为读取开 Immediate 写事务。
         let conn = self.conn()?;
         let configs = read_chat_category_agent_configs(&conn)?;
         let category_count: i64 = conn
@@ -40,7 +41,6 @@ impl DispatcherDb {
         }
         drop(configs);
         drop(conn);
-        // 仅当配置行缺失（旧库升级 / 手工删除）时才走一次写路径按需补行并自愈坏行。
         let mut conn = self.conn()?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -56,43 +56,25 @@ impl DispatcherDb {
         &self,
         configs: &[ChatCategoryAgentConfig],
     ) -> Result<Vec<ChatCategoryAgentConfig>> {
-        // 路径检查涉及文件系统 I/O，先校验完整批次，再取得数据库写事务。
-        let project_directories_json = configs
-            .iter()
-            .map(|config| {
-                let directories = normalize_project_directories(&config.project_directories)
-                    .with_context(|| {
-                        format!("聊天分类 {} 的共享工程目录无效", config.category_id)
-                    })?;
-                let paths = directories
-                    .iter()
-                    .map(|path| path.to_str().context("共享工程目录路径必须是 UTF-8"))
-                    .collect::<Result<Vec<_>>>()?;
-                serde_json::to_string(&paths).context("serialize category project directories")
-            })
-            .collect::<Result<Vec<_>>>()?;
         let mut conn = self.conn()?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .context("begin save chat category agent configs")?;
         backfill_chat_category_agent_configs_tx(&tx)?;
-        // 保存前先自愈存量坏行，避免单行损坏 JSON 让整个保存/读取链路永久失败。
         repair_corrupt_chat_category_agent_configs_tx(&tx)?;
         let ts = now();
-        for (config, directories_json) in configs.iter().zip(project_directories_json) {
+        for config in configs {
             let allowed_tools_json = serde_json::to_string(&config.allowed_tools)
                 .with_context(|| format!("serialize tools for category {}", config.category_id))?;
             let changed = tx
                 .execute(
                     "UPDATE chat_category_agent_configs
-                     SET allowed_tools_json = ?1, system_prompt = ?2, updated_at = ?3,
-                         project_directories_json = ?4
-                     WHERE category_id = ?5",
+                     SET allowed_tools_json = ?1, system_prompt = ?2, updated_at = ?3
+                     WHERE category_id = ?4",
                     params![
                         allowed_tools_json,
                         config.system_prompt,
                         ts,
-                        directories_json,
                         config.category_id,
                     ],
                 )
@@ -101,7 +83,6 @@ impl DispatcherDb {
                 anyhow::bail!("聊天分类不存在或缺少配置：{}", config.category_id);
             }
         }
-        // 新目录字段损坏必须使整次保存失败；在提交前读取，避免“已提交却报错”。
         let saved = read_chat_category_agent_configs(&tx)?;
         tx.commit()
             .context("commit save chat category agent configs")?;
@@ -112,7 +93,7 @@ impl DispatcherDb {
 fn read_chat_category_agent_configs(conn: &Connection) -> Result<Vec<ChatCategoryAgentConfig>> {
     let mut stmt = conn
         .prepare(
-            "SELECT c.id, c.name, cfg.allowed_tools_json, cfg.system_prompt, cfg.created_at, cfg.updated_at, cfg.project_directories_json
+            "SELECT c.id, c.name, cfg.allowed_tools_json, cfg.system_prompt, cfg.created_at, cfg.updated_at
              FROM chat_categories c
              INNER JOIN chat_category_agent_configs cfg ON cfg.category_id = c.id
              ORDER BY c.sort_order ASC, c.created_at ASC",
@@ -124,9 +105,6 @@ fn read_chat_category_agent_configs(conn: &Connection) -> Result<Vec<ChatCategor
 }
 
 /// 写路径自愈：损坏的列表按显式禁用修复，避免补行或保存其他分类时恢复权限。
-///
-/// 与 `backfill_chat_category_agent_configs_tx`（只补缺失行）互补：
-/// backfill 修不了已存在的坏行，这里按字段判断并只覆盖损坏的字段。
 fn repair_corrupt_chat_category_agent_configs_tx(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     let mut stmt = tx
         .prepare("SELECT category_id, allowed_tools_json FROM chat_category_agent_configs")
@@ -166,7 +144,6 @@ fn parse_category_json_list(category_id: &str, field: &str, raw: &str) -> Vec<St
     match serde_json::from_str::<Vec<String>>(raw) {
         Ok(value) => value,
         Err(error) => {
-            // 单行坏数据不得拖垮全局：展示与写路径修复后的状态保持一致。
             eprintln!(
                 "警告：聊天分类 {category_id} 的 {field} 解析失败（{error}），本次禁用业务工具"
             );
@@ -183,24 +160,11 @@ fn map_chat_category_agent_config(
     let mut allowed_tools =
         parse_category_json_list(&category_id, "allowed_tools_json", &allowed_tools_json);
     normalize_tool_names(&mut allowed_tools);
-    let project_directories_json: String = row.get(6)?;
-    let project_directories = serde_json::from_str::<Vec<String>>(&project_directories_json)
-        .map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(
-                6,
-                rusqlite::types::Type::Text,
-                Box::new(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("聊天分类 {category_id} 的共享工程目录配置 JSON 损坏：{error}"),
-                )),
-            )
-        })?;
     let system_prompt = current_category_prompt(&category_id, row.get(3)?);
     Ok(ChatCategoryAgentConfig {
         category_id,
         category_name: row.get(1)?,
         allowed_tools,
-        project_directories,
         system_prompt,
         created_at: row.get(4)?,
         updated_at: row.get(5)?,

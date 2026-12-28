@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { ChevronRight, Layers } from "lucide-react";
-import type { PythonCodeRunRecord, PythonCodeRunTarget } from "../../types";
+import type { PythonRunnerBinding } from "../../types";
 import type { KernelBlock } from "../../kernel/chat-types";
 import { groupKernelProcessItems, type KernelRenderEntry } from "../../kernel/step-projection";
 import { KernelDraftMessage } from "./KernelDraftMessage";
@@ -10,8 +10,7 @@ interface Props {
   entry: Extract<KernelRenderEntry, { kind: "process" }>;
   threadId: string;
   renderExtra: (block: KernelBlock) => ReactNode;
-  pythonRunRecords?: Record<string, PythonCodeRunRecord>;
-  onRunPython?: (target: PythonCodeRunTarget) => void;
+  pythonRunner?: PythonRunnerBinding;
 }
 
 /** 结论出现时收起过程。关闭的历史回合只渲染摘要，避免提前挂载长输出与附件。 */
@@ -19,8 +18,7 @@ export const KernelProcessGroup = memo(function KernelProcessGroup({
   entry,
   threadId,
   renderExtra,
-  pythonRunRecords,
-  onRunPython,
+  pythonRunner,
 }: Props) {
   const [open, setOpen] = useState(entry.defaultOpen);
   useEffect(() => setOpen(entry.defaultOpen), [entry.defaultOpen]);
@@ -65,8 +63,7 @@ export const KernelProcessGroup = memo(function KernelProcessGroup({
                         key={draft.id}
                         block={draft}
                         showAvatar={false}
-                        pythonRunRecords={pythonRunRecords}
-                        onRunPython={onRunPython}
+                        pythonRunner={pythonRunner}
                       />
                     ))}
                     {item.step.extras.map(renderExtra)}

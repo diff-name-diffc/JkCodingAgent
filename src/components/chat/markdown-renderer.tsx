@@ -1,5 +1,5 @@
 import { createContext, memo, useContext, useMemo, useState, type ComponentProps } from "react";
-import { Play } from "lucide-react";
+import { Play, RotateCcw } from "lucide-react";
 import {
   CodeBlock,
   CodeBlockCopyButton,
@@ -12,7 +12,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import "streamdown/styles.css";
 import "katex/dist/katex.min.css";
-import type { PythonCodeRunRecord } from "../../types";
+import type { PythonCodeRunRecord, PythonRunnerBinding } from "../../types";
 import { cn } from "../../lib/cn";
 import { stableHash } from "../../lib/stable-hash";
 
@@ -38,13 +38,7 @@ export interface MarkdownRendererProps {
   content: string;
   streaming?: boolean;
   messageId?: string;
-  onRunPython?: (target: {
-    messageId: string;
-    codeBlockIndex: number;
-    code: string;
-    codeHash: string;
-  }) => void;
-  pythonRunRecords?: Record<string, PythonCodeRunRecord>;
+  pythonRunner?: PythonRunnerBinding;
   className?: string;
   /** document 提供文件预览更宽松的段落与标题尺度。 */
   variant?: "chat" | "document";
@@ -95,8 +89,7 @@ const EMPTY_CODE_INDEX: Map<string, number> = new Map();
 interface PythonRunContextValue {
   messageId?: string;
   streaming: boolean;
-  onRunPython?: MarkdownRendererProps["onRunPython"];
-  pythonRunRecords?: Record<string, PythonCodeRunRecord>;
+  pythonRunner?: PythonRunnerBinding;
   codeIndexByHash: Map<string, number>;
 }
 
@@ -114,11 +107,11 @@ function InlineRunOutput({ record }: { record: PythonCodeRunRecord }) {
     if (isRunning) {
       return (
         <div
-          className="my-2 flex items-center gap-2 rounded-lg border border-border-subtle bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground"
+          className="my-2 flex items-center gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs text-muted-foreground"
           role="status"
         >
           <span
-            className="size-3 motion-safe:animate-spin rounded-full border-2 border-border border-t-primary motion-reduce:animate-none"
+            className="size-icon-xs motion-safe:animate-spin rounded-full border-2 border-border border-t-primary motion-reduce:animate-none"
             aria-hidden="true"
           />
           <span>运行中…</span>
@@ -129,7 +122,7 @@ function InlineRunOutput({ record }: { record: PythonCodeRunRecord }) {
   }
 
   return (
-    <div className="my-2 overflow-hidden rounded-lg border border-border-subtle bg-muted/40 text-xs leading-5">
+    <div className="my-2 overflow-hidden rounded-lg border border-border-subtle bg-surface text-xs leading-5">
       {stdout && (
         <pre className="m-0 overflow-x-auto px-3 py-2 whitespace-pre-wrap break-words">
           <code className="font-mono text-foreground">{stdout}</code>
@@ -137,10 +130,10 @@ function InlineRunOutput({ record }: { record: PythonCodeRunRecord }) {
       )}
       {stderr && (
         <pre
-          className={
-            "m-0 overflow-x-auto px-3 py-2 whitespace-pre-wrap break-words" +
-            (stdout ? " border-t border-destructive/20" : "")
-          }
+          className={cn(
+            "m-0 overflow-x-auto px-3 py-2 whitespace-pre-wrap break-words",
+            stdout && "border-t border-destructive/20",
+          )}
         >
           <code className="font-mono text-destructive">{stderr}</code>
         </pre>
@@ -160,39 +153,47 @@ function notifyCodeCopyError(error: Error): void {
 
 /** Python 代码块：Streamdown CodeBlock 外加运行入口、状态徽标与内联运行输出。 */
 function PythonCodeRenderer({ code, isIncomplete, language }: CustomRendererProps) {
-  const { messageId, streaming, onRunPython, pythonRunRecords, codeIndexByHash } =
-    useContext(PythonRunContext);
+  const { messageId, streaming, pythonRunner, codeIndexByHash } = useContext(PythonRunContext);
   const codeHash = stableHash(code);
   const codeBlockIndex = codeIndexByHash.get(codeHash) ?? 0;
-  const record = messageId ? (pythonRunRecords?.[`${messageId}:${codeHash}`] ?? null) : null;
-  const canRunPython = !streaming && !isIncomplete && Boolean(messageId) && Boolean(onRunPython);
-  const showRunButton = canRunPython && !record;
+  const record = messageId ? (pythonRunner?.records[`${messageId}:${codeHash}`] ?? null) : null;
+  const canRun = !streaming && !isIncomplete && Boolean(messageId) && Boolean(pythonRunner?.onRun);
   const isRunning = record?.status === "running";
 
   return (
     <>
       <CodeBlock code={code} language={language} isIncomplete={isIncomplete}>
-        {record && <StatusPill domain="python" status={record.status} />}
-        {showRunButton && (
+        {record &&
+          (pythonRunner?.onInspect && messageId ? (
+            <button
+              type="button"
+              className="inline-flex h-control-xs cursor-pointer items-center rounded-full pointer-coarse:min-h-control-touch pointer-coarse:min-w-control-touch pointer-coarse:justify-center focus-visible:outline-2 focus-visible:outline-ring"
+              aria-label="查看 Python 运行详情"
+              title="查看 Python 运行详情"
+              onClick={() =>
+                pythonRunner.onInspect?.({ messageId, codeBlockIndex, code, codeHash })
+              }
+            >
+              <StatusPill domain="python" status={record.status} />
+            </button>
+          ) : (
+            <StatusPill domain="python" status={record.status} />
+          ))}
+        {canRun && !isRunning && (
           <button
             type="button"
-            className="inline-flex h-control-xs items-center gap-1 rounded-xs px-2 text-2xs font-medium focus-visible:outline-2 focus-visible:outline-ring"
-            onClick={() => onRunPython?.({ messageId: messageId!, codeBlockIndex, code, codeHash })}
-            title="运行 Python 代码"
+            className="inline-flex h-control-xs cursor-pointer items-center gap-1 rounded-xs px-2 text-2xs font-medium text-foreground-secondary hover:bg-surface-hover hover:text-foreground pointer-coarse:min-h-control-touch pointer-coarse:min-w-control-touch pointer-coarse:justify-center focus-visible:outline-2 focus-visible:outline-ring"
+            onClick={() =>
+              pythonRunner?.onRun?.({ messageId: messageId!, codeBlockIndex, code, codeHash })
+            }
+            title={record ? "重新运行 Python 代码" : "运行 Python 代码"}
           >
-            <Play className="size-icon-sm" />
-            运行
-          </button>
-        )}
-        {isRunning && (
-          <button
-            type="button"
-            className="inline-flex h-control-xs items-center gap-1 rounded-xs px-2 text-2xs font-medium opacity-70"
-            disabled
-            title="正在执行…"
-          >
-            <Play className="size-icon-sm" />
-            运行中…
+            {record ? (
+              <RotateCcw className="size-icon-xs" aria-hidden="true" />
+            ) : (
+              <Play className="size-icon-xs" aria-hidden="true" />
+            )}
+            {record ? "重跑" : "运行"}
           </button>
         )}
         {/* streamdown 把 CodeBlockCopyButtonProps 声明为与 <button> 原生 props 的
@@ -250,8 +251,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   content,
   streaming = false,
   messageId,
-  onRunPython,
-  pythonRunRecords,
+  pythonRunner,
   className,
   variant = "chat",
 }: MarkdownRendererProps) {
@@ -271,8 +271,8 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
     [normalizedContent, deferred],
   );
   const pythonRunContext = useMemo<PythonRunContextValue>(
-    () => ({ messageId, streaming, onRunPython, pythonRunRecords, codeIndexByHash }),
-    [messageId, streaming, onRunPython, pythonRunRecords, codeIndexByHash],
+    () => ({ messageId, streaming, pythonRunner, codeIndexByHash }),
+    [messageId, streaming, pythonRunner, codeIndexByHash],
   );
   const { containerProps: katexCopyProps, menuElement: katexCopyMenu } = useKatexCopy();
 

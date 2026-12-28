@@ -1,4 +1,3 @@
-pub(crate) mod chat_directories;
 pub(crate) mod chat_workspace;
 pub mod commands;
 pub(crate) mod config;

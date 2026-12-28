@@ -45,8 +45,10 @@ const SessionRow = memo(function SessionRow({
   return (
     <div
       className={cn(
-        "flex min-h-14 min-w-0 items-center gap-1 rounded-lg pe-1 ps-3",
-        active ? "bg-primary-soft" : "hover:bg-surface-hover focus-within:bg-muted",
+        "flex min-h-14 min-w-0 items-center gap-1 rounded-lg border pe-1 ps-3",
+        active
+          ? "border-border-subtle bg-surface-hover shadow-xs"
+          : "border-transparent hover:bg-surface-hover/70 focus-within:bg-muted",
       )}
     >
       <button
@@ -60,7 +62,7 @@ const SessionRow = memo(function SessionRow({
         <span
           className={cn(
             "w-full truncate text-sm font-medium",
-            active ? "text-primary-hover" : "text-foreground",
+            active ? "font-semibold text-foreground" : "text-foreground-secondary",
           )}
         >
           {start < 0 ? (
@@ -68,7 +70,7 @@ const SessionRow = memo(function SessionRow({
           ) : (
             <>
               {title.slice(0, start)}
-              <mark className="bg-primary-soft font-semibold text-primary">
+              <mark className="rounded-xs bg-primary-soft px-0.5 font-semibold text-link">
                 {title.slice(start, end)}
               </mark>
               {title.slice(end)}
@@ -92,7 +94,7 @@ const SessionRow = memo(function SessionRow({
             variant="ghost"
             size="icon-sm"
             aria-label={`打开「${title}」会话操作`}
-            className="text-muted-foreground hover:bg-background"
+            className="text-muted-foreground hover:bg-surface-elevated"
           >
             <MoreHorizontal aria-hidden />
           </Button>

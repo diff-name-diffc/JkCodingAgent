@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { FolderOpen, Loader2, SlidersHorizontal, X } from "lucide-react";
 import type { ChatSession, McpStatus, Project } from "../../types";
 import { useConversationModel } from "./model-selector";
@@ -36,11 +36,11 @@ function ConversationHeader({ session, project, categoryName, leading, mcp, onCl
   const { setActiveChatCategoryId } = useAhaSettings();
   const title = session.title.trim() || "新对话";
   return (
-    <header className="@container flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle px-3 py-1.5">
+    <header className="@container flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle bg-sidebar backdrop-blur-glass px-3 py-1.5 pointer-coarse:min-h-14">
       {leading}
       <div className="flex min-w-0 grow basis-28 items-center gap-2">
         {categoryName && (
-          <span className="hidden max-w-32 truncate rounded-md bg-primary-subtle px-2 py-1 text-xs text-primary @md:inline">
+          <span className="hidden max-w-32 truncate rounded-md border border-primary-border bg-primary-subtle px-2 py-1 text-xs text-link @md:inline">
             {categoryName}
           </span>
         )}
@@ -122,6 +122,14 @@ export function Conversation(props: Props) {
   const input = useRef<HTMLTextAreaElement>(null);
   const model = useConversationModel(project ? "projectChat" : "chatChat");
   const python = usePythonRunController(id);
+  const pythonRunner = useMemo(
+    () => ({
+      records: python.records,
+      onRun: python.run,
+      onInspect: python.inspect,
+    }),
+    [python.records, python.run, python.inspect],
+  );
 
   useEffect(() => {
     void openKernelThread(id);
@@ -129,7 +137,7 @@ export function Conversation(props: Props) {
 
   return (
     <section
-      className="flex h-full min-h-0 min-w-0 grow flex-col overflow-hidden bg-background"
+      className="flex h-full min-h-0 min-w-0 grow flex-col overflow-hidden bg-background/82"
       aria-label="当前会话"
     >
       <ConversationHeader {...props} />
@@ -160,8 +168,7 @@ export function Conversation(props: Props) {
           }));
           input.current?.focus();
         }}
-        pythonRunRecords={python.records}
-        onRunPython={python.run}
+        pythonRunner={pythonRunner}
       />
       <PromptInput threadId={id} inputRef={input} imagesOnly={!!project} model={model} />
       <Sheet open={python.drawerOpen} onOpenChange={python.setDrawerOpen}>

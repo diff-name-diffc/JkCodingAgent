@@ -21,21 +21,21 @@ const ProjectRow = memo(function ProjectRow({
   onDelete,
 }: Actions & { project: Project; opened: boolean }) {
   return (
-    <li className="group flex min-w-0 items-center gap-2 rounded-lg px-2 hover:bg-muted focus-within:bg-muted sm:px-3">
+    <li className="group flex min-w-0 items-center gap-2 px-3 motion-safe:transition-colors hover:bg-surface-hover focus-within:bg-surface-hover sm:px-4">
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-md py-4 text-left focus-visible:outline-2 focus-visible:outline-ring sm:gap-4"
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md py-4 text-left focus-visible:outline-2 focus-visible:outline-ring sm:gap-4"
         title={project.path}
         onClick={() => onOpen(project)}
       >
         <ProjectAvatar name={project.name} size="lg" />
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-md font-semibold group-hover:text-primary">
+            <span className="truncate text-md font-semibold group-hover:text-link">
               {project.name}
             </span>
             {opened && (
-              <span className="shrink-0 rounded-sm bg-primary-soft px-1.5 py-0.5 text-2xs font-medium text-primary">
+              <span className="shrink-0 rounded-sm border border-primary-border bg-primary-soft px-1.5 py-0.5 text-2xs font-medium text-link">
                 已打开
               </span>
             )}
@@ -104,7 +104,7 @@ export function ProjectList({
               </div>
             </div>
             {visible.length ? (
-              <ul className="divide-y divide-border-subtle">
+              <ul className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-card backdrop-blur-glass shadow-xs">
                 {visible.map((project) => (
                   <ProjectRow
                     key={project.id}

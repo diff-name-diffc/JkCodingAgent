@@ -20,13 +20,13 @@ export function AppRail({
   const openSettings = useUIStore((s) => s.openAppSettings);
   return (
     <aside
-      className="flex h-full w-rail shrink-0 select-none flex-col items-center gap-4 bg-navigation px-1 py-4 text-primary-foreground sm:px-2 short-height:gap-2 short-height:py-2"
+      className="flex h-full w-rail shrink-0 select-none flex-col items-center gap-4 border-r border-sidebar-border bg-navigation backdrop-blur-glass px-1 py-4 text-foreground-secondary sm:px-2 short-height:gap-2 short-height:py-2"
       aria-label="应用导航"
     >
       <img
         src="/app-logo.png"
         alt=""
-        className="size-control-lg shrink-0 rounded-xl object-cover"
+        className="size-control-lg shrink-0 rounded-xl object-cover shadow-xs ring-1 ring-border-subtle"
       />
       <nav
         className="chat-scroll flex min-h-0 w-full flex-1 flex-col gap-2 overflow-y-auto"
@@ -40,10 +40,10 @@ export function AppRail({
             aria-current={key === space ? "page" : undefined}
             onClick={() => onNavigate(key)}
             className={cn(
-              "flex h-14 w-full shrink-0 flex-col items-center justify-center gap-1.5 rounded-lg text-2xs leading-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-border",
+              "flex h-14 w-full shrink-0 flex-col items-center justify-center gap-1.5 rounded-lg border text-2xs leading-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
               key === space
-                ? "bg-primary-soft font-semibold text-primary-hover"
-                : "text-primary-foreground/85 hover:bg-primary-foreground/10 hover:text-primary-foreground",
+                ? "border-primary-border bg-primary-soft font-semibold text-link shadow-xs"
+                : "border-transparent text-foreground-secondary hover:bg-surface-hover hover:text-foreground",
             )}
           >
             <Icon className="size-icon-lg" strokeWidth={1.8} aria-hidden />
@@ -55,7 +55,7 @@ export function AppRail({
         type="button"
         aria-label="设置"
         onClick={() => openSettings()}
-        className="flex h-14 w-full shrink-0 flex-col items-center justify-center gap-1.5 rounded-lg text-2xs leading-none text-primary-foreground/85 hover:bg-primary-foreground/10 hover:text-primary-foreground focus-visible:outline-2 focus-visible:outline-primary-border"
+        className="flex h-14 w-full shrink-0 flex-col items-center justify-center gap-1.5 rounded-lg border border-transparent text-2xs leading-none text-foreground-secondary hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
       >
         <Settings className="size-icon-lg" strokeWidth={1.8} aria-hidden />
         设置

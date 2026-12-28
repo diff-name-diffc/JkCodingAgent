@@ -26,7 +26,6 @@ async fn silent_command_completes_instead_of_interactive_blocked() {
         .execute(
             workspace.path().to_path_buf(),
             "drain-silent-workspace".to_string(),
-            "drain silent".to_string(),
             "loop-server".to_string(),
             "drain-silent".to_string(),
             "setsid nohup true & echo launched; sleep 25".to_string(),
@@ -65,7 +64,6 @@ async fn hard_timeout_reports_124_not_interactive() {
         .execute(
             workspace.path().to_path_buf(),
             "drain-timeout-workspace".to_string(),
-            "drain timeout".to_string(),
             "loop-server".to_string(),
             "drain-timeout".to_string(),
             "sleep 3".to_string(),
@@ -99,7 +97,6 @@ async fn eof_without_exit_status_is_unknown_not_interactive() {
         .execute(
             workspace.path().to_path_buf(),
             "drain-eof-workspace".to_string(),
-            "drain eof".to_string(),
             "loop-server".to_string(),
             "drain-eof".to_string(),
             "echo done".to_string(),
@@ -135,7 +132,6 @@ async fn timeout_with_prompt_like_tail_reports_prompt_hint() {
         .execute(
             workspace.path().to_path_buf(),
             "drain-hint-workspace".to_string(),
-            "drain hint".to_string(),
             "loop-server".to_string(),
             "drain-hint".to_string(),
             "passwd".to_string(),

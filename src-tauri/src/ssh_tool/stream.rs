@@ -17,7 +17,6 @@ impl SshSessionManager {
         &self,
         workspace_path: PathBuf,
         workspace_id: String,
-        session_title: String,
         server_id: String,
         session_id: String,
         command: String,
@@ -91,7 +90,6 @@ impl SshSessionManager {
         let record = SshAuditRecord::from_execution(
             &workspace_path,
             workspace_id,
-            session_title,
             server_id,
             session_id,
             command,

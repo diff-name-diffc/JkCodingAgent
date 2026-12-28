@@ -189,7 +189,7 @@ export function ProjectPage({
       {budget.navWidth ? (
         nav
       ) : (
-        <div className="flex w-nav-collapsed shrink-0 flex-col items-center border-r border-border-subtle bg-sidebar py-2">
+        <div className="flex w-nav-collapsed shrink-0 flex-col items-center border-r border-border-subtle bg-sidebar backdrop-blur-glass py-2">
           <Button
             variant="ghost"
             size="icon"
@@ -208,7 +208,7 @@ export function ProjectPage({
       )}
       <div
         ref={container}
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/82"
       >
         <ProjectWorkbench
           project={project}

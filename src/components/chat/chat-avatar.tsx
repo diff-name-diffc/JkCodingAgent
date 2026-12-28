@@ -16,7 +16,7 @@ export function ChatAvatar({ role, active = false, hidden = false, className }: 
       className={cn(
         "flex size-7 shrink-0 select-none items-center justify-center rounded-lg border",
         role === "assistant"
-          ? "border-primary-border bg-primary-soft text-primary"
+          ? "border-primary-border bg-primary-soft text-link"
           : "border-border-subtle bg-muted text-foreground-secondary",
         active && "border-primary",
         hidden && "invisible",

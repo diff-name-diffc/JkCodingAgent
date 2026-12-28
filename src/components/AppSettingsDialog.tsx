@@ -68,7 +68,6 @@ export function AppSettingsDialog({ page, onClose }: { page: SettingsPage; onClo
       <DialogContent
         size="settings"
         aria-describedby={undefined}
-        className="bg-background"
         onEscapeKeyDown={(event) => {
           if (event.isComposing) return event.preventDefault();
           // 数字与 SSH 字段在失焦时提交，关闭前先将草稿交给自动保存队列。
@@ -99,9 +98,9 @@ export function AppSettingsDialog({ page, onClose }: { page: SettingsPage; onClo
                 aria-current={page.tab === tab ? "page" : undefined}
                 onClick={() => void switchPage(tab)}
                 className={cn(
-                  "h-control-lg min-w-0 gap-1.5 px-1 text-xs sm:gap-2 sm:text-sm md:justify-start md:px-3",
+                  "h-control-lg min-w-0 gap-1.5 border border-transparent px-1 text-xs sm:gap-2 sm:text-sm md:justify-start md:px-3",
                   tab === page.tab &&
-                    "bg-primary-soft font-semibold text-primary hover:bg-primary-soft hover:text-primary",
+                    "border-primary-border bg-primary-soft font-semibold text-link hover:bg-primary-soft hover:text-link",
                 )}
               >
                 <Icon aria-hidden className="max-sm:hidden" />

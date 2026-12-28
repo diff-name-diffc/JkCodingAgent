@@ -1,10 +1,10 @@
 //! 按需工具面控制策略（对应内核 `McpServer` 的 `enabled_tools` / `disabled_tools`）。
 //!
-//! 运行时授权 与 `SubmitTurn` 的工具过滤快照共用 `allows` 判定。
+//! 运行时授权与 `SubmitTurn` 的工具过滤快照共用 `allows` 判定。
 
 use std::collections::BTreeSet;
 
-use super::{business_tool_catalog, ToolDispatcher, ToolGroup};
+use super::{business_tool_catalog, ToolDispatcher};
 
 /// 与设置页共用的保留值。历史空列表表示默认全量，显式清空不能重新开放工具。
 pub(crate) const BUSINESS_TOOLS_OFF: &str = "@business:none";
@@ -28,13 +28,10 @@ pub struct McpTurnToolFilter {
     pub disabled_tools: Vec<String>,
 }
 
-/// 允许的业务分组为空且 `explicit_tools` 也为空时表示全量工具面；仅设置
-/// `explicit_tools` 时按最小权限只放行这些工具。`disabled_tools` 始终优先。
+/// `explicit_tools` 为空表示默认全量业务工具面；非空时按最小权限仅放行显式工具。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolSurfacePolicy {
-    pub enabled_groups: BTreeSet<ToolGroup>,
     pub explicit_tools: BTreeSet<String>,
-    pub disabled_tools: BTreeSet<String>,
 }
 
 impl ToolSurfacePolicy {
@@ -58,28 +55,18 @@ impl ToolSurfacePolicy {
     pub fn from_tools(tools: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
             explicit_tools: tools.into_iter().map(Into::into).collect(),
-            ..Self::default()
         }
     }
 
-    pub fn allows(&self, group: ToolGroup, tool_name: &str) -> bool {
-        if self.disabled_tools.contains(tool_name) {
-            return false;
-        }
-        if self.explicit_tools.contains(tool_name) {
-            return true;
-        }
-        if self.enabled_groups.is_empty() {
-            return self.explicit_tools.is_empty();
-        }
-        self.enabled_groups.contains(&group)
+    pub fn allows(&self, tool_name: &str) -> bool {
+        self.explicit_tools.is_empty() || self.explicit_tools.contains(tool_name)
     }
 
     pub fn to_mcp_filter(&self) -> McpTurnToolFilter {
         let mut enabled_tools = Vec::new();
         let mut disabled_tools = Vec::new();
         for spec in business_tool_catalog() {
-            if self.allows(spec.group, spec.name) {
+            if self.allows(spec.name) {
                 enabled_tools.push(spec.name.to_string());
             } else {
                 disabled_tools.push(spec.name.to_string());

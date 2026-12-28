@@ -121,7 +121,6 @@ pub struct SshAuditRecord {
     pub created_at: String,
     pub workspace_path: String,
     pub workspace_id: String,
-    pub session_title: String,
     pub server_id: String,
     pub session_id: String,
     pub command: String,

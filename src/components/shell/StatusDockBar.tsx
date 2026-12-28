@@ -34,7 +34,7 @@ export function StatusDockBar({
   return (
     <footer
       aria-label="工作区面板"
-      className="@container flex shrink-0 items-center gap-1 border-t border-border-subtle bg-sidebar px-2 py-1"
+      className="@container flex shrink-0 items-center gap-1 border-t border-border-subtle bg-sidebar backdrop-blur-glass px-2 py-1"
     >
       {items.map(({ label, icon: Icon, pressed, action }) => (
         <Button
@@ -46,7 +46,7 @@ export function StatusDockBar({
           aria-pressed={pressed}
           onClick={action}
           className={cn(
-            "gap-1.5 px-2 aria-pressed:bg-primary-soft aria-pressed:text-primary",
+            "gap-1.5 px-2 aria-pressed:bg-primary-soft aria-pressed:text-link",
             label === "终端" && "ms-auto",
           )}
         >

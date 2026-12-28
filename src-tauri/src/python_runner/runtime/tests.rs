@@ -17,7 +17,6 @@ fn chat_run_paths_keep_scripts_and_temp_files_in_the_session_but_share_the_venv(
     let root = Path::new("application-data");
     let workspace = ChatWorkspace {
         session_root: root.join("plain-chat-browser/session-one"),
-        project_roots: vec![PathBuf::from("shared-project")],
     };
     let paths = run_paths(root, "run-one", Some(&workspace));
     assert_eq!(
@@ -53,7 +52,6 @@ fn chat_python_run_files_cannot_follow_a_symlink_outside_the_session() {
     std::os::unix::fs::symlink(&shared, session_root.join("python-runs")).unwrap();
     let workspace = ChatWorkspace {
         session_root: session_root.canonicalize().unwrap(),
-        project_roots: vec![shared.canonicalize().unwrap()],
     };
     assert!(prepare_paths(dir.path(), "run-one", Some(&workspace)).is_err());
     assert!(!shared.join("run-one").exists());

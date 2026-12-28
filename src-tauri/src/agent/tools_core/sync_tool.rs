@@ -51,7 +51,6 @@ fn sync_audit_record(
         created_at: chrono::Utc::now().to_rfc3339(),
         workspace_path: workspace.to_string_lossy().into_owned(),
         workspace_id: workspace_id.to_string(),
-        session_title: String::new(),
         server_id: request.ssh_profile.clone(),
         session_id: workspace_id.to_string(),
         command: request.command_description(),

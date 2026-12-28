@@ -96,7 +96,7 @@ export function ArchitectureChatPanel({
               aria-pressed={prefs[key]}
               disabled={busy}
               onClick={() => chat.updatePrefs({ [key]: !prefs[key] })}
-              className="gap-1.5 aria-pressed:bg-primary-subtle aria-pressed:text-primary"
+              className="gap-1.5 aria-pressed:bg-primary-subtle aria-pressed:text-link"
             >
               <Icon />
               {label}

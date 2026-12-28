@@ -85,7 +85,7 @@ export function ModelSelector({
           size="sm"
           disabled={disabled}
           className={cn(
-            "group gap-1.5 rounded-md px-2 text-xs font-medium text-foreground-secondary hover:text-foreground data-[state=open]:bg-muted",
+            "group gap-1.5 rounded-md border border-transparent px-2 text-xs font-medium text-foreground-secondary hover:border-border-subtle hover:bg-surface-hover hover:text-foreground data-[state=open]:border-border-subtle data-[state=open]:bg-surface-hover",
             className,
           )}
           aria-label={`选择模型，当前 ${activeLabel || "未配置模型"}`}

@@ -89,7 +89,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .execute(
                         ctx.deps.session_root.clone(),
                         ctx.deps.workspace_id.clone(),
-                        String::new(),
                         server_id,
                         ctx.deps.workspace_id.clone(),
                         command,
@@ -133,7 +132,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .execute(
                         ctx.deps.session_root.clone(),
                         ctx.deps.workspace_id.clone(),
-                        String::new(),
                         server_id.clone(),
                         ctx.deps.workspace_id.clone(),
                         TMUX_PREFLIGHT_COMMAND.to_string(),
@@ -162,7 +160,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .execute(
                         ctx.deps.session_root.clone(),
                         ctx.deps.workspace_id.clone(),
-                        String::new(),
                         server_id,
                         ctx.deps.workspace_id.clone(),
                         TMUX_INSTALL_COMMAND.to_string(),

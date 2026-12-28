@@ -5,8 +5,6 @@ use rusqlite::{params, OptionalExtension, Transaction};
 
 use super::DispatcherDb;
 
-pub(crate) const BROWSER_KEY: &str = "browser";
-
 const APP_CONFIG_DDL: &str = "CREATE TABLE IF NOT EXISTS app_config (
     key TEXT PRIMARY KEY,
     value_json TEXT NOT NULL

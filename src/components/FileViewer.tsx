@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { FileDiff, Globe, MoreHorizontal, PanelRightClose, X } from "lucide-react";
-import { FileGlyph, resolveFilePresentation } from "../file-icons";
+import { FileGlyph } from "../file-icons";
 import { FileTabPane } from "./file-viewer/FileTabPane";
 import type { EditorTab } from "./project/main-tabs";
 import { cn } from "../lib/cn";
@@ -116,13 +116,13 @@ export function FileViewer({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-background">
-      <div className="@container flex h-control-xl shrink-0 items-center gap-1 border-b border-border-subtle bg-sidebar pr-1.5 pointer-coarse:h-14">
+      <div className="@container flex min-h-12 shrink-0 items-center gap-1 border-b border-border-subtle bg-sidebar backdrop-blur-glass pr-2 pointer-coarse:min-h-14">
         <div
           role="tablist"
           aria-label="工作区标签"
           aria-orientation="horizontal"
           onKeyDown={handleTabListKeyDown}
-          className="flex h-full min-w-0 flex-1 items-center gap-1 px-2 py-0.5"
+          className="flex min-w-0 flex-1 items-center gap-1 px-2 py-1"
         >
           {tabs.map((tab, index) => {
             const isActive = tab.id === activeTab.id;
@@ -144,8 +144,8 @@ export function FileViewer({
                       ? "hidden flex-auto @lg:flex"
                       : "hidden",
                   isActive
-                    ? "border-border-subtle bg-card text-foreground shadow-xs"
-                    : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+                    ? "border-border bg-surface-elevated text-foreground shadow-xs"
+                    : "border-transparent text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                 )}
               >
                 <button
@@ -163,7 +163,7 @@ export function FileViewer({
                   className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-l-lg pl-2.5 pr-1 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                 >
                   {tab.kind === "file" ? (
-                    <FileGlyph presentation={resolveFilePresentation(tab)} />
+                    <FileGlyph name={tab.name} path={tab.path} />
                   ) : tab.kind === "browser" ? (
                     <Globe className="size-icon-sm" />
                   ) : (
@@ -185,7 +185,7 @@ export function FileViewer({
                   tabIndex={isActive ? 0 : -1}
                   onClick={() => requestClose([tab], () => onCloseTab(tab.id))}
                   className={cn(
-                    "mr-1 flex size-control-xs shrink-0 items-center justify-center rounded-md text-muted-foreground motion-safe:transition-opacity hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:size-control-touch",
+                    "mr-1 flex size-control-xs shrink-0 items-center justify-center rounded-md text-muted-foreground motion-safe:transition-opacity hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:size-control-touch",
                   )}
                   aria-label={`关闭 ${label}`}
                   title={`关闭 ${label}`}
@@ -211,7 +211,7 @@ export function FileViewer({
               <DropdownMenuItem
                 key={tab.id}
                 onSelect={() => onSelectTab(tab.id)}
-                className={cn(tab.id === activeTab.id && "bg-primary-soft text-primary")}
+                className={cn(tab.id === activeTab.id && "bg-primary-soft text-link")}
               >
                 <span className="truncate" title={tab.kind === "file" ? tab.path : tabLabel(tab)}>
                   {tabLabel(tab)}

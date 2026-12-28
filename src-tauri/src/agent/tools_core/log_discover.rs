@@ -165,7 +165,6 @@ async fn execute_remote(
         .execute(
             deps.session_root.clone(),
             deps.workspace_id.clone(),
-            String::new(),
             server_id.to_string(),
             session_id,
             command.to_string(),

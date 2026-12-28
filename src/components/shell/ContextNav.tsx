@@ -65,9 +65,9 @@ export function ContextNav({
     <aside
       aria-label="项目导航"
       style={overlay ? undefined : { width: value }}
-      className="relative flex h-full min-h-0 shrink-0 flex-col border-r border-border-subtle bg-sidebar"
+      className="relative flex h-full min-h-0 shrink-0 flex-col border-r border-border-subtle bg-sidebar backdrop-blur-glass"
     >
-      <div className="flex min-h-12 items-center gap-1 px-2 py-1.5">
+      <div className="flex min-h-12 shrink-0 items-center gap-1 border-b border-border-subtle px-2 py-1.5 pointer-coarse:min-h-14">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -124,7 +124,10 @@ export function ContextNav({
         onValueChange={(value) => onTabChange(value as ContextTab)}
         className="flex min-h-0 flex-1 flex-col"
       >
-        <TabsList aria-label="项目视图" className="mx-2 grid shrink-0 grid-cols-4 gap-0.5">
+        <TabsList
+          aria-label="项目视图"
+          className="mx-2 mt-2 mb-1 grid shrink-0 grid-cols-4 gap-0.5"
+        >
           {CONTEXT_TABS.map((tab) => (
             <TabsTrigger key={tab} value={tab} className="h-full px-1">
               {labels[tab]}

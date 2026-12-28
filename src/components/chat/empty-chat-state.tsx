@@ -28,7 +28,7 @@ export function EmptyChatState({
                 <Button
                   key={prompt}
                   variant="ghost"
-                  className="h-auto min-h-control-md w-full shrink justify-between gap-3 whitespace-normal px-3 py-2 text-left font-normal hover:bg-primary-subtle hover:text-primary"
+                  className="h-auto min-h-control-md w-full shrink justify-between gap-3 whitespace-normal border border-border-subtle bg-card px-3 py-2 text-left font-normal shadow-xs hover:border-primary-border hover:bg-primary-subtle hover:text-link"
                   onClick={() => onPickPrompt(prompt)}
                 >
                   {prompt}

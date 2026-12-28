@@ -143,7 +143,6 @@ fn v17_upgrade_preserves_category_settings_and_defaults_directories_to_empty() {
         .find(|config| config.category_id == "tech")
         .unwrap();
     assert_eq!(config.system_prompt, "用户定制提示词");
-    assert!(config.project_directories.is_empty());
     assert_eq!(
         db.conn()
             .unwrap()

@@ -51,6 +51,11 @@ export function usePythonRunController(activeSessionId: string) {
     };
   }, [activeSessionId]);
 
+  const inspect = useCallback((nextTarget: PythonCodeRunTarget) => {
+    setTarget(nextTarget);
+    setDrawerOpen(true);
+  }, []);
+
   const run = useCallback(
     async (nextTarget: PythonCodeRunTarget) => {
       setTarget(nextTarget);
@@ -110,6 +115,7 @@ export function usePythonRunController(activeSessionId: string) {
     records,
     selectedRecord,
     selectedRunning: selectedRecord?.status === "running",
+    inspect,
     run,
     stop,
     clear,

@@ -126,6 +126,7 @@
   --z-index-tooltip: 500;
   --z-index-toast: 600;
   --blur-overlay: var(--blur-overlay);
+  --blur-glass: var(--blur-glass);
   --breakpoint-sm: 37.5rem;
   --breakpoint-md: 52.5rem;
   --breakpoint-lg: 75rem;
@@ -426,7 +427,7 @@
     margin-block: 1em;
     overflow: hidden;
     border: 1px solid var(--streamdown-code-border);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-lg);
     padding: 0;
     background: var(--streamdown-code-bg);
     box-shadow: var(--streamdown-code-shadow);

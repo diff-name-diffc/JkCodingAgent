@@ -6,10 +6,12 @@ import {
   openKernelThread,
   refreshKernelContextReport,
   resolveKernelUserInput,
+  setKernelAutoApprove,
   steerKernelTurn,
   submitKernelTurn,
   useKernelThreadStore,
 } from "./thread-store";
+import { useAutoApproveStore } from "./auto-approve";
 
 const { invoke } = vi.hoisted(() => ({
   invoke: vi.fn<(cmd: string, args: Record<string, unknown>) => Promise<unknown>>(),
@@ -475,5 +477,88 @@ describe("回执、重放和人工确认", () => {
     await openKernelThread(threadId);
     await expect(cancelKernelPendingInput(threadId, "req")).rejects.toThrow("不可撤回");
     expect(current().pendingSteers).toHaveLength(0);
+  });
+});
+
+describe("内核高危命令免审", () => {
+  beforeEach(() => {
+    replies.kernel_resolve_user_input = true;
+  });
+
+  it("开启后收到 approval 事件自动提交允许执行选项", async () => {
+    setKernelAutoApprove(threadId, true);
+    await submit();
+    emit("userInputRequested", approval);
+    await flush();
+    expect(invoke).toHaveBeenCalledWith("kernel_resolve_user_input", {
+      threadId,
+      callId: approval.callId,
+      optionId: "option_2",
+      text: null,
+    });
+    expect(count("kernel_resolve_user_input")).toBe(1);
+    expect(current().blocks.slice(-1)).toMatchObject([
+      { kind: "approval", status: "answered", selectedOptionId: "option_2" },
+    ]);
+  });
+
+  it("开启瞬间放行已待审批的请求，重复触发与澄清不会重复提交或误放行", async () => {
+    const ack = deferred<boolean>();
+    replies.kernel_resolve_user_input = ack.promise;
+    await submit();
+    emit("userInputRequested", approval);
+    await flush();
+    expect(count("kernel_resolve_user_input")).toBe(0);
+
+    setKernelAutoApprove(threadId, true);
+    setKernelAutoApprove(threadId, true);
+    emit("userInputRequested", approval);
+    ack.resolve(true);
+    await flush();
+    expect(count("kernel_resolve_user_input")).toBe(1);
+
+    emit("userInputRequested", {
+      ...approval,
+      callId: "clarify-1",
+      kind: "clarification",
+    });
+    await flush();
+    expect(count("kernel_resolve_user_input")).toBe(1);
+    expect(current().blocks.slice(-1)).toMatchObject([{ callId: "clarify-1", status: "pending" }]);
+  });
+
+  it("非标准选项 id 回退到非拒绝的允许选项", async () => {
+    setKernelAutoApprove(threadId, true);
+    await submit();
+    emit("userInputRequested", {
+      ...approval,
+      options: [
+        { id: "yes", label: "仅允许本次", description: null, recommended: false },
+        { id: "no", label: "拒绝", description: null, recommended: false },
+      ],
+    });
+    await flush();
+    expect(invoke).toHaveBeenCalledWith(
+      "kernel_resolve_user_input",
+      expect.objectContaining({ optionId: "yes" }),
+    );
+  });
+
+  it("内核拒绝受理时不反复重试，删除会话后重置免审开关", async () => {
+    replies.kernel_resolve_user_input = false;
+    setKernelAutoApprove(threadId, true);
+    await submit();
+    emit("userInputRequested", approval);
+    await flush();
+    replies.kernel_get_pending_user_input = approval;
+    emit("eventsDropped", { count: 1 });
+    await flush();
+    expect(count("kernel_resolve_user_input")).toBe(1);
+    expect(current().blocks.find((block) => block.type === "userInput")).toMatchObject({
+      status: "pending",
+    });
+
+    store().removeThread(threadId);
+    expect(useAutoApproveStore.getState().enabled[threadId]).toBeUndefined();
   });
 });

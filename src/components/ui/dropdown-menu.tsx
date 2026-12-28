@@ -16,7 +16,7 @@ const DropdownMenuContent = React.forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        "z-popover min-w-44 overflow-hidden rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md motion-safe:animate-fade-in",
+        "z-popover min-w-44 overflow-hidden rounded-lg border border-border bg-popover backdrop-blur-glass backdrop-saturate-150 p-1 text-popover-foreground shadow-md motion-safe:animate-fade-in",
         className,
       )}
       {...props}
@@ -52,7 +52,7 @@ const DropdownMenuRadioItem = React.forwardRef<
     {children}
     <span className="absolute right-2 flex size-4 items-center justify-center">
       <DropdownMenuPrimitive.ItemIndicator>
-        <Check className="size-3.5 text-primary" />
+        <Check className="size-3.5 text-link" />
       </DropdownMenuPrimitive.ItemIndicator>
     </span>
   </DropdownMenuPrimitive.RadioItem>

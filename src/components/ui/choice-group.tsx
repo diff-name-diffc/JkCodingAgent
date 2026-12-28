@@ -17,7 +17,7 @@ export function ChoiceGroup<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className="inline-flex items-center gap-0.5 rounded-lg bg-muted p-1"
+      className="inline-flex items-center gap-0.5 rounded-lg border border-border-subtle bg-muted p-1"
     >
       {choices.map(([key, text]) => (
         <Button
@@ -26,7 +26,7 @@ export function ChoiceGroup<T extends string>({
           size="sm"
           disabled={disabled}
           aria-pressed={value === key}
-          className="aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-xs"
+          className="aria-pressed:bg-surface-elevated aria-pressed:text-foreground aria-pressed:shadow-xs"
           onClick={() => onChange(key)}
         >
           {text}

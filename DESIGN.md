@@ -8,7 +8,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 
 **采用 Material Design 3 的自适应布局与间距体系。** [指定短链](https://t.co/5tugKSsRsZ) 指向 [Canonical layout examples](https://m3.material.io/foundations/layout/canonical-examples/overview)。其中的列表与详情、主辅面板、内容流正好覆盖会话、工作台和项目入口。用 [Apple HIG · Layout](https://developer.apple.com/design/human-interface-guidelines/layout) 约束 macOS 窗口、阅读次序、内容层级和空间适配。两份入口全文于 2026-12-27 核对。下文标明项目映射，便于分辨平台建议和本地取值。
 
-界面固定使用纸白底、墨色正文、深松绿导航轨与松绿强调色。系统深浅偏好不改变界面或编辑器配色，应用不存储主题选项。字体使用系统字族，图标用 Lucide。React 19 + TypeScript + Tailwind v4 负责表现，Radix 与 `src/components/ui/` 提供交互和可访问性。只维护这一套组件、颜色与尺寸，禁止按页面拼接其他组件库、系统拟态材质或另一套主题。布局重排复用既有 Zustand 视图状态和 React Query 服务端缓存。
+界面固定使用黑曜石烟熏磨砂玻璃暗色外观：深黑曜石工作区画布、温润烟熏半透明磨砂玻璃侧栏与标题栏、高光细描边、顶部玻璃内高光阴影与电光钴蓝强调色，固定 `color-scheme: dark`。系统深浅偏好不改变界面或编辑器配色，应用不存储主题选项；仅架构画板的 Excalidraw 画布保持原色白底（`theme="light"`），避免暗色画布影响图形与连线辨识，周边工具条与架构助手仍保持暗色主题。字体使用系统字族，图标用 Lucide。React 19 + TypeScript + Tailwind v4 负责表现，Radix 与 `src/components/ui/` 提供交互和可访问性。只维护这一套组件、颜色与尺寸，禁止按页面拼接其他组件库、系统拟态材质或另一套主题。布局重排复用既有 Zustand 视图状态和 React Query 服务端缓存。
 
 ## 1. 栅格与布局模式
 
@@ -52,7 +52,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 | 工作内容 | `bg-background` / `bg-surface`，正文 `text-foreground`。标题使用相邻的更大字号或 `font-semibold`。 |
 | 导航与状态 | `bg-sidebar`、`bg-surface-selected`、`bg-surface-hover`，选中同时提供形状、文本或图标提示。次要文字 `text-foreground-secondary`，辅助说明 `text-muted-foreground`。 |
 | 操作与反馈 | `bg-primary text-primary-foreground`、`text-link`、`success/warning/info/destructive` 语义色。焦点始终可见，反馈不能只靠颜色。 |
-| 临时浮层 | `bg-popover`、`bg-overlay`，阴影只用 `shadow-xs/sm/md/lg`。卡片优先使用留白与 `border-border-subtle`，避免多层嵌套阴影。 |
+| 临时浮层 | `bg-popover`、`bg-overlay`、`backdrop-blur-glass`（`20px`）与 `backdrop-blur-overlay`（`6px`），阴影 `shadow-xs/sm/md/lg` 含顶部 `1px` 玻璃高光内描边与深邃环境阴影。卡片优先使用留白与 `border-border-subtle`，避免多层嵌套阴影。 |
 
 局部层级允许 `z-0` 到 `z-10` 及 `z-auto`，外壳保留 `20/30/40`。跨区用语义层级 `sheet / sheet-content`（100 / 101）、`modal / modal-content`（110 / 111）、`menu`（300）、`popover`（400）、`tooltip`（500）、`toast`（600）。灯箱和模态层不可让背景抢焦点。非必要动画置于 `prefers-reduced-motion: no-preference` 下，保留 `motion-reduce:` 降级。
 
@@ -90,6 +90,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 | 控件与图标 | `h-control-xs/sm/md/lg/xl` 为 24 / 28 / 32 / 36 / 40，正方形用 `size-control-*`。`size-icon-xs/sm/md/lg/xl` 为 12 / 14 / 16 / 20 / 24。点击区与图标分别设置。 |
 | 按钮与输入 | `Button` 的 `xs/sm/default/lg` 为 24 / 28 / 32 / 36，`icon-sm/icon` 为 28 / 32。`Input` 和 `Select` 常规高 36。精指针独立点击区至少 24，粗指针用 `pointer-coarse:min-h-control-touch` 与对应最小宽度或 `size-control-touch`，至少 44。 |
 | 对话框 | `DialogContent` 的 `size` 取 `sm/md/lg/xl/settings/preview`，宽度上限依次为 420 / 540 / 640 / 880 / 1040 / 1280。常规两侧各留 16，高度上限取 88dvh 与 900 较小值。设置高度取 760 与可用高度减 3rem 较小值，最多 90dvh。预览最多 94vw × 92dvh。 |
+| 磨砂与层级 | `backdrop-blur-overlay`（6px）用于遮罩，`backdrop-blur-glass`（20px）用于磨砂玻璃侧栏、标题栏、浮层和输入框。 |
 | 侧滑面板与提示 | `SheetContent` 用 `sm/md/lg`，上限 420 / 540 / 640。`w-drawer` 取 300 与窗口宽减 8rem 较小值。`w-toast` 最宽 380。菜单宽度跟随 Radix 触发器或 `max-w-menu-viewport`。 |
 
 - 布局宽高、`size`、`basis` 可用间距表中的数字，另允许 `11 28 32 36 40 44 48 52 56 60 64 72 80`。布局允许合法比例、`auto/full/fit/min/max`、视口、内置容器宽度及登记的命名尺寸。`px` 单位类只用于细分隔。优先使用语义控件尺寸。

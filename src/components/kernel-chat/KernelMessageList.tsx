@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useRef } from "react";
 import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { AlertCircle, ChevronUp, Info, Loader2, RefreshCw, RotateCcw } from "lucide-react";
-import type { PythonCodeRunRecord, PythonCodeRunTarget } from "../../types";
+import type { PythonRunnerBinding } from "../../types";
 import { createKernelChatState, type KernelBlock, type UserBlock } from "../../kernel/chat-types";
 import { projectKernelRenderEntries, type KernelRenderEntry } from "../../kernel/step-projection";
 import {
@@ -27,13 +27,13 @@ const KernelUserBubble = memo(function KernelUserBubble({ block }: { block: User
     <div className="flex items-start justify-end gap-3">
       <div className="flex max-w-3/4 flex-col items-end gap-1">
         {isSteer && (
-          <span className="rounded-xs bg-primary/10 px-1.5 py-0.5 text-2xs font-medium text-primary">
+          <span className="rounded-xs border border-primary-border bg-primary-soft px-1.5 py-0.5 text-2xs font-medium text-link">
             运行时纠偏
           </span>
         )}
         <div
           className={cn(
-            "max-w-full rounded-xl rounded-br-md bg-bubble px-4 py-2.5 text-md leading-7 text-bubble-foreground select-text",
+            "max-w-full rounded-xl rounded-br-md border border-primary-border bg-bubble px-4 py-2.5 text-md leading-7 text-bubble-foreground shadow-xs select-text",
             block.optimistic && "opacity-80",
           )}
         >
@@ -61,8 +61,7 @@ interface KernelMessageListProps {
   threadId: string | null;
   emptyState?: ChatEmptyStateContent;
   onPickPrompt?: (prompt: string) => void;
-  pythonRunRecords?: Record<string, PythonCodeRunRecord>;
-  onRunPython?: (target: PythonCodeRunTarget) => void;
+  pythonRunner?: PythonRunnerBinding;
   modelLibraryId?: string;
   className?: string;
 }
@@ -78,8 +77,7 @@ export function KernelMessageList({
   threadId,
   emptyState,
   onPickPrompt,
-  pythonRunRecords,
-  onRunPython,
+  pythonRunner,
   modelLibraryId,
   className,
 }: KernelMessageListProps) {
@@ -87,6 +85,17 @@ export function KernelMessageList({
   const state = useMemo(
     () => threadState ?? createKernelChatState(threadId ?? ""),
     [threadState, threadId],
+  );
+  const effectivePythonRunner = useMemo<PythonRunnerBinding | undefined>(
+    () =>
+      pythonRunner
+        ? {
+            records: pythonRunner.records,
+            onInspect: pythonRunner.onInspect,
+            onRun: state.running ? undefined : pythonRunner.onRun,
+          }
+        : undefined,
+    [pythonRunner, state.running],
   );
   const entries = useMemo(
     () => projectKernelRenderEntries(state.blocks, state.running),
@@ -137,12 +146,7 @@ export function KernelMessageList({
         return <KernelUserBubble key={block.id} block={block} />;
       case "agent":
         return (
-          <KernelDraftMessage
-            key={block.id}
-            block={block}
-            pythonRunRecords={pythonRunRecords}
-            onRunPython={state.running ? undefined : onRunPython}
-          />
+          <KernelDraftMessage key={block.id} block={block} pythonRunner={effectivePythonRunner} />
         );
       case "subagent":
         return <KernelSubagentCard key={block.id} block={block} />;
@@ -151,7 +155,7 @@ export function KernelMessageList({
       case "compaction":
         return (
           <div key={block.id}>
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2.5 py-1 text-2xs text-muted-foreground">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-card backdrop-blur-glass px-2.5 py-1 text-2xs text-muted-foreground shadow-xs">
               <RefreshCw
                 className={cn("h-3 w-3", block.status === "running" && "motion-safe:animate-spin")}
                 aria-hidden
@@ -201,8 +205,7 @@ export function KernelMessageList({
           entry={entry}
           threadId={threadId ?? ""}
           renderExtra={renderNonGroupBlock}
-          pythonRunRecords={pythonRunRecords}
-          onRunPython={state.running ? undefined : onRunPython}
+          pythonRunner={effectivePythonRunner}
         />
       );
     }
@@ -211,8 +214,7 @@ export function KernelMessageList({
         <KernelDraftMessage
           key={entry.key}
           block={entry.block}
-          pythonRunRecords={pythonRunRecords}
-          onRunPython={state.running ? undefined : onRunPython}
+          pythonRunner={effectivePythonRunner}
         />
       );
     }

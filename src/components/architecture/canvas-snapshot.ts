@@ -177,9 +177,9 @@ export function collectCanvasSnapshot(api: ExcalidrawImperativeAPI): string {
   };
 
   const byId = new Map(elements.map((el) => [el.id, el]));
-  const lightInputs: SnapshotShapeInput[] = [];
+  const inputs: SnapshotShapeInput[] = [];
   for (const el of shapes) {
-    lightInputs.push({
+    inputs.push({
       id: el.id,
       type: snapshotType(el),
       bounds: { x: el.x, y: el.y, w: el.width, h: el.height },
@@ -188,11 +188,11 @@ export function collectCanvasSnapshot(api: ExcalidrawImperativeAPI): string {
     });
   }
   const listedIds = new Set(
-    readingOrder(lightInputs)
+    readingOrder(inputs)
       .slice(0, MAX_SNAPSHOT_SHAPES)
       .map((input) => input.id),
   );
-  const shapeInputs = lightInputs.map((input) => {
+  const shapeInputs = inputs.map((input) => {
     const el = listedIds.has(input.id) ? byId.get(input.id) : undefined;
     if (!el) return input;
     return { ...input, text: elementText(el, byId), arrowEnds: arrowEndsOf(el) };

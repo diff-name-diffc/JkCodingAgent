@@ -4,7 +4,7 @@
  */
 
 import { userMessageContent } from "../lib/chat-images";
-import type { KernelThreadEvent, KernelTokenUsage } from "../types/kernel";
+import type { KernelThreadEvent } from "../types/kernel";
 import {
   MAIN_OWNER,
   num,
@@ -362,12 +362,7 @@ export function applyKernelThreadEvent(
     case "contextCompactionFailed":
       return applyCompaction(state, ev);
     case "tokenCount":
-      return {
-        ...state,
-        totalTokens: num(data.totalTokens) ?? state.totalTokens,
-        usageIncomplete: data.usageIncomplete === true,
-        activeContextTokens: num(data.activeContextTokens) ?? state.activeContextTokens,
-      };
+      return state;
     case "warning": {
       const message = str(data.message);
       if (message.includes(RETRY_WARNING_MARKER)) {
@@ -405,16 +400,8 @@ export function applyKernelThreadEvent(
     }
     case "turnComplete":
     case "compactFinished":
-      return markKernelStreamEnded(state);
     case "turnFinished":
-      return markKernelStreamEnded({
-        ...state,
-        lastRun: {
-          usage: (data.usage ?? null) as KernelTokenUsage | null,
-          modelCalls: num(data.modelCalls),
-          modelRequestAttempts: num(data.modelRequestAttempts),
-        },
-      });
+      return markKernelStreamEnded(state);
     default:
       return state;
   }

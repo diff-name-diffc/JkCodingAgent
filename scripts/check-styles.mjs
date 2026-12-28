@@ -14,7 +14,6 @@ const STYLE_FILES = [
 
 function isThirdPartyOrRuntimeSelectorClass(name) {
   return (
-    name === "dark" ||
     name === "group" ||
     name === "peer" ||
     name === "shiki" ||
@@ -185,16 +184,25 @@ const dynamicCustomClasses = templateExpressions.filter(({ text, before }) => {
 });
 
 const customPropOwners = new Map();
+const themeDefinedProps = new Set();
 for (const root of roots) {
   root.walkDecls((decl) => {
-    if (!decl.prop.startsWith("--") || isInsideAtRule(decl, ["theme"])) return;
+    if (!decl.prop.startsWith("--")) return;
+    if (isInsideAtRule(decl, ["theme"])) {
+      if (decl.value !== "initial") themeDefinedProps.add(decl.prop);
+      return;
+    }
     if (!customPropOwners.has(decl.prop)) customPropOwners.set(decl.prop, []);
     customPropOwners.get(decl.prop).push(decl);
   });
 }
+const cssReferencedVars = new Set();
 const usedVars = new Set();
-const collectVarRefs = (value) => {
-  for (const match of value.matchAll(/var\(\s*(--[\w-]+)/g)) usedVars.add(match[1]);
+const collectVarRefs = (value, target = usedVars) => {
+  for (const match of value.matchAll(/var\(\s*(--[\w-]+)/g)) {
+    target.add(match[1]);
+    cssReferencedVars.add(match[1]);
+  }
 };
 for (const root of roots) {
   root.walkDecls((decl) => {
@@ -202,9 +210,17 @@ for (const root of roots) {
       if (decl.prop.startsWith("--")) collectVarRefs(decl.value);
     } else if (!decl.prop.startsWith("--")) {
       collectVarRefs(decl.value);
+    } else {
+      collectVarRefs(decl.value, cssReferencedVars);
     }
   });
 }
+const undefinedCustomProperties = [...cssReferencedVars]
+  .filter(
+    (name) =>
+      !customPropOwners.has(name) && !themeDefinedProps.has(name) && !name.startsWith("--radix-"),
+  )
+  .sort();
 for (const match of consumerSource.matchAll(/--[a-zA-Z][\w-]*/g)) usedVars.add(match[0]);
 const queue = [...usedVars];
 while (queue.length > 0) {
@@ -291,6 +307,9 @@ if (dynamicCustomClasses.length > 0) {
 }
 if (unusedCustomProperties.length > 0) {
   failures.push(`不可达的 CSS 自定义属性：${unusedCustomProperties.join(", ")}`);
+}
+if (undefinedCustomProperties.length > 0) {
+  failures.push(`引用但未定义的 CSS 自定义属性：${undefinedCustomProperties.join(", ")}`);
 }
 if (tokenViolations.size > 0) {
   failures.push(

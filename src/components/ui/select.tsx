@@ -4,7 +4,6 @@ import { Check, ChevronDown } from "lucide-react";
 import { cn } from "../../lib/cn";
 
 const Select = SelectPrimitive.Root;
-const SelectGroup = SelectPrimitive.Group;
 const SelectLabel = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Label>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Label>
@@ -25,14 +24,14 @@ const SelectTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      "flex h-control-lg pointer-coarse:min-h-control-touch w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-control-border bg-input px-3 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-muted-foreground",
+      "flex h-control-lg pointer-coarse:min-h-control-touch w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-control-border bg-input px-3 text-sm text-foreground shadow-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-muted-foreground",
       className,
     )}
     {...props}
   >
     {children}
     <SelectPrimitive.Icon asChild>
-      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+      <ChevronDown className="size-icon-sm shrink-0 text-muted-foreground" />
     </SelectPrimitive.Icon>
   </SelectPrimitive.Trigger>
 ));
@@ -48,7 +47,7 @@ const SelectContent = React.forwardRef<
       position={position}
       sideOffset={6}
       className={cn(
-        "z-popover max-h-72 min-w-select-trigger-width overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-md motion-safe:animate-fade-in",
+        "z-popover max-h-72 min-w-select-trigger-width overflow-hidden rounded-lg border border-border bg-popover backdrop-blur-glass backdrop-saturate-150 text-popover-foreground shadow-md motion-safe:animate-fade-in",
         className,
       )}
       {...props}
@@ -71,9 +70,9 @@ const SelectItem = React.forwardRef<
     )}
     {...props}
   >
-    <span className="absolute right-2 flex size-4 items-center justify-center">
+    <span className="absolute right-2 flex size-icon-md items-center justify-center">
       <SelectPrimitive.ItemIndicator>
-        <Check className="size-3.5 text-primary" />
+        <Check className="size-icon-sm text-link" />
       </SelectPrimitive.ItemIndicator>
     </span>
     <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
@@ -81,4 +80,4 @@ const SelectItem = React.forwardRef<
 ));
 SelectItem.displayName = SelectPrimitive.Item.displayName;
 
-export { Select, SelectGroup, SelectLabel, SelectValue, SelectTrigger, SelectContent, SelectItem };
+export { Select, SelectLabel, SelectValue, SelectTrigger, SelectContent, SelectItem };

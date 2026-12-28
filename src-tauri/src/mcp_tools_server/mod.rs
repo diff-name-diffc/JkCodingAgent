@@ -149,9 +149,9 @@ impl BusinessToolsMcpServer {
             .map_err(|e| format!("读取工具设置失败：{e:#}"))?;
         let (names, _) =
             turn_tools_and_prompt(&deps.db, &settings, &binding.kind, &binding.category_id)?;
-        let spec = self.dispatcher.spec(name).ok_or("未注册的业务工具")?;
+        let _spec = self.dispatcher.spec(name).ok_or("未注册的业务工具")?;
         if !ToolSurfacePolicy::for_selection(&binding.kind, &names)
-            .is_some_and(|policy| policy.allows(spec.group, name))
+            .is_some_and(|policy| policy.allows(name))
         {
             return Err(format!("当前会话未启用工具 {name}"));
         }

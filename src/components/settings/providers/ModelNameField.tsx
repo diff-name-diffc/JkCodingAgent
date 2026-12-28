@@ -123,7 +123,7 @@ export function ModelNameField({
           <Popover.Portal>
             <Popover.Content
               aria-label="从已获取列表选择模型"
-              className="z-popover w-popover-trigger-width overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-md motion-safe:animate-fade-in"
+              className="z-popover w-popover-trigger-width overflow-hidden rounded-xl border border-border bg-popover backdrop-blur-glass backdrop-saturate-150 text-popover-foreground shadow-md motion-safe:animate-fade-in"
               align="start"
               sideOffset={6}
               onOpenAutoFocus={(event) => {
@@ -198,9 +198,7 @@ export function ModelNameField({
                         aria-pressed={selected}
                         className={cn(
                           "flex min-h-8 w-full items-center rounded-md px-2.5 py-1.5 text-left font-mono text-xs focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring",
-                          selected
-                            ? "bg-primary-soft text-primary"
-                            : "text-foreground hover:bg-muted",
+                          selected ? "bg-primary-soft text-link" : "text-foreground hover:bg-muted",
                         )}
                         onClick={() => pickModel(item)}
                       >

@@ -77,6 +77,12 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 
 ## 行为约束
 
+### 内核仓库只读边界
+
+- 内核仓库（默认 `/Users/jk/work/rust/agent_core_cli/rust-intro`，或环境变量 `KERNEL_REPO_DIR`）是公共项目，不是本项目专用仓库。对它**只允许只读探索**（读取文件、Grep/Glob、`git log`/`git status`/`git diff` 等只读查询）。
+- **禁止修改内核仓库的任何文件**（源码、proto、配置、测试、脚本等），禁止执行任何改变其工作树或写入构建产物的操作（包括 `git checkout` / `git switch` / `git pull` / `git reset`、在内核目录内运行 `cargo build` / `cargo test` 等），也不为适配本项目去改动内核仓库。
+- 桌面端只能在本仓库内适配内核现有 gRPC 协议与 `capabilities`；需要内核新增能力时向用户说明，不代改内核。`scripts/sync-kernel.sh` / `pnpm kernel:sync`（含 `--skip-pull`）会在内核仓库内执行 checkout/pull 和 release 构建，**未经用户明确授权不得运行**。
+
 ### 格式化 / TS / 状态 / UI
 
 - 提交前必格式化：Rust `cargo fmt`（`src-tauri/`）；前端与脚本 `pnpm format`（覆盖 `src/` 与 `scripts/*.mjs`）。CI 另有 `cargo clippy --all-targets -- -D warnings`（必须零警告通过）与 `cargo fmt --check`。
@@ -90,7 +96,7 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 - 重 I/O、进程、网络、Git 一律 `spawn_blocking`，不阻塞主线程。
 - 持 `parking_lot::Mutex` 锁期间禁止 I/O；`Mutex` 获取禁止裸 `.unwrap()`。锁内只做内存读改写，事件发送/oneshot 解除放在锁外。
 - 用 `tauri::Emitter` 推事件或用 `Channel` 推流，不从命令返回超大数据。
-- 本地命令执行策略由 `tnbs-agent` 内核负责。宿主展示内核发起的确认并提交用户答复，不自动代选。远程业务 MCP 工具通过工具白名单、会话归属与参数校验后直接执行，保留 SSH 执行审计。
+- 本地命令执行策略由 `tnbs-agent` 内核负责。宿主默认展示内核发起的确认并提交用户答复，不自动代选；仅当用户显式开启会话输入框的「免审」开关（`src/kernel/auto-approve.ts`，内存态按会话隔离、重启重置）时，自动对 `kind=approval` 请求提交允许执行选项（`option_2`），开启瞬间与对账恢复也会放行存量待审批项。远程业务 MCP 工具通过工具白名单、会话归属与参数校验后直接执行，保留 SSH 执行审计。
 - 测试临时目录一律 `test_util::TempDirGuard`，禁止裸 `env::temp_dir()` + 手工清理。
 
 ### 样式

@@ -39,7 +39,7 @@ const BranchRow = memo(function BranchRow({
     <Button
       variant="ghost"
       disabled={disabled}
-      className={cn("w-full justify-start text-xs", selected && "bg-primary-soft text-primary")}
+      className={cn("w-full justify-start text-xs", selected && "bg-primary-soft text-link")}
       aria-pressed={selected}
       onClick={() => onChoose(branch)}
     >

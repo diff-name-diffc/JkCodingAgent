@@ -31,5 +31,6 @@ describe("cn custom design-token merging", () => {
     expect(cn("leading-content", "leading-6")).toBe("leading-6");
     expect(cn("leading-6", "leading-content")).toBe("leading-content");
     expect(cn("backdrop-blur-overlay", "backdrop-blur-sm")).toBe("backdrop-blur-sm");
+    expect(cn("backdrop-blur-glass", "backdrop-blur-sm")).toBe("backdrop-blur-sm");
   });
 });

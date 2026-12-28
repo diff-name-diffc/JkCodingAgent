@@ -31,8 +31,6 @@ export interface ChatCategoryAgentConfig {
   categoryName: string;
   allowedTools: string[];
   systemPrompt: string;
-  /** 当前普通聊天分类共享的工程/成果目录；会话临时目录仍独立。 */
-  projectDirectories: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -91,24 +89,14 @@ export interface PythonCodeRunRecord {
   status: PythonCodeRunStatus | string;
   stdout: string;
   stderr: string;
-  installedPackagesJson: string;
-  toolEventsJson: string;
   explanationMarkdown: string;
   errorReason?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export interface PythonRunToolEvent {
-  kind: string;
-  name: string;
-  detail: string;
-  createdAt: string;
-}
-
 export interface PythonRunEvent {
-  event:
-    "started" | "output" | "toolStarted" | "toolFinished" | "final" | "failed" | "stopped" | string;
+  event: "started" | "output" | "final" | "failed" | "stopped" | string;
   runId: string;
   workspaceId: string;
   messageId: string;
@@ -117,8 +105,6 @@ export interface PythonRunEvent {
     record?: PythonCodeRunRecord;
     stdout?: string;
     stderr?: string;
-    name?: string;
-    result?: string;
     error?: string;
     message?: string;
   };
@@ -129,6 +115,12 @@ export interface PythonCodeRunTarget {
   codeBlockIndex: number;
   code: string;
   codeHash: string;
+}
+
+export interface PythonRunnerBinding {
+  records: Record<string, PythonCodeRunRecord>;
+  onRun?: (target: PythonCodeRunTarget) => void;
+  onInspect?: (target: PythonCodeRunTarget) => void;
 }
 
 export interface ChatSession {

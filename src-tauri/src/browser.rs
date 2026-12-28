@@ -19,59 +19,8 @@ mod url;
 use profile::{import_chrome_profile_blocking, load_launch_options};
 pub(crate) use url::normalize_browser_url;
 
-/// 全局浏览器选项（app_config 表 `browser` 键），机器级用户偏好，不随项目走。
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
-pub struct BrowserConfig {
-    #[serde(default = "default_browser_enabled")]
-    pub enabled: bool,
-    #[serde(default)]
-    pub proxy: String,
-    #[serde(default)]
-    pub locale: String,
-    #[serde(default)]
-    pub timezone: String,
-    #[serde(default = "default_browser_viewport_width")]
-    pub viewport_width: u32,
-    #[serde(default = "default_browser_viewport_height")]
-    pub viewport_height: u32,
-}
-
-impl Default for BrowserConfig {
-    fn default() -> Self {
-        Self {
-            enabled: default_browser_enabled(),
-            proxy: String::new(),
-            locale: String::new(),
-            timezone: String::new(),
-            viewport_width: default_browser_viewport_width(),
-            viewport_height: default_browser_viewport_height(),
-        }
-    }
-}
-
-fn default_browser_enabled() -> bool {
-    true
-}
-
-fn default_browser_viewport_width() -> u32 {
-    1280
-}
-
-fn default_browser_viewport_height() -> u32 {
-    800
-}
-
-/// 读取全局浏览器配置；未配置时返回默认值。
-pub fn read_global_browser_config(
-    db: &crate::agent::db::DispatcherDb,
-) -> Result<BrowserConfig, String> {
-    match db.get_app_config_json(crate::agent::db::app_config::BROWSER_KEY) {
-        Ok(Some(raw)) => serde_json::from_str::<BrowserConfig>(&raw)
-            .map_err(|error| format!("解析全局浏览器配置失败：{error}")),
-        Ok(None) => Ok(BrowserConfig::default()),
-        Err(error) => Err(format!("读取全局浏览器配置失败：{error}")),
-    }
-}
+pub(super) const VIEWPORT_WIDTH: u32 = 1280;
+pub(super) const VIEWPORT_HEIGHT: u32 = 800;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,7 +51,6 @@ impl Drop for BrowserManager {
 struct BrowserLaunchOptions {
     user_data_dir: PathBuf,
     profile_directory: Option<String>,
-    config: BrowserConfig,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -13,7 +13,6 @@ import { useUIStore } from "../../stores/ui-store";
 import { useChatCategoriesQuery, useEditCategory } from "../../hooks/use-chat-queries";
 import { useToolCatalog } from "../../hooks/use-tool-catalog";
 import { resolveCategoryIcon } from "../../lib/category-icon";
-import { hexWithAlpha } from "../../lib/hex-alpha";
 import { isMcpToolName } from "../../lib/mcp-category-tools";
 import { useAhaSettings } from "../settings/use-aha-settings";
 import { businessSelection } from "../settings/tools/tool-selection";
@@ -165,27 +164,23 @@ const CategoryCard = memo(function CategoryCard({
   onEdit: (edit: Edit) => void;
 }) {
   const Icon = resolveCategoryIcon(category.icon);
-  const tint = hexWithAlpha(category.color, "19");
   const { setActiveChatCategoryId } = useAhaSettings();
   return (
-    <li className="group relative min-w-0 rounded-xl border border-border-subtle bg-card motion-safe:transition-colors hover:border-primary-border focus-within:border-primary">
+    <li className="group relative min-w-0 rounded-xl border border-border-subtle bg-card backdrop-blur-glass shadow-sm motion-safe:transition-colors hover:border-primary-border hover:bg-surface-elevated focus-within:border-primary">
       <button
         type="button"
         disabled={disabled}
         onClick={() => onPick(category.id)}
-        className="flex w-full min-w-0 items-center gap-3 rounded-xl py-5 pe-12 ps-4 text-left focus-visible:outline-2 focus-visible:outline-ring @sm:gap-4 @sm:py-6 @sm:ps-5"
+        className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl py-5 pe-12 ps-4 text-left focus-visible:outline-2 focus-visible:outline-ring @sm:gap-4 @sm:py-6 @sm:ps-5"
         aria-label={`在「${category.name}」中新建会话`}
       >
-        <span
-          style={tint ? { backgroundColor: tint, color: category.color } : undefined}
-          className="flex size-control-touch shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary"
-        >
+        <span className="flex size-control-touch shrink-0 items-center justify-center rounded-xl border border-primary-border bg-primary-soft text-link shadow-xs motion-safe:transition-colors group-hover:bg-primary/20">
           <Icon className="size-icon-lg" strokeWidth={1.8} aria-hidden />
         </span>
         <span className="min-w-0">
-          <span className="flex items-center gap-2 text-base font-semibold group-hover:text-primary">
+          <span className="flex items-center gap-2 text-base font-semibold group-hover:text-link">
             <span className="truncate">{category.name}</span>
-            <ArrowUpRight className="size-icon-sm shrink-0 text-primary" aria-hidden />
+            <ArrowUpRight className="size-icon-sm shrink-0 text-link" aria-hidden />
           </span>
           <span className="mt-1 block truncate text-xs leading-5 text-muted-foreground">
             {category.sessionCount} 个会话{count !== undefined && ` · ${count} 个工具`}

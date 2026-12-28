@@ -18,7 +18,7 @@ function connect() {
   return source;
 }
 
-const snapshot = { servers: [], audit: { records: [] } };
+const snapshot = { servers: [] };
 const rpc = vi.mocked(invoke);
 
 describe("SSH 服务器配置", () => {
@@ -65,7 +65,7 @@ describe("SSH 服务器配置", () => {
   });
 
   it("放弃保存失败的草稿不会重试写入，后续修改基于重读结果", async () => {
-    const persisted = { servers: [{ id: "original" }], audit: { records: [] } };
+    const persisted = { servers: [{ id: "original" }] };
     rpc
       .mockResolvedValueOnce(persisted)
       .mockRejectedValueOnce("写入失败")
@@ -103,7 +103,7 @@ describe("SSH 服务器配置", () => {
     const edited = { servers: [] };
     ssh.setConfig(() => edited);
     ssh.scheduleSave();
-    finish({ servers: [{ id: "old" }], audit: { records: [] } });
+    finish({ servers: [{ id: "old" }] });
     await refresh;
     rpc.mockResolvedValueOnce(edited);
     expect(await ssh.flush()).toBe(true);

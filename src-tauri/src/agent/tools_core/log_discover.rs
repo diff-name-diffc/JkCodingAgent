@@ -163,8 +163,6 @@ async fn execute_remote(
     let session_id = ssh_session_id(&deps.workspace_id, "discovery");
     deps.ssh_manager
         .execute(
-            deps.session_root.clone(),
-            deps.workspace_id.clone(),
             server_id.to_string(),
             session_id,
             command.to_string(),

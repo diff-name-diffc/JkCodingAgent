@@ -107,7 +107,6 @@ export function installHost(catalog) {
           maxOutputBytes: 65536,
         },
       ],
-      audit: { records: [] },
     },
     mcp_global_config_get: {
       mcpServers: {

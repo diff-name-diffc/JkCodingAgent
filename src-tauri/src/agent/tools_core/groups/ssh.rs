@@ -87,8 +87,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .deps
                     .ssh_manager
                     .execute(
-                        ctx.deps.session_root.clone(),
-                        ctx.deps.workspace_id.clone(),
                         server_id,
                         ctx.deps.workspace_id.clone(),
                         command,
@@ -130,8 +128,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .deps
                     .ssh_manager
                     .execute(
-                        ctx.deps.session_root.clone(),
-                        ctx.deps.workspace_id.clone(),
                         server_id.clone(),
                         ctx.deps.workspace_id.clone(),
                         TMUX_PREFLIGHT_COMMAND.to_string(),
@@ -158,8 +154,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .deps
                     .ssh_manager
                     .execute(
-                        ctx.deps.session_root.clone(),
-                        ctx.deps.workspace_id.clone(),
                         server_id,
                         ctx.deps.workspace_id.clone(),
                         TMUX_INSTALL_COMMAND.to_string(),
@@ -178,7 +172,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
         BusinessToolSpec {
             name: "sync_directory",
             group: ToolGroup::Ssh,
-            description: "通过 rsync/OpenSSH 将本地授权目录同步到远端服务器绝对 POSIX 路径，结果写入 SSH 审计记录。",
+            description: "通过 rsync/OpenSSH 将本地授权目录同步到远端服务器绝对 POSIX 路径。",
             input_schema: json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -192,9 +186,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["ssh_profile", "source", "destination"]
             }),
         },
-        |ctx| async move {
-                crate::agent::tools_core::sync_tool::run(&ctx.deps, ctx.args).await
-        },
+        |ctx| async move { crate::agent::tools_core::sync_tool::run(&ctx.deps, ctx.args).await },
     );
 
     dispatcher.register_tool(

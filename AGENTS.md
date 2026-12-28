@@ -42,7 +42,7 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 
 - `agent/tools_core/dispatcher.rs` 的 `ToolDispatcher::shared()` 持有唯一业务注册表。`business_tool_catalog()` 从中读取 SSH 9、交互终端 6、日志快照 6、图片 3 和浏览器 1。不得通过业务 MCP 重复提供内核的本地 shell、代码执行与文件读写。
 - `surface.rs` 的 `ToolSurfacePolicy::for_selection` 同时约束回合工具列表和实际调用。聊天和项目的空选择默认启用全部业务工具，`@business:none` 显式全关。内核将空的 `enabled_tools` 视为不限制，全关时省略 `jk-tools`。架构会话不挂载业务工具。
-- `mcp_tools_server/` 在回环地址提供无状态 HTTP MCP。`resolve_call_deps` 校验回合、线程、工具和目录绑定后传入依赖。调度器按顺序检查白名单、参数与本地路径，再调用处理器，日志只记分组、工具、状态与耗时。SSH 审计单独持久化。`agent/tool_policy.rs` 定义图片超时范围和默认值，`aha_list_agent_tools` 同步给界面。
+- `mcp_tools_server/` 在回环地址提供无状态 HTTP MCP。`resolve_call_deps` 校验回合、线程、工具和目录绑定后传入依赖。调度器按顺序检查白名单、参数与本地路径，再调用处理器，日志只记分组、工具、状态与耗时。SSH 执行审计由内核负责，宿主不持久化审计记录。`agent/tool_policy.rs` 定义图片超时范围和默认值，`aha_list_agent_tools` 同步给界面。
 - `mcp/` 合并 SQLite 全局注册表与项目 `.jkcodingagent/mcp.json`（同名覆盖）。普通聊天按分类选择 `mcp__<server>__<tool>`，服务器前缀由 `mcp/registry/resolve.rs` 的 `tool_prefix` 生成。项目级按服务启停，开关只写本地 `app_config`（按项目 ID 清理），避免将全局服务凭据复制进仓库。架构会话使用已启用的全局外部服务。每回合最多 32 台，含内置服务。外部连接和调用由内核执行。
 - `ssh_tool/` 的 `prompt_rules.rs`、`prompt_detect.rs`、`exec_drain.rs` 负责交互提示检测。已保存的主机指纹变更须经用户确认，重连时核对旧记录与新指纹后才替换。
 
@@ -52,12 +52,12 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 - `agent/state/mod.rs` — `DispatcherState`（`.manage()` 应用级聚合状态：DB、`McpRegistry`、SSH 管理器、`LogSnapshotManager`、`TermSessionRegistry`、`DispatcherAgentConfig`）。
 - `agent/config.rs` — `~/.jkcodingagent` 路径解析与 `skills` 目录创建、`DEFAULT_PLAIN_CHAT_SYSTEM_PROMPT`（`include_str!` 读取 `config/default-chat-system-prompt.txt`；前端 `use-aha-settings.ts` 的 `DEFAULT_CHAT_CATEGORY_SYSTEM_PROMPT` 以 `?raw` 导入同一文件，单一来源无需镜像测试）。
 - `agent/llm_client.rs` 只供单轮辅助请求和拉取模型。`agent/db/settings.rs` 统一模型库引用与用途，图片生成、编辑及测试共享 `agent/tools_core/image_api.rs`。
-- `agent/db/` — SQLite `~/.jkcodingagent/jkbot.sqlite3`（`schema.rs` 当前 `SCHEMA_VERSION = 21`）。基线表：`dispatcher_settings`（整对象 JSON `id='default'`）、`kernel_threads`（桌面侧分类/项目/自定义标题/cwd 绑定，非内核消息历史）、`chat_categories` + `chat_category_agent_configs`（工具白名单、提示词、Python 运行可用的共享目录 `project_directories_json`）、`chat_images`、`python_code_runs`、`projects`、`mcp_servers`、`app_config`，以及 `ssh_tool/db.rs` 的 SSH 表与各领域 `ensure_*_tx`。`kernel_threads.rs` 另管 `kernel.instance_id` 生成。
+- `agent/db/` — SQLite `~/.jkcodingagent/jkbot.sqlite3`（`schema.rs` 当前 `SCHEMA_VERSION = 22`）。基线表：`dispatcher_settings`（整对象 JSON `id='default'`）、`kernel_threads`（桌面侧分类/项目/自定义标题/cwd 绑定，非内核消息历史）、`chat_categories` + `chat_category_agent_configs`（工具白名单、提示词、Python 运行可用的共享目录 `project_directories_json`）、`chat_images`、`python_code_runs`、`projects`、`mcp_servers`、`app_config`，以及 `ssh_tool/db.rs` 的 SSH 表与各领域 `ensure_*_tx`。`kernel_threads.rs` 另管 `kernel.instance_id` 生成。
 - `agent/chat_workspace.rs`、`agent/commands/chat_files.rs` 管理会话专属 `plain-chat-browser/<thread_id>` 和附件。`chat_session_directory` 只查询有效聊天绑定，`chat_upload_file` 在写租约下独占创建。分类的 `projectDirectories` 供 Python 运行，不能作为通用文件授权。普通会话 cwd 在 `chat-workspaces/<cat>`，项目使用登记路径，画板使用 `architecture-workspaces/<uuid>`。
 - `agent/log_snapshot/` — 日志快照代次目录（存于 `{会话目录}/log-snapshots/{snapshot_id}/`，`current.json` 原子指向当前代次，`generations/<gen>/` 原文+清单+独立 FTS5 `index.sqlite3`）、元数据指纹/证据（`update.json` 指标、来源 `sourceChanged` 与 warnings）、搜索与分页精读。`LogSnapshotManager` 应用级共享。
 - `python_runner.rs` + `python_runner/` — 前端代码块触发的 Python 运行（命令 `python_runner_start` / `stop` / `list_results` / `clear_result` + `python-run-event` 事件）：uv venv、流式 stdout/stderr、超时/停止、基于项目摘要槽位模型的运行结果教学解释；文件清理与目录写租约（`shared/resources.rs` 互斥仲裁）。
 - `browser.rs` 与 `browser/` 提供 `browser_open_url` 和手动浏览面板。按线程绑定选择工作区，`browser_action` 串行处理导航和点击，预览按 `sessionId + observerId` 租约采集。Python 依赖、协议与测试见 `src-tauri/resources/browser-sidecar/README.md`。
-- `ssh_tool/` — SSH 执行、连接池、TOFU、执行审计、备忘录 `~/.jkcodingagent/ssh-memos/`、交互终端（`term/`：tmux/avt 屏幕模型）与目录同步（`sync/`）。
+- `ssh_tool/` — SSH 执行、连接池、TOFU、备忘录 `~/.jkcodingagent/ssh-memos/`、交互终端（`term/`：tmux/avt 屏幕模型）与目录同步（`sync/`）。
 - `project/storage.rs` 以系统目录选择器注册项目，已有项目用 ID 打开。`workspace/` 将文件操作限制在登记项目或聊天临时目录下。可编辑文本上限 2 MiB，超过时由 `rope.rs` 分页读取。`platform/clipboard_files.rs` 负责系统剪贴板。
 - `shell.rs` 用 `open_shell` 和 `shell_command` 管理 PTY，64 KiB 二进制帧按 xterm 消费进度归还额度。`scm/git/` 在登记仓库执行状态、历史、差异和提交。`architecture_canvas.rs` 按受限 ID 存储画板。
 
@@ -96,7 +96,7 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 - 重 I/O、进程、网络、Git 一律 `spawn_blocking`，不阻塞主线程。
 - 持 `parking_lot::Mutex` 锁期间禁止 I/O；`Mutex` 获取禁止裸 `.unwrap()`。锁内只做内存读改写，事件发送/oneshot 解除放在锁外。
 - 用 `tauri::Emitter` 推事件或用 `Channel` 推流，不从命令返回超大数据。
-- 本地命令执行策略由 `tnbs-agent` 内核负责。宿主默认展示内核发起的确认并提交用户答复，不自动代选；仅当用户显式开启会话输入框的「免审」开关（`src/kernel/auto-approve.ts`，内存态按会话隔离、重启重置）时，自动对 `kind=approval` 请求提交允许执行选项（`option_2`），开启瞬间与对账恢复也会放行存量待审批项。远程业务 MCP 工具通过工具白名单、会话归属与参数校验后直接执行，保留 SSH 执行审计。
+- 本地命令执行策略由 `tnbs-agent` 内核负责。宿主默认展示内核发起的确认并提交用户答复，不自动代选；仅当用户显式开启会话输入框的「免审」开关（`src/kernel/auto-approve.ts`，内存态按会话隔离、重启重置）时，自动对 `kind=approval` 请求提交允许执行选项（`option_2`），开启瞬间与对账恢复也会放行存量待审批项。远程业务 MCP 工具通过工具白名单、会话归属与参数校验后直接执行。
 - 测试临时目录一律 `test_util::TempDirGuard`，禁止裸 `env::temp_dir()` + 手工清理。
 
 ### 样式
@@ -120,7 +120,7 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 
 ### 存储 schema
 
-- 当前 v21（清理已下线的命令配置，v20 接入 `tnbs-agent` 内核，已 DROP 自研 `dispatcher_sessions` / `dispatcher_messages` / `dispatcher_tool_*` / `workflow_*` / `sub_agents*` / `session_keywords` 等表）。`chat_category_agent_configs.sub_agent_ids_json` 为历史遗留列（默认 `'[]'`），代码已不读写它；SQLite 外键/列变更遵循同样迁移流程。
+- 当前 v22（DROP 宿主自带 SSH 审计表 `ssh_audit_log` 并清理旧审计数据，审计职责移交内核；v21 清理已下线的命令配置，v20 接入 `tnbs-agent` 内核，已 DROP 自研 `dispatcher_sessions` / `dispatcher_messages` / `dispatcher_tool_*` / `workflow_*` / `sub_agents*` / `session_keywords` 等表）。`chat_category_agent_configs.sub_agent_ids_json` 为历史遗留列（默认 `'[]'`），代码已不读写它；SQLite 外键/列变更遵循同样迁移流程。
 - schema 变更四件套缺一不可：① 更新基线 DDL（`schema/baseline.rs` 或对应领域 `ensure_*_table_tx`）；② `schema.rs` 的 `SCHEMA_VERSION` +1 且 `init()` 追加 `if current_version < N` 事务迁移块（幂等，前置 `verify_shape` + `VACUUM INTO` 备份）；③ 破坏性 DROP 前先整库快照；④ 同步 Rust struct / TS 契约 / 相关测试。
 - **禁止改写历史迁移块**（`migration_v17.rs`–`migration_v21.rs` 与 `v16_prompts.rs` 冻结文案）；新默认提示词改 `config/default-chat-system-prompt.txt`，其他默认值改 `config.rs` 或当前 `schema/categories.rs` 种子。低于 v16 或 user_version=0 且非空库无迁移路径，按启动报错提示用户删库重建。
 - 开发阶段重置本地库：可运行 `scripts/reset-dev-data.sh`（`--dry-run` 预览；默认先备份到 `~/.jkcodingagent-backups/` 再重置 SQLite 数据库，`--full` 清整个数据目录，`--purge` 不备份），或退出应用后手动删 `~/.jkcodingagent/jkbot.sqlite3`（连同 `-wal`/`-shm`）。不要删分类共享工程目录。内核自身状态在 `~/.jkcodingagent/kernel-data/`。

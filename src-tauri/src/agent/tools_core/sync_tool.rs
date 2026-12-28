@@ -1,11 +1,10 @@
-//! `sync_directory` 执行与 SSH 审计落盘。
+//! `sync_directory` 执行。
 
 use serde_json::Value;
 
 use crate::agent::tool_error::ToolError;
 use crate::agent::tools_core::{BusinessToolDeps, ToolOutput};
 use crate::ssh_tool::sync::{SyncDirectory, SyncResult};
-use crate::ssh_tool::SshAuditRecord;
 
 pub(crate) async fn run(deps: &BusinessToolDeps, args: Value) -> Result<ToolOutput, ToolError> {
     let request: SyncDirectory = serde_json::from_value(args)
@@ -21,65 +20,10 @@ pub(crate) async fn run(deps: &BusinessToolDeps, args: Value) -> Result<ToolOutp
         .await
         .map_err(|e| ToolError::new(format!("错误：{e}")))?;
 
-    let result = deps
+    let result: SyncResult = deps
         .ssh_manager
-        .sync_directory(server, request.clone(), source, None)
-        .await;
-    let record = sync_audit_record(&deps.session_root, &deps.workspace_id, &request, &result);
-    let audit_error = deps.ssh_manager.append_sync_audit(record).await.err();
-
-    match result {
-        Ok(mut r) => {
-            r.audit_error = audit_error;
-            ToolOutput::json_pretty(&r)
-        }
-        Err(error) => Err(ToolError::new(match audit_error {
-            Some(audit) => format!("错误：{error}；写入 SSH 审计失败：{audit}"),
-            None => format!("错误：{error}"),
-        })),
-    }
-}
-
-fn sync_audit_record(
-    workspace: &std::path::Path,
-    workspace_id: &str,
-    request: &SyncDirectory,
-    result: &Result<SyncResult, String>,
-) -> SshAuditRecord {
-    let output = result.as_ref().ok();
-    SshAuditRecord {
-        created_at: chrono::Utc::now().to_rfc3339(),
-        workspace_path: workspace.to_string_lossy().into_owned(),
-        workspace_id: workspace_id.to_string(),
-        server_id: request.ssh_profile.clone(),
-        session_id: workspace_id.to_string(),
-        command: request.command_description(),
-        exit_code: output.and_then(|r| r.exit_code),
-        stdout: output
-            .map(|r| r.stdout.chars().take(8000).collect())
-            .unwrap_or_default(),
-        stderr: output
-            .map(|r| r.stderr.chars().take(8000).collect())
-            .unwrap_or_default(),
-        duration_ms: output.map(|r| u128::from(r.duration_ms)),
-        truncated: output.is_some_and(|r| {
-            r.truncated || r.stdout.chars().count() > 8000 || r.stderr.chars().count() > 8000
-        }),
-        interactive_blocked: false,
-        prompt_hint: None,
-        elevated: false,
-        error: result.as_ref().err().cloned().or_else(|| {
-            output.and_then(|r| {
-                if r.cancelled {
-                    Some("同步已取消".to_string())
-                } else if r.timed_out {
-                    Some("同步超时".to_string())
-                } else if r.exit_code != Some(0) {
-                    Some(format!("rsync 非零退出：{:?}", r.exit_code))
-                } else {
-                    None
-                }
-            })
-        }),
-    }
+        .sync_directory(server, request, source, None)
+        .await
+        .map_err(|error| ToolError::new(format!("错误：{error}")))?;
+    ToolOutput::json_pretty(&result)
 }

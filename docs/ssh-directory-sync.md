@@ -31,5 +31,4 @@
 
 - 工具授权、路径校验与 SSH 认证通过后直接同步。`delete=true` 可能删除远端文件，建议先用 `dry_run=true` 检查变更。
 - 传输超时取服务器 `defaultTimeoutSecs`（1–300 秒），认证阶段共用该超时预算。取消或超时终止整个本地 rsync/OpenSSH 进程组并回收。
-- 返回 MCP 文本 JSON，字段与 `SyncResult`（`camelCase`）一致：`sshProfile`、`source`、`destination`、`delete`、`dryRun`、`exitCode`、`cancelled`、`timedOut`、`durationMs`、`stdout`、`stderr`、`truncated`、`auditError`。
-- 审计写入失败不掩盖已发生的同步结果（非致命时写入 `auditError`）；致命执行错误直接返回错误文本并附审计错误（如有）。审计记录摘要 stdout/stderr 各截断至 8000 字符。
+- 返回 MCP 文本 JSON，字段与 `SyncResult`（`camelCase`）一致：`sshProfile`、`source`、`destination`、`delete`、`dryRun`、`exitCode`、`cancelled`、`timedOut`、`durationMs`、`stdout`、`stderr`、`truncated`。

@@ -65,8 +65,6 @@ export function applyToolEvent(state: KernelChatState, ev: KernelThreadEvent): K
       return upsertTool(state, callId, subagentId, (cur) => ({
         ...(cur ?? emptyTool(state, callId, subagentId)),
         name: str(data.name) || cur?.name || "",
-        decision: str(data.decision),
-        decisionSource: str(data.source),
       }));
     }
     case "toolCallBegin": {

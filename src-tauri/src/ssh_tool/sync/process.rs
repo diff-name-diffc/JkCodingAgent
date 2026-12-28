@@ -185,7 +185,6 @@ pub(super) fn run(
             stdout,
             stderr,
             truncated: out.truncated || err.truncated,
-            audit_error: None,
         })
     }
 }

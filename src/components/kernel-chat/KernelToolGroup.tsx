@@ -126,7 +126,6 @@ const ToolRow = memo(function ToolRow({ tool, threadId }: { tool: ToolBlock; thr
           <code className="font-mono text-xs">{shortName}</code>
         </span>
         <span className="ms-auto flex max-w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {tool.decision && <span className="break-all">{tool.decision}</span>}
           {duration && <span className="tabular-nums">{duration}</span>}
           <span className={color}>{label}</span>
           <ChevronRight aria-hidden className="size-icon-xs group-open/item:rotate-90" />

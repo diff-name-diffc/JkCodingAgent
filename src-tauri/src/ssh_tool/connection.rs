@@ -7,7 +7,6 @@ use russh::client::{self, Handle};
 use russh::keys::{PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use sha2::{Digest, Sha256};
 
-use super::audit::{sanitize_error_text, sanitize_ssh_error};
 use super::db::HostKeyChange;
 use super::validation::{expand_key_path, MAX_TIMEOUT_SECS};
 use super::{SshAuthMethod, SshDb, SshServerConfig};
@@ -357,6 +356,20 @@ async fn connect_once(
         .clone()
         .ok_or_else(|| ConnectError::permanent("SSH 握手未返回已校验的主机公钥".into()))?;
     Ok((handle, key))
+}
+
+pub(super) fn sanitize_ssh_error(prefix: &str, error: russh::Error) -> String {
+    format!("{prefix}：{}", sanitize_error_text(&error.to_string()))
+}
+
+pub(super) fn sanitize_error_text(error: &str) -> String {
+    error
+        .replace("password", "[redacted]")
+        .replace("Password", "[redacted]")
+        .replace("PASSWORD", "[redacted]")
+        .replace("passphrase", "[redacted]")
+        .replace("Passphrase", "[redacted]")
+        .replace("PASSPHRASE", "[redacted]")
 }
 
 #[cfg(test)]

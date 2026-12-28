@@ -5,7 +5,7 @@ mod process;
 mod tests;
 mod transport;
 
-use super::{SshAuditRecord, SshServerConfig, SshSessionManager};
+use super::{SshServerConfig, SshSessionManager};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{
@@ -42,7 +42,6 @@ pub(crate) struct SyncResult {
     pub stdout: String,
     pub stderr: String,
     pub truncated: bool,
-    pub audit_error: Option<String>,
 }
 
 impl SyncDirectory {
@@ -61,10 +60,6 @@ impl SyncDirectory {
         }
         Ok(())
     }
-
-    pub fn command_description(&self) -> String {
-        format!("sync_directory: 同步 source 目录内容到远端 destination；覆盖同名文件；delete=true 删除远端多余文件；dry_run=true 仅预演。{}", serde_json::to_string(self).expect("SyncDirectory is serializable"))
-    }
 }
 
 struct CancelOnDrop(Arc<AtomicBool>);
@@ -75,13 +70,6 @@ impl Drop for CancelOnDrop {
 }
 
 impl SshSessionManager {
-    pub(crate) async fn append_sync_audit(&self, record: SshAuditRecord) -> Result<(), String> {
-        let db = self.db.clone();
-        tokio::task::spawn_blocking(move || db.append_audit_record(&record))
-            .await
-            .map_err(|e| e.to_string())?
-    }
-
     pub(crate) async fn sync_directory(
         &self,
         server: SshServerConfig,

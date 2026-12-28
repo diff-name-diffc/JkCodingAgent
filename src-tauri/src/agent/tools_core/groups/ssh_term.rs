@@ -41,34 +41,6 @@ fn terminal(ctx: &ToolCallContext) -> Result<(String, String), ToolError> {
     Ok((id, server))
 }
 
-/// 已执行操作即使审计落盘失败也不能诱发重复发送，随结果明确给出警告。
-async fn record_activity(
-    ctx: &ToolCallContext,
-    server_id: String,
-    command: String,
-) -> Option<String> {
-    let deps = &ctx.deps;
-    deps.ssh_manager
-        .record_activity(
-            deps.session_root.clone(),
-            deps.workspace_id.clone(),
-            server_id,
-            command,
-        )
-        .await
-        .err()
-        .map(|e| format!("写入 SSH 终端审计失败：{e}"))
-}
-
-fn append_warning(note: &mut Option<String>, warning: Option<String>) {
-    if let Some(warning) = warning {
-        *note = Some(match note.take() {
-            Some(note) => format!("{note}；{warning}"),
-            None => warning,
-        });
-    }
-}
-
 pub(super) fn register(dispatcher: &mut ToolDispatcher) {
     dispatcher.register_tool(
         BusinessToolSpec {
@@ -100,13 +72,13 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     _ => TmuxPreference::Auto,
                 };
                 let tmux_session = string_arg(&ctx.args, "tmux_session");
-                let mut payload = ctx
+                let payload = ctx
                     .deps
                     .term_registry
                     .open(
                         &ctx.deps.ssh_manager,
                         TermOpenParams {
-                            server_id: server_id.clone(),
+                            server_id,
                             session_id: ctx.deps.workspace_id.clone(),
                             cols,
                             rows,
@@ -117,11 +89,6 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     )
                     .await
                     .map_err(map_term_err)?;
-                let activity = match payload.tmux_session.as_deref() {
-                    Some(name) => format!("ssh_term_open tmux new -A -s {name} ({cols}x{rows})"),
-                    None => format!("ssh_term_open shell ({cols}x{rows})"),
-                };
-                append_warning(&mut payload.note, record_activity(&ctx, server_id, activity).await);
                 ToolOutput::json_pretty(&payload)
         },
     );
@@ -184,7 +151,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
             }),
         },
         |ctx| async move {
-                let (term_id, server_id) = terminal(&ctx)?;
+                let (term_id, _) = terminal(&ctx)?;
                 let mut text = string_arg(&ctx.args, "text")
                     .ok_or_else(|| ToolError::new("错误：缺少必填参数 text"))?;
                 if ctx.args["enter"] == true {
@@ -199,8 +166,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                     .send_checked(&term_id, &text, require_paste)
                     .await
                     .map_err(map_term_err)?;
-                let warning = record_activity(&ctx, server_id, format!("ssh_term_send {term_id} ({} 字符)", text.chars().count())).await;
-                ToolOutput::json_pretty(&json!({ "ok": true, "term_id": term_id, "audit_error": warning }))
+                ToolOutput::json_pretty(&json!({ "ok": true, "term_id": term_id }))
         },
     );
 
@@ -251,22 +217,14 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
             }),
         },
         |ctx| async move {
-            let (term_id, server_id) = terminal(&ctx)?;
+            let (term_id, _) = terminal(&ctx)?;
             let kill_tmux = boolish_arg(&ctx.args, "kill_tmux").unwrap_or(false);
-            let mut payload = ctx
+            let payload = ctx
                 .deps
                 .term_registry
                 .close(&term_id, kill_tmux)
                 .await
                 .map_err(map_term_err)?;
-            let activity = match (kill_tmux, payload.tmux_session.as_deref()) {
-                (true, Some(name)) => format!("ssh_term_close tmux kill-session -t ={name}"),
-                _ => format!("ssh_term_close {term_id}"),
-            };
-            append_warning(
-                &mut payload.note,
-                record_activity(&ctx, server_id, activity).await,
-            );
             ToolOutput::json_pretty(&payload)
         },
     );

@@ -1,6 +1,6 @@
 //! 数据库 schema 初始化与版本管理（PRAGMA user_version 方案）。
 //!
-//! 当前版本 v21。全新库直接创建基线形态，v16..v20 旧库先备份再逐版本事务迁移；更低版本
+//! 当前版本 v22。全新库直接创建基线形态，v16..v21 旧库先备份再逐版本事务迁移；更低版本
 //! 或版本号高于当前库形态的库拒绝打开。
 //!
 //! ## 后续 schema 变更规范（详见 AGENTS.md「存储 schema 迁移」）
@@ -18,7 +18,8 @@ use anyhow::{Context, Result};
 /// v16：旧基线；v17：浏览器运行时与退役工具配置迁移；v18：普通聊天分类共享工程目录；
 /// v19：新增 `kernel_threads` 并解除图片/Python 记录对旧消息表外键；v20：下线自研 Agent 遗留表。
 /// v21：移除宿主命令审查的配置和审计附加字段。
-pub(crate) const SCHEMA_VERSION: i32 = 21;
+/// v22：DROP 宿主自带 SSH 审计表 `ssh_audit_log`（审计职责移交内核）。
+pub(crate) const SCHEMA_VERSION: i32 = 22;
 
 mod baseline;
 mod categories;
@@ -27,6 +28,7 @@ mod migration_v18;
 mod migration_v19;
 mod migration_v20;
 mod migration_v21;
+mod migration_v22;
 mod v16_prompts;
 
 #[cfg(test)]
@@ -55,7 +57,7 @@ impl DispatcherDb {
             .context("read PRAGMA user_version（数据库可能已损坏）")?;
 
         if current_version == SCHEMA_VERSION {
-            return migration_v21::verify_shape(&conn);
+            return migration_v22::verify_shape(&conn);
         }
         if current_version > SCHEMA_VERSION {
             // 版本号更高有两种来源：应用降级打开了新版写入的库，或（当前开发阶段
@@ -143,6 +145,14 @@ impl DispatcherDb {
             migration_v21::migrate(&tx)?;
             tx.pragma_update(None, "user_version", 21)?;
             tx.commit().context("commit schema v21 migration")?;
+        }
+        if current_version < 22 {
+            migration_v21::verify_shape(&conn)?;
+            migration_v22::backup(&conn, &self.path)?;
+            let tx = conn.transaction().context("begin schema v22 migration")?;
+            migration_v22::migrate(&tx)?;
+            tx.pragma_update(None, "user_version", 22)?;
+            tx.commit().context("commit schema v22 migration")?;
         }
         Ok(())
     }

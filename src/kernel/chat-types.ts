@@ -95,9 +95,6 @@ export interface ToolBlock extends BlockBase {
   status: ToolStatus;
   durationMs: number | null;
   attachments: KernelMediaAttachment[];
-  /** 审批决策（toolCallDecision）。 */
-  decision?: string;
-  decisionSource?: string;
 }
 
 export interface SubagentBlock extends BlockBase {

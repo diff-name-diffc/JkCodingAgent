@@ -146,10 +146,7 @@ pub(crate) async fn delete(
                 }
             }
             browser_guards.push(browser_manager.remove_session(state.db(), id).await?);
-            state
-                .term_registry()
-                .close_session_terms(&state.ssh_manager(), id)
-                .await;
+            state.term_registry().close_session_terms(id).await;
         }
     }
     let db = state.db().clone();

@@ -99,30 +99,6 @@ export interface SshToolsConfig {
   servers: SshServerConfig[];
 }
 
-export interface SshAuditRecord {
-  createdAt: string;
-  workspacePath: string;
-  workspaceId: string;
-  serverId: string;
-  sessionId: string;
-  command: string;
-  exitCode?: number | null;
-  stdout: string;
-  stderr: string;
-  durationMs?: number | null;
-  truncated: boolean;
-  interactiveBlocked?: boolean;
-  /** 终止时尾部命中的交互提示符类别（只读诊断；null/缺省表示没有）。 */
-  promptHint?: string | null;
-  /** 是否以 sudo 提权执行。 */
-  elevated?: boolean;
-  error?: string | null;
-}
-
-export interface SshAuditLog {
-  records: SshAuditRecord[];
-}
-
 /** 运维备忘录载荷（`ssh_tool_get_memo` / `ssh_tool_save_memo` 的返回）。 */
 export interface SshMemoPayload {
   /** 备忘录原文（Markdown）；空字符串表示尚无备忘录。 */

@@ -4,29 +4,13 @@ use tauri::State;
 use super::connection::{connect_with_approval, ConnectError};
 use super::db::HostKeyChange;
 use super::validation::validate_single_server;
-use super::{
-    memo, SshAuditLog, SshMemoPayload, SshServerConfig, SshSessionManager, SshToolsConfig,
-};
-
-/// 设置页一次性载荷（原 ssh_tool_load_config + ssh_tool_load_audit 合并）：
-/// 两个数据源在前端唯一消费点永远成对拉取，合并省一次 IPC 往返。
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SshSettingsSnapshot {
-    pub servers: Vec<SshServerConfig>,
-    pub audit: SshAuditLog,
-}
+use super::{memo, SshMemoPayload, SshServerConfig, SshSessionManager, SshToolsConfig};
 
 #[tauri::command]
 pub async fn ssh_tool_load_settings(
     manager: State<'_, SshSessionManager>,
-) -> Result<SshSettingsSnapshot, String> {
-    let config = manager.load_config_async().await?;
-    let audit = manager.load_audit_async().await?;
-    Ok(SshSettingsSnapshot {
-        servers: config.servers,
-        audit,
-    })
+) -> Result<SshToolsConfig, String> {
+    manager.load_config_async().await
 }
 
 #[tauri::command]

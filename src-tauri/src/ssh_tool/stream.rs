@@ -3,20 +3,15 @@ use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::{
-    CommandFailure, SshAuditRecord, SshExecResult, SshSessionKey, SshSessionManager,
-    SshStreamResult,
-};
+use super::{CommandFailure, SshSessionKey, SshSessionManager, SshStreamResult};
 
 impl SshSessionManager {
-    /// 流式执行远程命令并落盘。**前置条件：`destination` 必须位于 `workspace_path`
-    /// 下的快照暂存目录内**（调用方 `prepare_staging` 已按 snapshot_id/job_id 校验）；
-    /// 本函数不再重复校验，新增调用方必须先保证该条件，否则会写出工作区之外。
+    /// 流式执行远程命令并落盘。**前置条件：`destination` 必须位于会话快照暂存目录内**
+    /// （调用方 `prepare_staging` 已按 snapshot_id/job_id 校验）；本函数不再重复校验，
+    /// 新增调用方必须先保证该条件，否则会写出工作区之外。
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn execute_stream(
         &self,
-        workspace_path: PathBuf,
-        workspace_id: String,
         server_id: String,
         session_id: String,
         command: String,
@@ -71,48 +66,6 @@ impl SshSessionManager {
         };
         if result.as_ref().is_err_and(|failure| failure.stale) {
             self.drop_session(&key);
-        }
-        let audit_result: Result<SshExecResult, CommandFailure> = match &result {
-            Ok(stream) => {
-                let mut execution = stream.execution.clone();
-                execution.stdout = format!(
-                    "[远程日志已流式写入会话快照暂存区：{} bytes]",
-                    stream.bytes_written
-                );
-                Ok(execution)
-            }
-            Err(failure) => Err(CommandFailure {
-                message: failure.message.clone(),
-                stale: failure.stale,
-                kind: failure.kind,
-            }),
-        };
-        let record = SshAuditRecord::from_execution(
-            &workspace_path,
-            workspace_id,
-            server_id,
-            session_id,
-            command,
-            &audit_result,
-            elevate,
-        );
-        let ssh_db = self.db.clone();
-        let audit_error = tokio::task::spawn_blocking(move || ssh_db.append_audit_record(&record))
-            .await
-            .map_err(|error| CommandFailure::other(error.to_string()))?
-            .err();
-        if let Some(error) = audit_error {
-            eprintln!("[ssh-log-stream] 写入 SSH 审计失败：{error}");
-            if let Ok(stream) = &result {
-                let mut execution = stream.execution.clone();
-                execution
-                    .stderr
-                    .push_str(&format!("\n[警告：审计记录写入失败：{error}]"));
-                return Ok(SshStreamResult {
-                    execution,
-                    bytes_written: stream.bytes_written,
-                });
-            }
         }
         result
     }

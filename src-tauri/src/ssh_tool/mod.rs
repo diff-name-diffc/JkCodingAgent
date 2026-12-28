@@ -2,7 +2,6 @@ pub mod db;
 pub(crate) mod memo;
 pub(crate) mod term;
 
-mod audit;
 mod command_exec;
 mod command_stream;
 pub(crate) mod commands;
@@ -17,7 +16,6 @@ mod types;
 mod validation;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -25,8 +23,6 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use parking_lot::Mutex;
 use russh::client::Handle;
 
-#[cfg(test)]
-use audit::{truncate_for_audit, AUDIT_OUTPUT_CHARS};
 use command_exec::run_command_on_connection;
 pub use command_exec::MAX_STDIN_CHARS;
 pub(crate) use command_exec::{CommandFailure, CommandFailureKind};
@@ -34,8 +30,7 @@ use connection::{connect, SshClientHandler};
 pub use db::{SharedPool, SshDb};
 pub(crate) use types::SshStreamResult;
 pub use types::{
-    SshAuditLog, SshAuditRecord, SshAuthMethod, SshExecResult, SshMemoPayload, SshServerConfig,
-    SshServerSummary, SshToolsConfig,
+    SshAuthMethod, SshExecResult, SshMemoPayload, SshServerConfig, SshServerSummary, SshToolsConfig,
 };
 /// 单条命令 timeout_secs 的唯一定义（策略层夹紧、工具内夹紧、工具 schema
 /// 的 `maximum` 都引用它）。前端 `ssh-limits.ts` 镜像同一数值。
@@ -43,8 +38,6 @@ pub(crate) use validation::MAX_TIMEOUT_SECS as MAX_COMMAND_TIMEOUT_SECS;
 use validation::{
     validate_command, validate_config, validate_session_id, MAX_OUTPUT_BYTES, MAX_TIMEOUT_SECS,
 };
-
-const AUDIT_RECORD_LIMIT: usize = 100;
 
 /// POSIX 单引号转义：把字符串包进 `'...'`，其中单引号替换为 `'\''`。
 /// 命令执行（sudo 包装）、目录同步（rsync 参数）与 term 启动（tmux 命令
@@ -58,7 +51,7 @@ const CONNECTION_IDLE_SECS: u64 = 30 * 60;
 
 /// SSH 连接池与全局配置仓库。
 ///
-/// 配置（服务器凭据 / 主机密钥 / 审计）权威存储在全局 SQLite 库（`SshDb`），
+/// 配置（服务器凭据 / 主机密钥）权威存储在全局 SQLite 库（`SshDb`），
 /// 对所有项目与聊天上下文共享；本结构只额外持有跨命令复用的连接池。
 ///
 /// 并发模型（russh 多路复用）：
@@ -121,13 +114,6 @@ impl SshSessionManager {
     pub async fn load_config_async(&self) -> Result<SshToolsConfig, String> {
         let ssh_db = self.db.clone();
         tokio::task::spawn_blocking(move || ssh_db.load_config())
-            .await
-            .map_err(|error| error.to_string())?
-    }
-
-    pub async fn load_audit_async(&self) -> Result<SshAuditLog, String> {
-        let ssh_db = self.db.clone();
-        tokio::task::spawn_blocking(move || ssh_db.list_audit())
             .await
             .map_err(|error| error.to_string())?
     }
@@ -218,60 +204,8 @@ impl SshSessionManager {
             .map_err(|error| error.to_string())?
     }
 
-    /// `workspace_path` 仅作为审计元数据记录（配置已全局化，不再决定存储位置）。
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn execute(
-        &self,
-        workspace_path: PathBuf,
-        workspace_id: String,
-        server_id: String,
-        session_id: String,
-        command: String,
-        stdin: Option<String>,
-        timeout_secs: Option<u64>,
-        cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
-        elevate: bool,
-    ) -> Result<SshExecResult, CommandFailure> {
-        let mut result = self
-            .execute_command(
-                server_id.clone(),
-                session_id.clone(),
-                command.clone(),
-                stdin,
-                timeout_secs,
-                cancel_rx,
-                elevate,
-            )
-            .await;
-        let audit_record = SshAuditRecord::from_execution(
-            &workspace_path,
-            workspace_id,
-            server_id,
-            session_id,
-            command,
-            &result,
-            elevate,
-        );
-        let ssh_db = self.db.clone();
-        let audit_write =
-            tokio::task::spawn_blocking(move || ssh_db.append_audit_record(&audit_record))
-                .await
-                .map_err(|error| CommandFailure::other(error.to_string()))?;
-        if let Err(error) = audit_write {
-            // 命令已经执行过：审计失败不能伪装成命令失败。保留真实结果，
-            // 把审计写入失败作为警告附在 stderr 里返回。
-            eprintln!("[ssh-tool] 写入 SSH 审计记录失败：{error}");
-            if let Ok(output) = &mut result {
-                output
-                    .stderr
-                    .push_str(&format!("\n[警告：审计记录写入失败：{error}]"));
-            }
-        }
-        result
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn execute_command(
         &self,
         server_id: String,
         session_id: String,
@@ -303,7 +237,7 @@ impl SshSessionManager {
         // 提权：复用服务器配置的登录密码作 sudo 口令。sudo 认证口令与 SSH
         // 登录口令在多数机器上是同一份（sudo 默认校验调用者口令），故不新增
         // 独立凭据字段。口令只在传输层的 channel stdin 内出现，绝不出现在
-        // 命令串或审计正文中。密钥登录的服务器常未配置口令：
+        // 命令串或错误文本中。密钥登录的服务器常未配置口令：
         // 空口令的 sudo 包装必然认证失败，且会把空行留在 stdin 流里，提权前
         // 显式拒绝。
         let elevation = match elevate {
@@ -419,24 +353,5 @@ impl SshSessionManager {
 
     fn drop_session(&self, key: &SshSessionKey) {
         self.sessions.lock().remove(key);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn audit_truncation_keeps_head_and_tail() {
-        let short = "abc".repeat(100);
-        assert_eq!(truncate_for_audit(&short), short);
-
-        let long = "x".repeat(AUDIT_OUTPUT_CHARS + 5000);
-        let truncated = truncate_for_audit(&long);
-        assert!(truncated.contains("审计输出已截断"));
-        assert!(truncated.chars().count() < long.chars().count());
-        // 头尾各半保留
-        assert!(truncated.starts_with(&"x".repeat(AUDIT_OUTPUT_CHARS / 2)));
-        assert!(truncated.ends_with(&"x".repeat(AUDIT_OUTPUT_CHARS / 2)));
     }
 }

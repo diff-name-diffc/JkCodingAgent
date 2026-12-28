@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Download, Plus, RefreshCw, Server } from "lucide-react";
 import type { SshServerConfig } from "../../../types";
-import { SshAuditRecordList } from "./SshAuditRecordList";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { EmptyState } from "../../ui/empty-state";
 import { Section } from "../Section";
@@ -12,7 +11,6 @@ import { SshServerCard } from "./SshServerCard";
 import { SSH_DEFAULT_COMMAND_TIMEOUT_SECS } from "./ssh-limits";
 import { useSshServersConfig } from "./use-ssh-servers-config";
 import { Button } from "../../ui/button";
-import { Badge } from "../../ui/badge";
 
 const EMPTY_SERVER: SshServerConfig = {
   id: "",
@@ -31,12 +29,11 @@ const EMPTY_SERVER: SshServerConfig = {
   maxOutputBytes: 65536,
 };
 
-/** 服务器配置与执行记录。加载和自动保存由 useSshServersConfig 统一管理。 */
+/** 服务器配置。加载和自动保存由 useSshServersConfig 统一管理。 */
 export function SshServersPage() {
   const ssh = useSshServersConfig();
   const { config, setConfig, loading, loadError, saveError, scheduleSave, loadConfig } = ssh;
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [expandedAudit, setExpandedAudit] = useState<string | null>(null);
   const [pendingDeleteServer, setPendingDeleteServer] = useState<SshServerConfig | null>(null);
   // 导入本机 ~/.ssh/config：非空时展示选择对话框。
   const [importEntries, setImportEntries] = useState<SshServerConfig[] | null>(null);
@@ -237,25 +234,6 @@ export function SshServersPage() {
               ))}
             </div>
           )}
-        </div>
-      </Section>
-
-      <Section
-        id="ssh-audit"
-        title="SSH 审计记录"
-        description="保留最近 100 条记录，包括会话、命令和执行结果。"
-        aside={
-          <Badge variant="neutral" className="tabular-nums">
-            {ssh.audit.records.length}/100
-          </Badge>
-        }
-      >
-        <div>
-          <SshAuditRecordList
-            records={ssh.audit.records}
-            expandedAudit={expandedAudit}
-            onExpandedAuditChange={setExpandedAudit}
-          />
         </div>
       </Section>
 

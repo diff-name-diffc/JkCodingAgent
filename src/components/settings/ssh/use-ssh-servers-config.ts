@@ -1,12 +1,11 @@
 import { useCallback, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { SshAuditLog, SshToolsConfig } from "../../../types";
+import type { SshToolsConfig } from "../../../types";
 import { toast } from "../../Toast";
 import { useAutoSaveSource } from "../use-auto-save-source";
 
 export function useSshServersConfig() {
   const [config, setSnapshot] = useState<SshToolsConfig>({ servers: [] });
-  const [audit, setAudit] = useState<SshAuditLog>({ records: [] });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const latest = useRef<SshToolsConfig | null>(null);
@@ -62,12 +61,9 @@ export function useSshServersConfig() {
       if (!(await flush()) || id !== loadId.current || getStatus().dirty) return;
       const revision = getRevision();
       setLoadError(null);
-      const snapshot = await invoke<{ servers: SshToolsConfig["servers"]; audit: SshAuditLog }>(
-        "ssh_tool_load_settings",
-      );
+      const snapshot = await invoke<SshToolsConfig>("ssh_tool_load_settings");
       if (id !== loadId.current || revision !== getRevision()) return;
       replace({ servers: snapshot.servers });
-      setAudit(snapshot.audit);
     } catch (err) {
       if (id === loadId.current) setLoadError(String(err));
     } finally {
@@ -86,7 +82,6 @@ export function useSshServersConfig() {
   return {
     config,
     setConfig,
-    audit,
     loading,
     loadError,
     saveError,

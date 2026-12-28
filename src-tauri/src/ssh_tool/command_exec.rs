@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::audit::{sanitize_error_text, sanitize_ssh_error};
+use super::connection::{sanitize_error_text, sanitize_ssh_error};
 use super::exec_drain::{
     drain_channel, finalize_output, tail_snippet, DrainOutcome, Drained, PROMPT_IDLE_SECS,
 };
@@ -92,8 +92,8 @@ impl CommandFailure {
 /// stdin 读口令）；但它**不能**强制 sudo 读 stdin——NOPASSWD 规则或 root
 /// 登录时 sudo 不消费首行，口令会留在流里被被包裹命令的 stdin 读到、可能随
 /// stdout 回显，故出口处对口令字面量做统一掩码（`mask_secret_in_outputs`），
-/// 确保凭据不进入执行结果 / 审计 / LLM 上下文。`-p ''` 抑制提示符，不会命中
-/// 交互检测。口令绝不进入命令串 / 审计。
+/// 确保凭据不进入执行结果 / LLM 上下文。`-p ''` 抑制提示符，不会命中
+/// 交互检测。口令绝不进入命令串。
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_command_on_connection(
     connection: &Arc<SshConnection>,
@@ -232,7 +232,7 @@ pub(super) async fn run_command_on_connection(
         exit_signal,
     } = drain_channel(&mut channel, max_output_bytes, deadline, cancel).await;
     // 只读诊断：终止瞬间尾部是否停在提示符上。硬超时/信号终止也会记录，
-    // 这样「尾部像在等交互、但没等到证据窗口」的情况能在审计里复盘。
+    // 这样「尾部像在等交互、但没等到证据窗口」的情况能通过 prompt_hint 复盘。
     let prompt_hint = prompt_evidence(&stdout_tail, &stderr_tail);
 
     // 通道已排空但未取得退出码、连接已关闭：命令大概率已在远端执行，重试会让
@@ -296,7 +296,7 @@ pub(super) async fn run_command_on_connection(
     }
     // NOPASSWD / root 场景 sudo 不读 stdin，首行口令可能被被包裹命令读到并随
     // stdout / stderr 回显：出口处对最终输出做口令字面量掩码（含交互检测附录、
-    // stdin 写入提示等所有拼接文本），凭据绝不进入结果 / 审计 / LLM 上下文。
+    // stdin 写入提示等所有拼接文本），凭据绝不进入结果 / LLM 上下文。
     if let Some(password) = elevation.filter(|password| !password.is_empty()) {
         stdout = stdout.replace(password, SECRET_MASK);
         stderr = stderr.replace(password, SECRET_MASK);

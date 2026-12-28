@@ -242,8 +242,6 @@ async fn execute_update_inner(
                     let result = context
                         .ssh_manager
                         .execute_stream(
-                            context.session_root.clone(),
-                            context.workspace_id.clone(),
                             source.server_id().unwrap_or_default().to_string(),
                             session_id.clone(),
                             command,

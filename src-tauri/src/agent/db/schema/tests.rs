@@ -105,6 +105,7 @@ fn fresh_database_creates_baseline_and_seeds() {
         "dispatcher_tool_runs",
         "workflow_plans",
         "sub_agents",
+        "ssh_audit_log",
     ] {
         let exists: i64 = conn
             .query_row(
@@ -129,6 +130,7 @@ fn v17_upgrade_preserves_category_settings_and_defaults_directories_to_empty() {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS sub_agents (id TEXT PRIMARY KEY, config_json TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1);
              CREATE TABLE IF NOT EXISTS workflow_plans (id TEXT PRIMARY KEY, definition_json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS ssh_audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, server_id TEXT NOT NULL, record_json TEXT NOT NULL);
              ALTER TABLE chat_category_agent_configs DROP COLUMN project_directories_json;
              UPDATE chat_category_agent_configs SET system_prompt = '用户定制提示词' WHERE category_id = 'tech';
              PRAGMA user_version = 17;",
@@ -238,65 +240,61 @@ fn current_schema_without_project_directories_is_rejected() {
             .unwrap();
     }
     let error = DispatcherDb::new(path).unwrap_err();
-    assert!(error.to_string().contains("v21"), "{error:#}");
+    assert!(error.to_string().contains("v22"), "{error:#}");
 }
 
 #[test]
 fn v21_removes_obsolete_fields_without_losing_settings_or_execution_status() {
     let (path, dir) = temp_db("v21");
-    {
-        let db = DispatcherDb::new(path.clone()).unwrap();
-        db.conn()
-            .unwrap()
-            .execute_batch(
-                r#"
-            INSERT INTO dispatcher_settings (settings_json) VALUES
-                ('{"theme":"dark","review":{"systemPrompt":"old"},"modelLibrary":[]}');
-            INSERT INTO ssh_servers VALUES
-                ('one','{"id":"one","password":"keep","reviewEnabled":false}', 'now');
-            INSERT INTO ssh_audit_log (created_at,server_id,record_json) VALUES
-                ('now','one','{"command":"a","error":null,"review":{"allowed":false}}'),
-                ('now','one','{"command":"b","exitCode":0,"review":{"allowed":true}}'),
-                ('now','one','{"command":"c","error":"timeout","review":null}');
-            PRAGMA user_version = 20;
-        "#,
-            )
-            .unwrap();
-    }
-    let db = DispatcherDb::new(path).unwrap();
+    let db = DispatcherDb::new(path.clone()).unwrap();
     let mut conn = db.conn().unwrap();
+    conn.execute_batch(
+        r#"
+        CREATE TABLE ssh_audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            server_id TEXT NOT NULL,
+            record_json TEXT NOT NULL
+        );
+        INSERT INTO dispatcher_settings (settings_json) VALUES
+            ('{"theme":"dark","review":{"systemPrompt":"old"},"modelLibrary":[]}');
+        INSERT INTO ssh_servers VALUES
+            ('one','{"id":"one","password":"keep","reviewEnabled":false}', 'now');
+        INSERT INTO ssh_audit_log (created_at,server_id,record_json) VALUES
+            ('now','one','{"command":"a","error":null,"review":{"allowed":false}}'),
+            ('now','one','{"command":"b","exitCode":0,"review":{"allowed":true}}'),
+            ('now','one','{"command":"c","error":"timeout","review":null}');
+    "#,
+    )
+    .unwrap();
+    super::migration_v21::backup(&conn, &path).unwrap();
     let tx = conn.transaction().unwrap();
-    assert_eq!(
-        tx.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
-            .unwrap(),
-        21
-    );
-    let read = |sql| -> String { tx.query_row(sql, [], |row| row.get(0)).unwrap() };
-    let check = || {
-        assert_eq!(
-            read("SELECT settings_json FROM dispatcher_settings"),
-            r#"{"theme":"dark","modelLibrary":[]}"#
-        );
-        assert_eq!(
-            read("SELECT config_json FROM ssh_servers"),
-            r#"{"id":"one","password":"keep"}"#
-        );
-        assert_eq!(
-            read("SELECT record_json FROM ssh_audit_log WHERE id=1"),
-            r#"{"command":"a","error":"命令未执行"}"#
-        );
-        assert_eq!(
-            read("SELECT record_json FROM ssh_audit_log WHERE id=2"),
-            r#"{"command":"b","exitCode":0}"#
-        );
-        assert_eq!(
-            read("SELECT record_json FROM ssh_audit_log WHERE id=3"),
-            r#"{"command":"c","error":"timeout"}"#
-        );
-    };
-    check();
     super::migration_v21::migrate(&tx).unwrap();
-    check();
+    super::migration_v21::migrate(&tx).unwrap();
+    let read = |sql| -> String { tx.query_row(sql, [], |row| row.get(0)).unwrap() };
+    assert_eq!(
+        read("SELECT settings_json FROM dispatcher_settings"),
+        r#"{"theme":"dark","modelLibrary":[]}"#
+    );
+    assert_eq!(
+        read("SELECT config_json FROM ssh_servers"),
+        r#"{"id":"one","password":"keep"}"#
+    );
+    assert_eq!(
+        read("SELECT record_json FROM ssh_audit_log WHERE id=1"),
+        r#"{"command":"a","error":"命令未执行"}"#
+    );
+    assert_eq!(
+        read("SELECT record_json FROM ssh_audit_log WHERE id=2"),
+        r#"{"command":"b","exitCode":0}"#
+    );
+    assert_eq!(
+        read("SELECT record_json FROM ssh_audit_log WHERE id=3"),
+        r#"{"command":"c","error":"timeout"}"#
+    );
+    tx.commit().unwrap();
+    drop(conn);
+    drop(db);
     let backup = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -320,6 +318,77 @@ fn v21_removes_obsolete_fields_without_losing_settings_or_execution_status() {
 }
 
 #[test]
+fn v22_drops_ssh_audit_log_with_snapshot_backup() {
+    let (path, dir) = temp_db("v22-drop-audit");
+    {
+        let db = DispatcherDb::new(path.clone()).unwrap();
+        db.conn()
+            .unwrap()
+            .execute_batch(
+                r#"
+            CREATE TABLE ssh_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                server_id TEXT NOT NULL,
+                record_json TEXT NOT NULL
+            );
+            CREATE INDEX idx_ssh_audit_log_server ON ssh_audit_log(server_id, id DESC);
+            INSERT INTO ssh_audit_log (created_at, server_id, record_json)
+                VALUES ('now', 'one', '{"command":"ls"}');
+            INSERT INTO ssh_servers VALUES ('one', '{"id":"one"}', 'now');
+            PRAGMA user_version = 21;
+        "#,
+            )
+            .unwrap();
+    }
+    {
+        let db = DispatcherDb::new(path.clone()).unwrap();
+        let conn = db.conn().unwrap();
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, super::SCHEMA_VERSION);
+        let audit_tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ssh_audit_log'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(audit_tables, 0, "v22 迁移后 ssh_audit_log 表必须删除");
+        assert_eq!(
+            conn.query_row(
+                "SELECT config_json FROM ssh_servers WHERE id='one'",
+                [],
+                |row| row.get::<_, String>(0)
+            )
+            .unwrap(),
+            r#"{"id":"one"}"#
+        );
+    }
+    // 重复打开走 v22 fast path，verify_shape 正常通过。
+    drop(DispatcherDb::new(path).unwrap());
+    let backup = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("pre-v22-")
+        })
+        .expect("DROP 前必须做整库快照备份");
+    let old = rusqlite::Connection::open(backup).unwrap();
+    assert_eq!(
+        old.query_row("SELECT COUNT(*) FROM ssh_audit_log", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        1,
+        "DROP 前的整库快照保留旧审计数据"
+    );
+}
+
+#[test]
 fn v21_invalid_json_rolls_back_all_changes() {
     let (path, _dir) = temp_db("v21-invalid");
     {
@@ -328,6 +397,7 @@ fn v21_invalid_json_rolls_back_all_changes() {
             .unwrap()
             .execute_batch(
                 r#"
+            CREATE TABLE IF NOT EXISTS ssh_audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, server_id TEXT NOT NULL, record_json TEXT NOT NULL);
             INSERT INTO dispatcher_settings (settings_json) VALUES ('{"review":{}}');
             INSERT INTO ssh_servers VALUES ('one','broken','now');
             PRAGMA user_version = 20;

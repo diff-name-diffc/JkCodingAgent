@@ -93,7 +93,7 @@ pub struct SshExecResult {
     pub duration_ms: u128,
     pub truncated: bool,
     pub interactive_blocked: bool,
-    /// 是否以 sudo 提权执行（审计与前端展示用）。
+    /// 是否以 sudo 提权执行（结果展示用）。
     #[serde(default)]
     pub elevated: bool,
     /// 终止瞬间尾部命中的交互提示符类别（None = 输出没有停在提示符上）。
@@ -106,38 +106,6 @@ pub struct SshExecResult {
 pub(crate) struct SshStreamResult {
     pub execution: SshExecResult,
     pub bytes_written: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct SshAuditLog {
-    #[serde(default)]
-    pub records: Vec<SshAuditRecord>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SshAuditRecord {
-    pub created_at: String,
-    pub workspace_path: String,
-    pub workspace_id: String,
-    pub server_id: String,
-    pub session_id: String,
-    pub command: String,
-    pub exit_code: Option<i32>,
-    pub stdout: String,
-    pub stderr: String,
-    pub duration_ms: Option<u128>,
-    pub truncated: bool,
-    #[serde(default)]
-    pub interactive_blocked: bool,
-    /// 终止时尾部命中的提示符类别（只读诊断；None 表示没有）。
-    #[serde(default)]
-    pub prompt_hint: Option<String>,
-    /// 是否请求以 sudo 提权执行。
-    #[serde(default)]
-    pub elevated: bool,
-    pub error: Option<String>,
 }
 
 fn default_enabled() -> bool {

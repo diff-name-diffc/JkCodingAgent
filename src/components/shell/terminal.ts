@@ -5,10 +5,10 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { readCodeTypography } from "../../lib/design-tokens";
 
 const terminalColors = {
-  background: "#101114",
+  background: "#0E121B",
   foreground: "#e4e6ed",
   cursor: "#66b0ff",
-  cursorAccent: "#101114",
+  cursorAccent: "#0E121B",
   selectionBackground: "#234570",
   black: "#1d1f26",
   red: "#f87171",

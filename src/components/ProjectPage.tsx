@@ -208,7 +208,7 @@ export function ProjectPage({
       )}
       <div
         ref={container}
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/82"
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background/50"
       >
         <ProjectWorkbench
           project={project}

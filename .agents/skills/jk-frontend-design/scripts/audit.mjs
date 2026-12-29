@@ -46,7 +46,7 @@ export function inspectLayout({ scene, width, height }) {
   // 以下是产品使用的等宽栅格。比较相邻卡片的实际坐标与栅格声明，防止局部偏移或间距叠加。
   const gridSelector = {
     chat: 'main [aria-label="对话分类"]',
-    settings: '[aria-label="模型服务分类"]',
+    settings: '[aria-label="服务商列表"]',
   }[scene];
   if (gridSelector) {
     const grid = root.querySelector(gridSelector);

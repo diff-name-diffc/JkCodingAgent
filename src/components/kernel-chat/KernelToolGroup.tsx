@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   Check,
   ChevronRight,
+  Copy,
   Loader2,
   X,
   CircleHelp,
@@ -16,10 +17,12 @@ import {
 import type { KernelMediaAttachment } from "../../types/kernel";
 import type { ToolBlock, ToolStatus } from "../../kernel/chat-types";
 import { cn } from "../../lib/cn";
+import { useCopy } from "../../hooks/use-copy";
+import { formatToolCopyText } from "./tool-copy";
 
 const TOOL_STATE = {
   running: { label: "执行中", icon: Loader2, color: "text-primary" },
-  interactive: { label: "会话运行中", icon: Terminal, color: "text-primary" },
+  interactive: { label: "后台进程未退出", icon: Terminal, color: "text-muted-foreground" },
   error: { label: "失败", icon: X, color: "text-destructive" },
   success: { label: "完成", icon: Check, color: "text-success" },
   cancelled: { label: "已取消", icon: CircleSlash, color: "text-muted-foreground" },
@@ -30,7 +33,10 @@ export function ToolSummary({ items }: { items: ToolBlock[] }) {
   if (!items.length) return null;
   const counts = new Map<ToolStatus, number>();
   for (const { status } of items) {
-    if (status !== "success") counts.set(status, (counts.get(status) ?? 0) + 1);
+    // interactive 只表示工具已返回后底层 shell 会话仍存活（历史回放态），工具调用本身已完成。
+    // 摘要按工具调用结果统计，与直播 ToolCallEnd 的 success 口径一致，不把存活进程当成运行中的回合。
+    if (status !== "success" && status !== "interactive")
+      counts.set(status, (counts.get(status) ?? 0) + 1);
   }
   return (
     <span className="ms-auto inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-2xs tabular-nums">
@@ -106,6 +112,8 @@ const ToolRow = memo(function ToolRow({ tool, threadId }: { tool: ToolBlock; thr
   const { server, shortName } = parseServerPrefix(tool.name);
   const { icon: StatusIcon, color, label } = TOOL_STATE[tool.status];
   const duration = formatDuration(tool.durationMs);
+  const failed = tool.status === "error";
+  const { copied, copy } = useCopy(failed ? formatToolCopyText(tool, threadId) : "");
   return (
     <details className="group/item" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="flex min-h-control-lg cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-xs motion-safe:transition-colors hover:bg-muted pointer-coarse:min-h-control-touch [&::-webkit-details-marker]:hidden">
@@ -127,7 +135,32 @@ const ToolRow = memo(function ToolRow({ tool, threadId }: { tool: ToolBlock; thr
         </span>
         <span className="ms-auto flex max-w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {duration && <span className="tabular-nums">{duration}</span>}
-          <span className={color}>{label}</span>
+          <span
+            className={color}
+            title={
+              tool.status === "interactive"
+                ? "工具调用已完成，底层 shell 会话仍在后台运行"
+                : undefined
+            }
+          >
+            {label}
+          </span>
+          {failed && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground hover:text-foreground"
+              aria-label={copied ? "已复制工具调用与响应信息" : "复制工具调用与响应信息"}
+              title={copied ? "已复制" : "复制工具调用与响应信息"}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                void copy();
+              }}
+            >
+              {copied ? <Check /> : <Copy />}
+            </Button>
+          )}
           <ChevronRight aria-hidden className="size-icon-xs group-open/item:rotate-90" />
         </span>
       </summary>

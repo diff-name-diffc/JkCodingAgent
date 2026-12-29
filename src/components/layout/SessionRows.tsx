@@ -47,7 +47,7 @@ const SessionRow = memo(function SessionRow({
       className={cn(
         "flex min-h-14 min-w-0 items-center gap-1 rounded-lg border pe-1 ps-3",
         active
-          ? "border-border-subtle bg-surface-hover shadow-xs"
+          ? "border-primary-border bg-surface-selected shadow-xs"
           : "border-transparent hover:bg-surface-hover/70 focus-within:bg-muted",
       )}
     >

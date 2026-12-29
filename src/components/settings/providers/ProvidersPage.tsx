@@ -3,115 +3,80 @@ import { Plus, Server } from "lucide-react";
 import { useAhaSettings } from "../use-aha-settings";
 import { Section } from "../Section";
 import { EmptyState } from "../../ui/empty-state";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
 import { Button } from "../../ui/button";
 import type { ModelCategory } from "../../../types";
-import {
-  CATEGORY_DEFS,
-  PURPOSE_DEFS,
-  createEntry,
-  entriesForCategory,
-  getPurposeBinding,
-  entryUsageTitles,
-  patchLibraryEntry,
-  removeLibraryEntry,
-} from "./model-library";
-import { ModelEntryCard } from "./ModelEntryCard";
+import { createProvider, PURPOSE_DEFS } from "./model-library";
+import { ProviderCard } from "./ProviderCard";
 import { PurposeSelect } from "./PurposeSelect";
 
 export function ProvidersPage({ initialCategory = "text" }: { initialCategory?: ModelCategory }) {
   const { settings, updateSettings } = useAhaSettings();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   if (!settings) return null;
+  const providers = settings.modelProviders ?? [];
 
-  function addModel(category: ModelCategory) {
-    const entry = createEntry(category);
+  function addProvider() {
+    const provider = createProvider();
     updateSettings(
-      (prev) => ({ ...prev, modelLibrary: [entry, ...prev.modelLibrary] }),
-      "model:" + entry.id,
+      (prev) => ({
+        ...prev,
+        modelProviders: [provider, ...(prev.modelProviders ?? [])],
+      }),
+      "provider:" + provider.id,
     );
-    setExpandedId(entry.id);
+    setExpandedId(provider.id);
   }
 
   return (
-    <Tabs className="@container" defaultValue={initialCategory}>
-      <TabsList
-        aria-label="模型服务分类"
-        className="grid h-auto w-full grid-cols-2 @xs:grid-cols-4 @lg:w-fit"
+    <div className="@container space-y-6">
+      <Section
+        title="模型服务商"
+        description="API 地址与 Key 只在服务商上配置一次，同一服务商可挂载多个模型并分别绑定用途。"
+        aside={
+          <Button size="sm" className="ms-auto" onClick={addProvider}>
+            <Plus aria-hidden />
+            添加服务商
+          </Button>
+        }
       >
-        {CATEGORY_DEFS.map((def) => (
-          <TabsTrigger
-            key={def.category}
-            value={def.category}
-            className="h-control-md px-1 @lg:px-4"
-          >
-            {def.label}
-          </TabsTrigger>
-        ))}
-      </TabsList>
-      {CATEGORY_DEFS.map((def) => {
-        const entries = entriesForCategory(settings.modelLibrary, def.category);
-        const enabled = entries.filter((entry) => entry.enabled);
-        const purposes = PURPOSE_DEFS.filter((purpose) => purpose.category === def.category);
-        const bound = purposes.some((def) => getPurposeBinding(settings, def.kind));
-        return (
-          <TabsContent key={def.category} value={def.category} className="mt-6 space-y-6">
-            <Section
-              title={def.label + "模型"}
-              aside={
-                <Button size="sm" className="ms-auto" onClick={() => addModel(def.category)}>
-                  <Plus aria-hidden />
-                  添加模型
-                </Button>
-              }
-            >
-              {!entries.length ? (
-                <EmptyState
-                  icon={<Server />}
-                  title="尚未添加模型"
-                  description={"添加后可用于" + purposes.map((def) => def.title).join("、") + "。"}
-                  className="rounded-lg border border-dashed border-border bg-background py-8"
-                />
-              ) : (
-                <div className="space-y-2">
-                  {entries.map((entry) => (
-                    <ModelEntryCard
-                      key={entry.id}
-                      entry={entry}
-                      def={def}
-                      expanded={expandedId === entry.id}
-                      usageTitles={entryUsageTitles(settings, entry)}
-                      onToggleExpand={() =>
-                        setExpandedId(expandedId === entry.id ? null : entry.id)
-                      }
-                      onPatch={(patch) =>
-                        updateSettings(
-                          (prev) => patchLibraryEntry(prev, entry.id, patch),
-                          "model:" + entry.id,
-                        )
-                      }
-                      onRemove={() => updateSettings((prev) => removeLibraryEntry(prev, entry.id))}
-                    />
-                  ))}
-                </div>
-              )}
-            </Section>
-            {(enabled.length > 0 || bound) && (
-              <Section title="模型用途">
-                <div
-                  aria-label="模型用途"
-                  role="group"
-                  className="divide-y divide-border-subtle border-y border-border-subtle"
-                >
-                  {purposes.map((purpose) => (
-                    <PurposeSelect key={purpose.kind} def={purpose} entries={enabled} />
-                  ))}
-                </div>
-              </Section>
-            )}
-          </TabsContent>
-        );
-      })}
-    </Tabs>
+        {!providers.length ? (
+          <EmptyState
+            icon={<Server />}
+            title="尚未添加服务商"
+            description="添加服务商并填写 API 地址后，即可为同一服务商添加多个模型名称。"
+            className="rounded-lg border border-dashed border-border bg-background py-8"
+          />
+        ) : (
+          <div aria-label="服务商列表" className="grid grid-cols-1 gap-3">
+            {providers.map((provider) => (
+              <ProviderCard
+                key={provider.id}
+                provider={provider}
+                defaultCategory={initialCategory}
+                expanded={expandedId === provider.id}
+                onToggleExpand={() =>
+                  setExpandedId(expandedId === provider.id ? null : provider.id)
+                }
+              />
+            ))}
+          </div>
+        )}
+      </Section>
+
+      <Section
+        title="模型用途"
+        description="每个用途绑定一个具体模型；服务商或模型停用后需重新选择。"
+      >
+        <div
+          aria-label="模型用途"
+          role="group"
+          className="divide-y divide-border-subtle border-y border-border-subtle"
+        >
+          {PURPOSE_DEFS.map((purpose) => (
+            <PurposeSelect key={purpose.kind} def={purpose} />
+          ))}
+        </div>
+      </Section>
+    </div>
   );
 }

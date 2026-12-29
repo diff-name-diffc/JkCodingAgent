@@ -13,6 +13,7 @@ interface Props {
   onToggleExpand: () => void;
   onEnable?: (enabled: boolean) => void;
   onRemove?: () => void;
+  extraActions?: ReactNode;
   disabled?: boolean;
   status?: ReactNode;
   children: ReactNode;
@@ -31,6 +32,7 @@ export function ConnectionCard({
   disabled,
   status,
   onRemove,
+  extraActions,
   actions,
   children,
 }: Props) {
@@ -75,6 +77,7 @@ export function ConnectionCard({
             aria-label={(enabled ? "停用" : "启用") + " " + label}
           />
         )}
+        {extraActions}
         {onRemove && (
           <Button
             variant="ghost"

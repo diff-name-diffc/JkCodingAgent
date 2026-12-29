@@ -92,7 +92,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                         command,
                         stdin,
                         timeout_secs,
-                        None,
+                        ctx.cancel_rx.clone(),
                         elevate,
                     )
                     .await
@@ -133,7 +133,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                         TMUX_PREFLIGHT_COMMAND.to_string(),
                         None,
                         Some(30),
-                        None,
+                        ctx.cancel_rx.clone(),
                         false,
                     )
                     .await
@@ -159,7 +159,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                         TMUX_INSTALL_COMMAND.to_string(),
                         None,
                         Some(timeout_secs),
-                        None,
+                        ctx.cancel_rx.clone(),
                         elevate,
                     )
                     .await
@@ -186,7 +186,9 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
                 "required": ["ssh_profile", "source", "destination"]
             }),
         },
-        |ctx| async move { crate::agent::tools_core::sync_tool::run(&ctx.deps, ctx.args).await },
+        |ctx| async move {
+            crate::agent::tools_core::sync_tool::run(&ctx.deps, ctx.args, ctx.cancel_rx).await
+        },
     );
 
     dispatcher.register_tool(

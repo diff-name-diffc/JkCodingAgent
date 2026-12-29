@@ -42,6 +42,46 @@ pub(crate) async fn wait_for_explicit_cancel(cancel: Option<watch::Receiver<bool
     }
 }
 
+/// 可手动触发、可桥接上游 watch 取消的取消信号源。
+///
+/// - 内部持有 sender，生命周期内绝不掉线，避免下游把「sender 掉线」误判为取消；
+/// - `cancel()` 幂等置位，供宿主超时兜底主动中止下游执行；
+/// - 上游 sender 掉线（未置位）不触发取消；Drop 时中止桥接任务，不残留后台任务。
+pub(crate) struct CancelSignal {
+    tx: watch::Sender<bool>,
+    relay: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl CancelSignal {
+    pub(crate) fn new(upstream: Option<watch::Receiver<bool>>) -> Self {
+        let (tx, _rx) = watch::channel(false);
+        let relay = upstream.map(|up| {
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                wait_for_explicit_cancel(Some(up)).await;
+                tx.send_replace(true);
+            })
+        });
+        Self { tx, relay }
+    }
+
+    pub(crate) fn receiver(&self) -> watch::Receiver<bool> {
+        self.tx.subscribe()
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.tx.send_replace(true);
+    }
+}
+
+impl Drop for CancelSignal {
+    fn drop(&mut self) {
+        if let Some(task) = self.relay.take() {
+            task.abort();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,5 +151,46 @@ mod tests {
         )
         .await
         .expect("explicit cancel resolves on true");
+    }
+
+    #[tokio::test]
+    async fn cancel_signal_manual_trigger_is_idempotent_and_keeps_sender_alive() {
+        let signal = CancelSignal::new(None);
+        let rx = signal.receiver();
+        assert!(!*rx.borrow());
+        signal.cancel();
+        signal.cancel();
+        assert_eq!(
+            wait_for_cancel(Some(rx)).await,
+            CancelWaitOutcome::Cancelled
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_signal_does_not_treat_dropped_upstream_as_cancel() {
+        let (up_tx, up_rx) = channel(false);
+        let signal = CancelSignal::new(Some(up_rx));
+        drop(up_tx);
+        let rx = signal.receiver();
+        let settled = tokio::time::timeout(
+            Duration::from_millis(50),
+            wait_for_explicit_cancel(Some(rx.clone())),
+        )
+        .await;
+        assert!(settled.is_err());
+        assert!(!*rx.borrow());
+    }
+
+    #[tokio::test]
+    async fn cancel_signal_propagates_upstream_explicit_cancel() {
+        let (up_tx, up_rx) = channel(false);
+        let signal = CancelSignal::new(Some(up_rx));
+        up_tx.send(true).unwrap();
+        tokio::time::timeout(
+            Duration::from_millis(200),
+            wait_for_explicit_cancel(Some(signal.receiver())),
+        )
+        .await
+        .expect("upstream cancel propagates to signal receivers");
     }
 }

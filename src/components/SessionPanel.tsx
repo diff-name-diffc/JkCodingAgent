@@ -38,7 +38,7 @@ export function SessionPanel({
 
   return (
     <aside
-      className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar backdrop-blur-glass"
+      className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar backdrop-blur-glass backdrop-saturate-150"
       aria-label={project ? "项目会话" : "会话侧边栏"}
     >
       <div className="shrink-0 space-y-3 px-3 pt-3">

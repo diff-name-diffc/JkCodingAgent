@@ -9,6 +9,7 @@ import {
   type UserInputBlock,
 } from "./chat-types";
 import {
+  groupKernelAssistantTurns,
   groupKernelProcessItems,
   projectKernelRenderEntries,
   type KernelStep,
@@ -294,5 +295,46 @@ describe("groupKernelProcessItems", () => {
 
     const items = groupKernelProcessItems(steps);
     expect(items.map((i) => i.kind)).toEqual(["activity", "step", "step"]);
+  });
+});
+
+describe("groupKernelAssistantTurns", () => {
+  it("同一回合过程与结论合并为一个助手行，不跨回合合并", () => {
+    const entries = projectKernelRenderEntries(
+      [
+        userBlock("u1"),
+        toolBlock("t1", "success"),
+        agentBlock("a1", "第一回合结论"),
+        userBlock("u2"),
+        toolBlock("t2", "running"),
+      ],
+      true,
+    );
+    const items = groupKernelAssistantTurns(entries);
+    expect(items.map((i) => i.kind)).toEqual(["block", "assistant", "block", "assistant"]);
+    const first = items[1];
+    if (first.kind !== "assistant") throw new Error("expected assistant");
+    expect(first.conclusion?.id).toBe("a1");
+    expect(first.process?.tools.map((t) => t.id)).toEqual(["t1"]);
+    const second = items[3];
+    if (second.kind !== "assistant") throw new Error("expected assistant");
+    expect(second.conclusion).toBeNull();
+    expect(second.process?.running).toBe(true);
+  });
+
+  it("纯文本结论（无过程步骤）也生成助手行，pending 审批保持 block 行置底", () => {
+    const entries = projectKernelRenderEntries([
+      userBlock("u1"),
+      agentBlock("a-only", "直接回复"),
+      userInputBlock("ui-1", "pending"),
+    ]);
+    const items = groupKernelAssistantTurns(entries);
+    expect(items.map((i) => i.kind)).toEqual(["block", "assistant", "block"]);
+    const reply = items[1];
+    if (reply.kind !== "assistant") throw new Error("expected assistant");
+    expect(reply.process).toBeNull();
+    expect(reply.conclusion?.id).toBe("a-only");
+    const last = items[2];
+    expect(last.kind === "block" ? last.block.id : "").toBe("ui-1");
   });
 });

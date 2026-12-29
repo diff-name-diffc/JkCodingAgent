@@ -44,7 +44,10 @@ impl SshSessionManager {
             session_id: session_id.clone(),
         };
         let started = Instant::now();
-        let result = match self.connection_for(key.clone(), &server).await {
+        let result = match self
+            .connection_for_cancellable(key.clone(), &server, cancel_rx.clone())
+            .await
+        {
             Ok(connection) => {
                 super::command_stream::run_command_to_file_on_connection(
                     &connection,
@@ -65,7 +68,7 @@ impl SshSessionManager {
             Err(error) => Err(CommandFailure::other(error)),
         };
         if result.as_ref().is_err_and(|failure| failure.stale) {
-            self.drop_session(&key);
+            self.drop_session(&key).await;
         }
         result
     }

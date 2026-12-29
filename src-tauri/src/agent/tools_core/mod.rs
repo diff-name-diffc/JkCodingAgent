@@ -16,6 +16,7 @@ use crate::agent::tool_error::ToolError;
 use crate::ssh_tool::term::TermSessionRegistry;
 use crate::ssh_tool::SshSessionManager;
 
+pub(crate) mod budget;
 pub mod dispatcher;
 pub(crate) mod file_url;
 pub mod groups;
@@ -25,6 +26,7 @@ pub(crate) mod log_discover;
 pub(crate) mod log_schemas;
 pub mod surface;
 pub(crate) mod sync_tool;
+pub(crate) mod trace;
 
 #[cfg(test)]
 mod tests;

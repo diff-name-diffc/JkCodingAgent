@@ -33,7 +33,7 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 - `process.rs` — `tnbs-agent serve --data-root ... --listen 127.0.0.1:<port> --owner-pid ...` 子进程生命周期、空闲端口、`GetServerInfo` 探活与 supervisor 同目录约定。
 - `proto.rs` / `build.rs` — `tnbs.agent.v1` 生成代码入口（`tonic::include_proto!`）。
 - `client.rs` — 64 MiB 解码 gRPC channel；注入 `x-tnbs-app-id`（`jkcodingagent.desktop`）/ `x-tnbs-instance-id` / `x-tnbs-project-id`；模型 RPC（`SubmitTurn` / `ContinueTurn` / `CompactThread`）另注入四元组追踪头、`authorization`（纯 API key，不带 `Bearer ` 前缀）与 `x-tnbs-gateway-url`；`ModelRouteAuth` 构造与 token id 清洗。
-- `turn_config.rs`、`turn_config/mcp.rs` 组装模型、路由、分类提示词、临时目录说明、skills、MCP 配置和回合元数据。`workspace.rs` 核对线程目录与项目 ID，`cleanup.rs` 统一线程和项目的清理流程。
+- `turn_config.rs`、`turn_config/mcp.rs` 组装模型、路由、分类提示词、临时目录说明、skills、MCP 配置和回合元数据。内置 `jk-tools` 的 `tool_timeout_ms` 取 `tools_core/budget.rs` 的 `BUILTIN_BUSINESS_MCP_TOOL_TIMEOUT_MS`（900s，作为内核侧最后兜底，始终大于宿主调度预算），外部 MCP 为 3600s。`workspace.rs` 核对线程目录与项目 ID，`cleanup.rs` 统一线程和项目的清理流程。
 - `types.rs` / `event_mapper.rs` — 与内核协议对应的 camelCase 前端 DTO 与 proto → 前端事件/详情映射；`KernelStreamPacket` = `Event(KernelThreadEvent)` | `End` | `StreamError`。
 - `commands.rs` / `commands_stream.rs` — `kernel_*` Tauri 命令（线程 CRUD/搜索/绑定、模型与 MCP 检查、上下文报告、附件读取、取消/steer/pending input/user-input 解决），以及流式命令 `kernel_submit_turn` / `kernel_continue_turn` / `kernel_compact_thread` / `kernel_watch_thread` / `kernel_check_mcp_servers`（经 `Channel<KernelStreamPacket>` 推流，线程列表变化另发 `kernel-thread-updated` / `kernel-threads-changed` Tauri 事件）。
 - 命令在 `app/mod.rs` 注册。线程更新和列表变化经 Tauri 事件广播，回合与本地终端各用独立 Channel。
@@ -42,7 +42,7 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 
 - `agent/tools_core/dispatcher.rs` 的 `ToolDispatcher::shared()` 持有唯一业务注册表。`business_tool_catalog()` 从中读取 SSH 9、交互终端 6、日志快照 6、图片 3 和浏览器 1。不得通过业务 MCP 重复提供内核的本地 shell、代码执行与文件读写。
 - `surface.rs` 的 `ToolSurfacePolicy::for_selection` 同时约束回合工具列表和实际调用。聊天和项目的空选择默认启用全部业务工具，`@business:none` 显式全关。内核将空的 `enabled_tools` 视为不限制，全关时省略 `jk-tools`。架构会话不挂载业务工具。
-- `mcp_tools_server/` 在回环地址提供无状态 HTTP MCP。`resolve_call_deps` 校验回合、线程、工具和目录绑定后传入依赖。调度器按顺序检查白名单、参数与本地路径，再调用处理器，日志只记分组、工具、状态与耗时。SSH 执行审计由内核负责，宿主不持久化审计记录。`agent/tool_policy.rs` 定义图片超时范围和默认值，`aha_list_agent_tools` 同步给界面。
+- `mcp_tools_server/` 在回环地址提供无状态 HTTP MCP。`call_tool` 把内核取消令牌 `context.ct` 桥接为 watch 取消信号，`resolve_call_deps` 在 `spawn_blocking` 内校验回合、线程、工具和目录绑定并带 20s 超时。`ToolDispatcher::dispatch_with_cancel` 按顺序检查白名单、参数与本地路径再调用处理器，并执行 `tools_core/budget.rs` 的统一单次工具预算与取消宽限（内层 `ssh_exec` 总预算先收口，调度器预算兜底）。诊断事件经有界通道交专用线程非阻塞写入 `~/.jkcodingagent/logs/tool-calls.jsonl`（16 MiB 单文件轮转），只记分组、工具、状态、耗时与预算，不记参数与输出。SSH 执行审计由内核负责，宿主不持久化审计记录。`agent/tool_policy.rs` 定义图片超时范围和默认值，`aha_list_agent_tools` 同步给界面。宿主直连 `parking_lot` 固定 `0.12.5`（`r2d2` 内部 `scheduled-thread-pool` 自带 `0.13`，互不混用）。
 - `mcp/` 合并 SQLite 全局注册表与项目 `.jkcodingagent/mcp.json`（同名覆盖）。普通聊天按分类选择 `mcp__<server>__<tool>`，服务器前缀由 `mcp/registry/resolve.rs` 的 `tool_prefix` 生成。项目级按服务启停，开关只写本地 `app_config`（按项目 ID 清理），避免将全局服务凭据复制进仓库。架构会话使用已启用的全局外部服务。每回合最多 32 台，含内置服务。外部连接和调用由内核执行。
 - `ssh_tool/` 的 `prompt_rules.rs`、`prompt_detect.rs`、`exec_drain.rs` 负责交互提示检测。已保存的主机指纹变更须经用户确认，重连时核对旧记录与新指纹后才替换。
 
@@ -57,13 +57,13 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 - `agent/log_snapshot/` — 日志快照代次目录（存于 `{会话目录}/log-snapshots/{snapshot_id}/`，`current.json` 原子指向当前代次，`generations/<gen>/` 原文+清单+独立 FTS5 `index.sqlite3`）、元数据指纹/证据（`update.json` 指标、来源 `sourceChanged` 与 warnings）、搜索与分页精读。`LogSnapshotManager` 应用级共享。
 - `python_runner.rs` + `python_runner/` — 前端代码块触发的 Python 运行（命令 `python_runner_start` / `stop` / `list_results` / `clear_result` + `python-run-event` 事件）：uv venv、流式 stdout/stderr、超时/停止、基于项目摘要槽位模型的运行结果教学解释；文件清理与目录写租约（`shared/resources.rs` 互斥仲裁）。
 - `browser.rs` 与 `browser/` 提供 `browser_open_url` 和手动浏览面板。按线程绑定选择工作区，`browser_action` 串行处理导航和点击，预览按 `sessionId + observerId` 租约采集。Python 依赖、协议与测试见 `src-tauri/resources/browser-sidecar/README.md`。
-- `ssh_tool/` — SSH 执行、连接池、TOFU、备忘录 `~/.jkcodingagent/ssh-memos/`、交互终端（`term/`：tmux/avt 屏幕模型）与目录同步（`sync/`）。
+- `ssh_tool/` — SSH 执行（`exec.rs`）、连接池（`pool.rs`）、TOFU、备忘录 `~/.jkcodingagent/ssh-memos/`、交互终端（`term/`：tmux/avt 屏幕模型）与目录同步（`sync/`）。
 - `project/storage.rs` 以系统目录选择器注册项目，已有项目用 ID 打开。`workspace/` 将文件操作限制在登记项目或聊天临时目录下。可编辑文本上限 2 MiB，超过时由 `rope.rs` 分页读取。`platform/clipboard_files.rs` 负责系统剪贴板。
 - `shell.rs` 用 `open_shell` 和 `shell_command` 管理 PTY，64 KiB 二进制帧按 xterm 消费进度归还额度。`scm/git/` 在登记仓库执行状态、历史、差异和提交。`architecture_canvas.rs` 按受限 ID 存储画板。
 
 ### 数据与持久化
 
-- 模型配置唯一权威 `dispatcher_settings.model_library`：用途槽位存 `libraryId` 引用、落库剥离凭据与容量、读取回填；`maxTokens` 未配 → 请求省略 `max_tokens`，`contextWindow` 未配 → `turn_config` 省略 `context_window_tokens` 由内核用默认窗口。
+- 模型配置存于 `dispatcher_settings` JSON：`model_providers`（服务商名称/url/apiKey/启停，唯一凭据源）+ `model_library`（模型条目：`provider_id` 指向服务商，自有 `model`/分类/别名/启停/容量）。用途槽位存模型条目 `libraryId` 引用、落库剥离凭据与容量、读取时从服务商+条目回填；条目或服务商停用则解析为空。旧版条目自带 url/apiKey 会在 `normalize` 迁移并按相同 url+apiKey 合并服务商。`maxTokens` 未配 → 请求省略 `max_tokens`，`contextWindow` 未配 → `turn_config` 省略 `context_window_tokens` 由内核用默认窗口。
 - 图片：`save_chat_image`（前端粘贴/上传图片与画布截图）与业务图片工具统一走 `chat_images::save_image`，写 `chat_images` 索引表与磁盘文件，前端用 `chat-image://{image_id}` 自定义 URI scheme（`handle_chat_image_scheme`）展示；非图片回形针附件经 `chat_upload_file` 写入会话目录（写租约 + 重名递增后缀 + 32 MB 上限）。
 - 资源清理：`kernel_delete_thread` 删除内核线程并清理绑定行、交互终端与日志快照等关联资源，`project_delete` 逐个通知内核删除项目线程并清理关联 DB 行与内存状态；`project_delete` 只清理项目内 `.jkcodingagent/browser-profile` 与 `local_env`，保留可提交的 `config.toml` 与 `mcp.json`。普通聊天清理绝不回收分类绑定的共享工程目录。
 
@@ -94,7 +94,7 @@ Rust 改后需重启 `tauri dev`。Vitest 用例放被测模块旁 `*.test.ts(x)
 
 - 路径参数命令必须校验位于工作区或已授权目录内（防目录遍历；项目路径用 `validate_project_workspace`）。
 - 重 I/O、进程、网络、Git 一律 `spawn_blocking`，不阻塞主线程。
-- 持 `parking_lot::Mutex` 锁期间禁止 I/O；`Mutex` 获取禁止裸 `.unwrap()`。锁内只做内存读改写，事件发送/oneshot 解除放在锁外。
+- 持 `parking_lot::Mutex` 锁期间禁止 I/O；`Mutex` 获取禁止裸 `.unwrap()`。锁内只做内存读改写，事件发送/oneshot 解除放在锁外。SSH 连接池 `SshSessionManager` 用 `tokio::sync::Mutex`（带获取超时、锁外 drop 连接、per-key 门闩单飞建连、`epoch` 防陈旧连接回池、节流 `try_lock` 空闲回收，实现位于 `ssh_tool/pool.rs`），禁止改回在 async worker 上同步阻塞的锁。
 - 用 `tauri::Emitter` 推事件或用 `Channel` 推流，不从命令返回超大数据。
 - 本地命令执行策略由 `tnbs-agent` 内核负责。宿主默认展示内核发起的确认并提交用户答复，不自动代选；仅当用户显式开启会话输入框的「免审」开关（`src/kernel/auto-approve.ts`，内存态按会话隔离、重启重置）时，自动对 `kind=approval` 请求提交允许执行选项（`option_2`），开启瞬间与对账恢复也会放行存量待审批项。远程业务 MCP 工具通过工具白名单、会话归属与参数校验后直接执行。
 - 测试临时目录一律 `test_util::TempDirGuard`，禁止裸 `env::temp_dir()` + 手工清理。

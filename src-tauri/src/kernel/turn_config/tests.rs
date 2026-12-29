@@ -163,14 +163,24 @@ fn explicit_whitelist_and_sanitized_mcp_server_prefix_work_together() {
         .model_library
         .push(crate::agent::db::settings::ModelLibraryEntry {
             id: "lib-kernel-1".into(),
+            provider_id: "provider-kernel".into(),
             category: "text".into(),
-            url: "https://gw.example.test/v1".into(),
-            api_key: "sk-lib".into(),
+            url: String::new(),
+            api_key: String::new(),
             model: "kernel-model-x".into(),
             alias: String::new(),
             enabled: true,
             max_tokens: Some(4096),
             context_window: Some(200_000),
+        });
+    settings
+        .model_providers
+        .push(crate::agent::db::settings::ModelProvider {
+            id: "provider-kernel".into(),
+            name: "网关".into(),
+            url: "https://gw.example.test/v1".into(),
+            api_key: "sk-lib".into(),
+            enabled: true,
         });
     db.save_settings_v2(&settings).unwrap();
 
@@ -245,6 +255,7 @@ fn explicit_off_is_distinct_from_default_and_preserves_external_tools() {
         assemble_turn_mcp_servers(&reg, LOCAL_MCP, "chat", dir.path(), Some(&selection)).unwrap();
     assert_eq!(servers.len(), 1);
     assert_eq!(servers[0].enabled_tools, ["List-Files.v2"]);
+    assert_eq!(servers[0].tool_timeout_ms, Some(3_600_000));
     assert!(
         matches!(&servers[0].transport, Some(crate::kernel::proto::v1::mcp_server::Transport::Http(t)) if t.headers.is_empty())
     );
@@ -252,6 +263,11 @@ fn explicit_off_is_distinct_from_default_and_preserves_external_tools() {
         assemble_turn_mcp_servers(&reg, LOCAL_MCP, "chat", dir.path(), Some(&[])).unwrap();
     assert_eq!(servers.len(), 1);
     assert_eq!(servers[0].enabled_tools.len(), 25);
+    assert_eq!(
+        servers[0].tool_timeout_ms,
+        Some(crate::agent::tools_core::budget::BUILTIN_BUSINESS_MCP_TOOL_TIMEOUT_MS)
+    );
+    assert!(servers[0].tool_timeout_ms < Some(3_600_000));
     assert!(
         matches!(&servers[0].transport, Some(crate::kernel::proto::v1::mcp_server::Transport::Http(t)) if t.headers["authorization"] == LOCAL_MCP.1)
     );
@@ -298,13 +314,23 @@ fn model_selection_validates_the_slot_and_explicit_overrides() {
     let mut settings = AhaSettingsV2::default();
     assert!(resolve_turn_model_spec(&settings, "chat", None).is_err());
     let vision: crate::agent::db::settings::ModelLibraryEntry = serde_json::from_value(
-        serde_json::json!({"id":"vision","category":"vision","model":"vision-1"}),
+        serde_json::json!({"id":"vision","providerId":"vp","category":"vision","model":"vision-1"}),
     )
     .unwrap();
+    let provider = crate::agent::db::settings::ModelProvider {
+        id: "vp".into(),
+        name: "视觉服务".into(),
+        url: "https://vision.example/v1".into(),
+        api_key: "sk-vision".into(),
+        enabled: true,
+    };
     settings
         .shared
         .vision_model_configs
-        .push(DispatcherModelConfig::from(&vision));
+        .push(DispatcherModelConfig::from_provider_entry(
+            &provider, &vision,
+        ));
+    settings.model_providers.push(provider);
     settings.model_library.push(vision);
     assert_eq!(
         resolve_turn_model_spec(&settings, "architecture", None)
@@ -316,4 +342,42 @@ fn model_selection_validates_the_slot_and_explicit_overrides() {
     assert!(resolve_turn_model_spec(&settings, "unknown", Some("vision")).is_err());
     settings.model_library[0].enabled = false;
     assert!(resolve_turn_model_spec(&settings, "architecture", None).is_err());
+    settings.model_library[0].enabled = true;
+    settings.model_providers[0].enabled = false;
+    assert!(resolve_turn_model_spec(&settings, "architecture", None).is_err());
+}
+
+#[test]
+fn explicit_model_override_picks_sibling_model_under_same_provider() {
+    let mut settings = AhaSettingsV2::default();
+    let provider = crate::agent::db::settings::ModelProvider {
+        id: "p".into(),
+        name: "同一网关".into(),
+        url: "https://gateway.example/v1".into(),
+        api_key: "sk-shared".into(),
+        enabled: true,
+    };
+    for (id, model) in [("m1", "model-small"), ("m2", "model-large")] {
+        let entry: crate::agent::db::settings::ModelLibraryEntry = serde_json::from_value(
+            serde_json::json!({"id": id, "providerId": "p", "category": "text", "model": model}),
+        )
+        .unwrap();
+        if id == "m1" {
+            settings
+                .chat
+                .chat_model_configs
+                .push(DispatcherModelConfig::from_provider_entry(
+                    &provider, &entry,
+                ));
+        }
+        settings.model_library.push(entry);
+    }
+    settings.model_providers.push(provider);
+
+    let spec = resolve_turn_model_spec(&settings, "chat", Some("m2")).unwrap();
+    assert_eq!(spec.model, "model-large");
+    assert_eq!(spec.url, "https://gateway.example/v1");
+    assert_eq!(spec.api_key, "sk-shared");
+    let default_spec = resolve_turn_model_spec(&settings, "chat", None).unwrap();
+    assert_eq!(default_spec.model, "model-small");
 }

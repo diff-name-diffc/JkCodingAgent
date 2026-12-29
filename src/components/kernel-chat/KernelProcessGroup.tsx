@@ -27,7 +27,7 @@ export const KernelProcessGroup = memo(function KernelProcessGroup({
     <details
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
-      className="group/proc min-w-0 sm:ms-10"
+      className="group/proc min-w-0"
     >
       <summary className="flex min-h-control-md cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-lg py-1.5 text-xs text-muted-foreground hover:text-foreground pointer-coarse:min-h-control-touch [&::-webkit-details-marker]:hidden">
         <ChevronRight aria-hidden className="size-icon-sm shrink-0 group-open/proc:rotate-90" />

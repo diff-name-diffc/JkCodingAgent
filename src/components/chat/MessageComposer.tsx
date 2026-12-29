@@ -56,7 +56,7 @@ export function MessageComposer({
         if (enabled) onSubmit();
       }}
     >
-      <div className="rounded-xl border border-control-border bg-card backdrop-blur-glass p-2 shadow-md motion-safe:transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
+      <div className="rounded-xl border border-control-border bg-card backdrop-blur-glass backdrop-saturate-150 p-2 shadow-md motion-safe:transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
         {children}
         <Textarea
           data-prompt-input="true"

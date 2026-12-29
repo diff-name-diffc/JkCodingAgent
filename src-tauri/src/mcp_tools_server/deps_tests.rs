@@ -189,3 +189,92 @@ async fn http_call_uses_bound_workspace_and_rechecks_category_on_every_request()
     let denied = list_servers(&host, &meta).await;
     assert_eq!(denied["error"]["message"], "业务工具回合已结束或线程不匹配");
 }
+
+#[tokio::test]
+async fn http_call_aborted_by_client_cleans_up_running_tool_future() {
+    use crate::agent::tools_core::ToolDispatcher;
+    use crate::agent::tools_core::ToolSurfacePolicy;
+
+    struct NotifyOnDrop(Option<tokio::sync::oneshot::Sender<()>>);
+    impl Drop for NotifyOnDrop {
+        fn drop(&mut self) {
+            if let Some(tx) = self.0.take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+
+    let dir = TempDirGuard::new("mcp-local-cancel-cleanup");
+    let base = make_server(&dir);
+    let deps = base.deps.clone();
+    let db = deps.db.clone();
+    let (binding, mut meta) = chat_context(&dir, "work");
+    db.insert_created_thread(&binding).unwrap();
+
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (dropped_tx, dropped_rx) = tokio::sync::oneshot::channel();
+    let shared = std::sync::Arc::new(std::sync::Mutex::new((Some(started_tx), Some(dropped_tx))));
+
+    let mut custom = ToolDispatcher::empty(ToolSurfacePolicy::all());
+    custom.register_tool(
+        crate::agent::tools_core::BusinessToolSpec {
+            name: "browser_open_url",
+            group: crate::agent::tools_core::ToolGroup::Browser,
+            description: "test probe",
+            input_schema: json!({
+                "type": "object",
+                "properties": { "url": { "type": "string" } },
+                "required": ["url"]
+            }),
+        },
+        move |ctx| {
+            let pair = {
+                let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+                (guard.0.take(), guard.1.take())
+            };
+            async move {
+                let _guard = NotifyOnDrop(pair.1);
+                if let Some(start_tx) = pair.0 {
+                    let _ = start_tx.send(());
+                }
+                crate::shared::cancel::wait_for_explicit_cancel(ctx.cancel_rx).await;
+                Err(crate::agent::tool_error::ToolError::cancelled("测试取消"))
+            }
+        },
+    );
+
+    let server =
+        BusinessToolsMcpServer::with_dispatcher(deps, dir.path().to_path_buf(), Arc::new(custom));
+    let host = BusinessMcpHttpHost::start(server).await.unwrap();
+    let turn = bind_turn(&host.turns, &binding.thread_id, &mut meta);
+    let url = host.url().to_string();
+    let token = host.token().to_string();
+    let meta_clone = meta.clone();
+    let request_task = tokio::spawn(async move {
+        reqwest::Client::new()
+            .post(url)
+            .header(reqwest::header::AUTHORIZATION, token)
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2025-11-25")
+            .json(&json!({
+                "jsonrpc": "2.0", "id": 99, "method": "tools/call",
+                "params": {
+                    "name": "browser_open_url", "arguments": { "url": "https://example.com" },
+                    "_meta": { "tnbs": meta_clone }
+                }
+            }))
+            .send()
+            .await
+    });
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
+        .await
+        .expect("tool handler started")
+        .expect("started channel");
+    request_task.abort();
+    tokio::time::timeout(std::time::Duration::from_secs(3), dropped_rx)
+        .await
+        .expect("aborted MCP request must clean up running tool future")
+        .expect("dropped signal sent");
+    drop(turn);
+}

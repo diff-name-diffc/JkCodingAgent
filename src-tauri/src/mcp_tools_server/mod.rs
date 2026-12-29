@@ -28,6 +28,19 @@ pub use http_host::BusinessMcpHttpHost;
 // HTTP 令牌鉴别调用方，回合 ID 仅约束工具请求的线程和有效期。
 // extensions 对外部 MCP 可见，只传随机标识。
 const TURN_KEY: &str = "jk_turn_id";
+const CONTEXT_RESOLVE_TIMEOUT_SECS: u64 = 20;
+
+fn tool_error_response(message: &str) -> CallToolResponse {
+    CallToolResponse::from(CallToolResult::error(vec![ContentBlock::text(message)]))
+}
+
+struct AbortTaskOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortTaskOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct ActiveTurns(Arc<Mutex<HashMap<String, String>>>);
@@ -221,14 +234,41 @@ impl ServerHandler for BusinessToolsMcpServer {
             .cloned()
             .ok_or_else(|| McpError::invalid_params("缺少内核调用上下文", None))?;
         let name = request.name.to_string();
+
+        // 桥接内核 rmcp 取消通知（context.ct）到工具内部使用的 watch 取消通道。
+        // bridge 任务由 guard 保证在 call_tool 退出时回收；上游掉线不会误触发取消。
+        let (mcp_cancel_tx, mcp_cancel_rx) = tokio::sync::watch::channel(false);
+        let ct = context.ct.clone();
+        let bridge = tokio::spawn(async move {
+            ct.cancelled().await;
+            mcp_cancel_tx.send_replace(true);
+        });
+        let _bridge_guard = AbortTaskOnDrop(bridge);
+
+        // 上下文解析含 SQLite 读取，放入 spawn_blocking 并加独立超时与取消，
+        // 避免连接池 / 数据库异常时连调度器都没进入就永久挂起。
         let server = self.clone();
-        let call_deps = tokio::task::spawn_blocking(move || server.resolve_call_deps(&tnbs, &name))
-            .await
-            .map_err(|e| McpError::internal_error(format!("加载业务工具上下文失败：{e}"), None))?
-            .map_err(|e| McpError::invalid_params(e, None))?;
+        let lookup = tokio::task::spawn_blocking(move || server.resolve_call_deps(&tnbs, &name));
+        let lookup_budget = std::time::Duration::from_secs(CONTEXT_RESOLVE_TIMEOUT_SECS);
+        let call_deps = tokio::select! {
+            biased;
+            _ = context.ct.cancelled() => {
+                return Ok(tool_error_response("业务工具调用已被取消，未执行"));
+            }
+            res = tokio::time::timeout(lookup_budget, lookup) => match res {
+                Ok(joined) => joined
+                    .map_err(|e| McpError::internal_error(format!("加载业务工具上下文失败：{e}"), None))?
+                    .map_err(|e| McpError::invalid_params(e, None))?,
+                Err(_) => {
+                    return Ok(tool_error_response(&format!(
+                        "加载业务工具上下文超时（{CONTEXT_RESOLVE_TIMEOUT_SECS}s），已放弃本次调用"
+                    )));
+                }
+            },
+        };
         let result = match self
             .dispatcher
-            .dispatch(call_deps, request.name.as_ref(), args)
+            .dispatch_with_cancel(call_deps, request.name.as_ref(), args, Some(mcp_cancel_rx))
             .await
         {
             Ok(output) => {

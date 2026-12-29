@@ -219,7 +219,12 @@ fn resolve_turn_model_spec(
         if entry.category != "text" && !(kind == "architecture" && entry.category == "vision") {
             return Err("模型类型不适用于当前会话".into());
         }
-        DispatcherModelConfig::from(entry)
+        let provider = crate::agent::db::settings::find_enabled_provider(
+            &settings.model_providers,
+            &entry.provider_id,
+        )
+        .ok_or_else(|| format!("模型所属服务商已停用或不存在，请重新选择：{id}"))?;
+        DispatcherModelConfig::from_provider_entry(provider, entry)
     } else {
         defaults
             .cloned()

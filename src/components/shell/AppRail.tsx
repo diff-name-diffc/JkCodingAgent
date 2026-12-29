@@ -20,7 +20,7 @@ export function AppRail({
   const openSettings = useUIStore((s) => s.openAppSettings);
   return (
     <aside
-      className="flex h-full w-rail shrink-0 select-none flex-col items-center gap-4 border-r border-sidebar-border bg-navigation backdrop-blur-glass px-1 py-4 text-foreground-secondary sm:px-2 short-height:gap-2 short-height:py-2"
+      className="flex h-full w-rail shrink-0 select-none flex-col items-center gap-4 border-r border-sidebar-border bg-navigation backdrop-blur-glass backdrop-saturate-150 px-1 py-4 text-foreground-secondary sm:px-2 short-height:gap-2 short-height:py-2"
       aria-label="应用导航"
     >
       <img

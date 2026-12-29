@@ -27,6 +27,9 @@ mod startup_integration;
 #[path = "exec_drain_integration_tests.rs"]
 mod exec_drain_integration;
 
+#[path = "pool_concurrency_integration_tests.rs"]
+mod pool_concurrency_integration;
+
 use support::{fixture, fixture_with, open_params, ServerBehavior};
 
 // ---------------------------------------------------------------------------

@@ -1,19 +1,44 @@
 import { useId } from "react";
 import { useAhaSettings } from "../use-aha-settings";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "../../ui/select";
 import { FieldLabel } from "../FieldLabel";
-import type { ModelLibraryEntry } from "../../../types";
-import { bindPurpose, getPurposeBinding, entryLabel, type PurposeDef } from "./model-library";
+import type { ModelProvider } from "../../../types";
+import {
+  bindPurpose,
+  enabledModelsForCategory,
+  entryLabel,
+  getPurposeBinding,
+  providerLabel,
+  type PurposeDef,
+} from "./model-library";
 
 const UNBOUND = "__unbound__";
 const PREVIOUS = "__previous__";
 
-export function PurposeSelect({ def, entries }: { def: PurposeDef; entries: ModelLibraryEntry[] }) {
+export function PurposeSelect({ def }: { def: PurposeDef }) {
   const { settings, updateSettings, saveError } = useAhaSettings();
   const id = useId();
   if (!settings) return null;
   const binding = getPurposeBinding(settings, def.kind);
-  const current = entries.find((e) => e.id === binding?.libraryId);
+  const options = enabledModelsForCategory(settings, def.category);
+  const providers = (settings.modelProviders ?? []).filter((provider) => provider.enabled);
+  const groups = providers
+    .map((provider) => ({
+      provider,
+      items: options.filter((entry) => entry.providerId === provider.id),
+    }))
+    .filter((group) => group.items.length > 0);
+  const groupedIds = new Set(groups.flatMap((group) => group.items.map((entry) => entry.id)));
+  const ungrouped = options.filter((entry) => !groupedIds.has(entry.id));
+  const current = options.find((entry) => entry.id === binding?.libraryId);
   const previous =
     binding && !current
       ? binding.libraryId
@@ -35,9 +60,10 @@ export function PurposeSelect({ def, entries }: { def: PurposeDef; entries: Mode
         <Select
           value={current?.id ?? (previous ? PREVIOUS : UNBOUND)}
           onValueChange={(value) => {
-            const target = value === UNBOUND ? null : entries.find((entry) => entry.id === value);
-            if (target !== undefined)
-              updateSettings((prev) => bindPurpose(prev, def.kind, target), fieldId);
+            const target = value === UNBOUND ? null : options.find((entry) => entry.id === value);
+            if (value === UNBOUND || target) {
+              updateSettings((prev) => bindPurpose(prev, def.kind, target ?? null), fieldId);
+            }
           }}
         >
           <SelectTrigger
@@ -55,16 +81,10 @@ export function PurposeSelect({ def, entries }: { def: PurposeDef; entries: Mode
                 {previous}
               </SelectItem>
             )}
-            {entries.map((entry) => (
-              <SelectItem key={entry.id} value={entry.id}>
-                {entryLabel(entry)}
-                {entry.contextWindow && (
-                  <span className="ms-2 text-2xs text-muted-foreground">
-                    {entry.contextWindow.toLocaleString()} tokens
-                  </span>
-                )}
-              </SelectItem>
+            {groups.map((group) => (
+              <PurposeGroup key={group.provider.id} provider={group.provider} items={group.items} />
             ))}
+            {ungrouped.length > 0 && <PurposeGroup label="其他模型" items={ungrouped} />}
           </SelectContent>
         </Select>
         {error && (
@@ -74,5 +94,31 @@ export function PurposeSelect({ def, entries }: { def: PurposeDef; entries: Mode
         )}
       </div>
     </div>
+  );
+}
+
+function PurposeGroup({
+  provider,
+  label,
+  items,
+}: {
+  provider?: ModelProvider;
+  label?: string;
+  items: ReturnType<typeof enabledModelsForCategory>;
+}) {
+  return (
+    <SelectGroup>
+      <SelectLabel>{provider ? providerLabel(provider) : label}</SelectLabel>
+      {items.map((entry) => (
+        <SelectItem key={entry.id} value={entry.id}>
+          {entryLabel(entry)}
+          {entry.contextWindow ? (
+            <span className="ms-2 text-2xs text-muted-foreground tabular-nums">
+              {entry.contextWindow.toLocaleString()} tokens
+            </span>
+          ) : null}
+        </SelectItem>
+      ))}
+    </SelectGroup>
   );
 }

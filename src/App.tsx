@@ -122,9 +122,14 @@ export default function App() {
   });
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden text-foreground">
+    <div className="relative isolate flex h-full w-full flex-col overflow-hidden text-foreground">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0"
+        style={{ background: "var(--ambient-light-field)" }}
+      />
       <WindowToolbar space={space} project={mounted.find((p) => p.id === activeId)} />
-      <div className="flex min-h-0 flex-1">
+      <div className="relative z-10 flex min-h-0 flex-1">
         <AppRail space={space} onNavigate={dispatch} />
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <Activity mode={page === "chat" ? "visible" : "hidden"}>

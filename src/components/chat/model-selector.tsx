@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { ChevronDown, Cpu, Settings2 } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
 import { useUIStore } from "../../stores/ui-store";
@@ -18,6 +19,7 @@ import {
   bindPurpose,
   conversationModels,
   entryLabel,
+  isEntryAvailable,
   type ConversationPurpose,
 } from "../settings/providers/model-library";
 
@@ -28,7 +30,10 @@ export function useConversationModel(purpose: ConversationPurpose) {
     mutationFn: (id: string) =>
       saveAhaSettingsUpdate((current) => {
         const entry = current.modelLibrary.find(
-          (item) => item.id === id && item.enabled && item.category === selection.category,
+          (item) =>
+            item.id === id &&
+            item.category === selection.category &&
+            isEntryAvailable(current.modelProviders ?? [], item),
         );
         if (!entry) throw new Error("所选模型已停用或不存在");
         return bindPurpose(current, purpose, entry);
@@ -48,6 +53,7 @@ export type ConversationModel = ReturnType<typeof useConversationModel>;
 
 export function ModelSelector({
   models,
+  groups,
   activeEntryId,
   activeLabel,
   onSelect,
@@ -98,15 +104,23 @@ export function ModelSelector({
           />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-60">
+      <DropdownMenuContent align="start" className="max-h-80 min-w-60 overflow-y-auto chat-scroll">
         <DropdownMenuLabel>{menuLabel}</DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {models.length > 0 && (
+        {groups.length > 0 && (
           <DropdownMenuRadioGroup value={activeEntryId ?? ""} onValueChange={onSelect}>
-            {models.map((entry) => (
-              <DropdownMenuRadioItem key={entry.id} value={entry.id}>
-                <span className="min-w-0 flex-1 truncate">{entryLabel(entry)}</span>
-              </DropdownMenuRadioItem>
+            {groups.map((group, index) => (
+              <Fragment key={group.key}>
+                {index > 0 && <DropdownMenuSeparator className="mx-0" />}
+                <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
+                {group.models.map((entry) => (
+                  <DropdownMenuRadioItem key={entry.id} value={entry.id}>
+                    <span className="min-w-0 flex-1 truncate" title={entry.model}>
+                      {entryLabel(entry)}
+                    </span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </Fragment>
             ))}
           </DropdownMenuRadioGroup>
         )}

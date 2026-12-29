@@ -1,38 +1,45 @@
 @layer base {
   :root {
     color-scheme: dark;
-    /* 黑曜石烟熏磨砂玻璃色板（Obsidian Smoked-Glass） */
+    /* 黑曜石冷调磨砂玻璃色板（Obsidian Frosted Glass） */
     --p-white: #ffffff;
-    --p-obsidian: #0c0d0f;
-    --p-surface: #111215;
-    --p-nav-glass: rgb(28 24 22 / 0.78);
-    --p-sidebar-glass: rgb(38 33 30 / 0.7);
-    --p-card-glass: rgb(29 30 35 / 0.74);
-    --p-elevated: rgb(39 41 48 / 0.88);
-    --p-popover-glass: rgb(25 26 31 / 0.86);
-    --p-input-glass: rgb(16 17 20 / 0.8);
-    --p-glass-muted: rgb(255 255 255 / 0.06);
-    --p-glass-hover: rgb(255 255 255 / 0.1);
-    --p-ambient-warm: rgb(148 98 62 / 0.25);
-    --p-ambient-cool: rgb(47 136 255 / 0.08);
+    --p-obsidian: #0a0c11;
+    --p-surface: #121622;
+    --p-nav-glass: rgb(14 17 25 / 0.5);
+    --p-sidebar-glass: rgb(21 26 37 / 0.46);
+    --p-card-glass: rgb(29 36 50 / 0.52);
+    --p-elevated: rgb(45 54 74 / 0.66);
+    --p-popover-glass: rgb(23 28 40 / 0.76);
+    --p-input-glass: rgb(11 14 21 / 0.5);
+    --p-glass-muted: rgb(255 255 255 / 0.055);
+    --p-glass-hover: rgb(255 255 255 / 0.09);
+    --p-ambient-cobalt: rgb(56 126 255 / 0.36);
+    --p-ambient-cyan: rgb(38 198 220 / 0.2);
+    --p-ambient-indigo: rgb(122 92 255 / 0.24);
+    --p-ambient-deep: rgb(30 96 220 / 0.28);
+    --ambient-light-field:
+      radial-gradient(58% 64% at 10% 8%, var(--p-ambient-cobalt), transparent 72%),
+      radial-gradient(46% 52% at 88% 6%, var(--p-ambient-cyan), transparent 70%),
+      radial-gradient(52% 56% at 80% 84%, var(--p-ambient-indigo), transparent 72%),
+      radial-gradient(48% 50% at 40% 52%, var(--p-ambient-deep), transparent 72%);
     --p-line-subtle: rgb(255 255 255 / 0.085);
     --p-line: rgb(255 255 255 / 0.13);
-    --p-line-control: rgb(255 255 255 / 0.18);
+    --p-line-control: rgb(255 255 255 / 0.19);
     --p-ink: #f1f2f6;
     --p-ink-secondary: #b4b7c2;
-    --p-ink-muted: #8c909e;
-    --p-cobalt: #227df0;
-    --p-cobalt-hover: #368df8;
-    --p-cobalt-bright: #66b0ff;
-    --p-cobalt-bright-hover: #8cc5ff;
-    --p-cobalt-soft: rgb(46 138 255 / 0.16);
-    --p-cobalt-subtle: rgb(46 138 255 / 0.09);
-    --p-cobalt-border: rgb(78 160 255 / 0.34);
-    --p-selection: rgb(56 146 255 / 0.3);
+    --p-ink-muted: #8f95a6;
+    --p-cobalt: #2484ff;
+    --p-cobalt-hover: #3b92ff;
+    --p-cobalt-bright: #6bb4ff;
+    --p-cobalt-bright-hover: #93caff;
+    --p-cobalt-soft: rgb(56 146 255 / 0.17);
+    --p-cobalt-subtle: rgb(56 146 255 / 0.1);
+    --p-cobalt-border: rgb(96 168 255 / 0.38);
+    --p-selection: rgb(56 146 255 / 0.32);
     --p-selection-ink: #f5f7fc;
-    --p-bubble-bg: rgb(46 138 255 / 0.17);
+    --p-bubble-bg: rgb(46 138 255 / 0.2);
     --p-bubble-ink: #f1f2f6;
-    --p-code-bg: #121318;
+    --p-code-bg: #111621;
     --p-success: #38cc80;
     --p-warning: #f0b443;
     --p-danger: #e55353;
@@ -99,8 +106,8 @@
     --size-command-list-max-h: min(60dvh, 460px);
     --size-memo-body-max-h: 55dvh;
     --size-table-min-width: 30rem;
-    --blur-overlay: 6px;
-    --blur-glass: 20px;
+    --blur-overlay: 8px;
+    --blur-glass: 24px;
     --font-sans:
       -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC",
       "Microsoft YaHei", sans-serif;
@@ -127,7 +134,7 @@
     --sidebar: var(--p-sidebar-glass);
     --navigation: var(--p-nav-glass);
     --sidebar-border: var(--p-line-subtle);
-    --overlay: rgb(5 6 9 / 0.64);
+    --overlay: rgb(5 8 14 / 0.52);
     --selection: var(--p-selection);
     --selection-foreground: var(--p-selection-ink);
     --border: var(--p-line);
@@ -154,16 +161,16 @@
     --radius-lg: var(--r-4);
     --radius-xl: var(--r-5);
     --radius-full: var(--r-pill);
-    --shadow-xs: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.38);
+    --shadow-xs: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 1px 2px rgb(0 0 0 / 0.32);
     --shadow-sm:
-      inset 0 1px 0 rgb(255 255 255 / 0.075), 0 4px 16px rgb(0 0 0 / 0.42),
-      0 1px 2px rgb(0 0 0 / 0.32);
+      inset 0 1px 0 rgb(255 255 255 / 0.09), 0 6px 20px rgb(0 0 0 / 0.36),
+      0 1px 3px rgb(0 0 0 / 0.24);
     --shadow-md:
-      inset 0 1px 0 rgb(255 255 255 / 0.095), 0 12px 32px rgb(0 0 0 / 0.56),
-      0 2px 6px rgb(0 0 0 / 0.38);
+      inset 0 1px 0 rgb(255 255 255 / 0.11), 0 16px 40px rgb(0 0 0 / 0.5),
+      0 2px 8px rgb(0 0 0 / 0.3);
     --shadow-lg:
-      inset 0 1px 0 rgb(255 255 255 / 0.12), 0 24px 64px rgb(0 0 0 / 0.72),
-      0 6px 18px rgb(0 0 0 / 0.48);
+      inset 0 1px 0 rgb(255 255 255 / 0.14), 0 28px 72px rgb(0 0 0 / 0.64),
+      0 8px 24px rgb(0 0 0 / 0.4);
     --chat-user-bubble-bg: var(--p-bubble-bg);
     --chat-user-bubble-text: var(--p-bubble-ink);
     --markdown-inline-bg: var(--p-glass-muted);
@@ -206,14 +213,16 @@
     overflow: hidden;
   }
   html {
+    background-color: var(--p-obsidian);
     font-family: var(--font-sans);
     scrollbar-width: thin;
     scrollbar-color: var(--border-strong) transparent;
   }
+  html[data-vibrancy="native"] {
+    background-color: transparent;
+  }
   body {
-    background:
-      radial-gradient(56% 78% at 6% 14%, var(--p-ambient-warm), transparent 72%),
-      radial-gradient(46% 54% at 84% 6%, var(--p-ambient-cool), transparent 68%), var(--background);
+    background: transparent;
     color: var(--foreground);
     font-family: var(--font-sans);
     font-size: var(--font-size-body);

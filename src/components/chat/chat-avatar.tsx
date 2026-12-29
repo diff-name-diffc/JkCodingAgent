@@ -1,4 +1,4 @@
-import { Bot, UserRound } from "lucide-react";
+import { UserRound } from "lucide-react";
 import { cn } from "../../lib/cn";
 
 interface ChatAvatarProps {
@@ -9,21 +9,31 @@ interface ChatAvatarProps {
 }
 
 export function ChatAvatar({ role, active = false, hidden = false, className }: ChatAvatarProps) {
-  const Icon = role === "assistant" ? Bot : UserRound;
+  if (role === "assistant") {
+    return (
+      <img
+        src="/app-logo.png"
+        alt=""
+        aria-hidden="true"
+        className={cn(
+          "size-7 shrink-0 select-none rounded-lg border border-border-subtle object-cover shadow-xs",
+          active && "border-primary",
+          hidden && "invisible",
+          className,
+        )}
+      />
+    );
+  }
   return (
     <span
       aria-hidden="true"
       className={cn(
-        "flex size-7 shrink-0 select-none items-center justify-center rounded-lg border",
-        role === "assistant"
-          ? "border-primary-border bg-primary-soft text-link"
-          : "border-border-subtle bg-muted text-foreground-secondary",
-        active && "border-primary",
+        "flex size-7 shrink-0 select-none items-center justify-center rounded-lg border border-border-subtle bg-muted text-foreground-secondary",
         hidden && "invisible",
         className,
       )}
     >
-      <Icon className="size-3.5" strokeWidth={1.8} />
+      <UserRound className="size-3.5" strokeWidth={1.8} />
     </span>
   );
 }

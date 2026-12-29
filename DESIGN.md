@@ -8,7 +8,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 
 **采用 Material Design 3 的自适应布局与间距体系。** [指定短链](https://t.co/5tugKSsRsZ) 指向 [Canonical layout examples](https://m3.material.io/foundations/layout/canonical-examples/overview)。其中的列表与详情、主辅面板、内容流正好覆盖会话、工作台和项目入口。用 [Apple HIG · Layout](https://developer.apple.com/design/human-interface-guidelines/layout) 约束 macOS 窗口、阅读次序、内容层级和空间适配。两份入口全文于 2026-12-27 核对。下文标明项目映射，便于分辨平台建议和本地取值。
 
-界面固定使用黑曜石烟熏磨砂玻璃暗色外观：深黑曜石工作区画布、温润烟熏半透明磨砂玻璃侧栏与标题栏、高光细描边、顶部玻璃内高光阴影与电光钴蓝强调色，固定 `color-scheme: dark`。系统深浅偏好不改变界面或编辑器配色，应用不存储主题选项；仅架构画板的 Excalidraw 画布保持原色白底（`theme="light"`），避免暗色画布影响图形与连线辨识，周边工具条与架构助手仍保持暗色主题。字体使用系统字族，图标用 Lucide。React 19 + TypeScript + Tailwind v4 负责表现，Radix 与 `src/components/ui/` 提供交互和可访问性。只维护这一套组件、颜色与尺寸，禁止按页面拼接其他组件库、系统拟态材质或另一套主题。布局重排复用既有 Zustand 视图状态和 React Query 服务端缓存。
+界面固定使用冷调黑曜石磨砂玻璃暗色外观：深冷黑曜石工作区画布（`--p-obsidian` `#0a0c11`）、冷蓝/青/靛蓝环境光场（`App.tsx` 根层 `--ambient-light-field`，不透明度仅用于折射光晕）、半透明磨砂玻璃侧栏（alpha 0.46）与导航轨（alpha 0.5）、半透明卡片（alpha 0.52）、高光细描边、顶部玻璃内高光阴影与电光钴蓝强调色，固定 `color-scheme: dark`。macOS 原生窗口经 `src-tauri/tauri.macos.conf.json` 开启 `transparent` + `windowEffects`（`UnderWindowBackground`、`state: active`）提供系统级 `NSVisualEffectView` 壁纸模糊；`main.tsx` 在 macOS Tauri 中给 `html` 标记 `data-vibrancy="native"` 使其底色透明透出原生毛玻璃，浏览器与非 macOS 环境由 `html` 实色 `--p-obsidian` 兜底。玻璃表面统一配 `backdrop-blur-glass` 与 `backdrop-saturate-150`（侧栏/导航/标题栏/卡片/输入框/浮层）。系统深浅偏好不改变界面或编辑器配色，应用不存储主题选项；仅架构画板的 Excalidraw 画布保持原色白底（`theme="light"`），避免暗色画布影响图形与连线辨识，周边工具条与架构助手仍保持暗色主题。字体使用系统字族，图标用 Lucide。React 19 + TypeScript + Tailwind v4 负责表现，Radix 与 `src/components/ui/` 提供交互和可访问性。只维护这一套组件、颜色与尺寸，禁止按页面拼接其他组件库、系统拟态材质或另一套主题。布局重排复用既有 Zustand 视图状态和 React Query 服务端缓存。
 
 ## 1. 栅格与布局模式
 
@@ -40,6 +40,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 
 - 遵循阅读方向，从上往下、从首侧到尾侧安排标题、内容、操作。列表图标占相同槽位，标题、说明、表单输入和下方内容对齐。数字、时长与 token 用量用 `text-right tabular-nums`。方向相关布局优先 `ps/pe/ms/me/start/end`。
 - 单行工具栏、按钮组用 `flex items-center gap-2`，图标 `shrink-0`，图文保持固定距离。多行说明顶部对齐。表单同排按钮与输入框优先等高。树每级按 8px 递增缩进，图标列与文字列不随文件类型漂移。
+- 助手回合统一使用程序图标头像（`ChatAvatar` 的 `/app-logo.png`，用户头像保留 `UserRound`），同一回合的 `执行过程` 摘要与最终结论合并进一个头像列容器（`KernelAssistantTurn`）：头像与过程摘要行垂直居中同行（28px 头像 + `gap-3` 12px 间距 = 40px 内容列），结论正文与过程摘要左缘一致，结论内不再重复挂头像。工具摘要只统计工具调用本身的完成状态；历史回放中底层 shell 会话存活（`interactive`）在摘要中计为已完成，仅展开详情行显示中性色「后台进程未退出」，不使用「会话运行中」标签。
 - 可换行标题行用 `flex flex-wrap items-center justify-between gap-3`。标题侧用 `grow basis-32 min-w-0`，操作组保留点击区并允许换行。单用 `flex-1` 会让标题的基准宽度归零。路径可截断并提供完整值，错误说明、表单标签和关键动作不能被裁掉。
 - 沿用 [Apple 侧栏](https://developer.apple.com/design/human-interface-guidelines/sidebars) 的浅层导航和 [工具栏](https://developer.apple.com/design/human-interface-guidelines/toolbars) 的简洁标题。全局导航与上下文导航各司其职，文件树等深层内容单独承载。标题栏留出系统窗口按钮、拖拽和摄像区域，交互控件不得被拖拽层覆盖。
 
@@ -52,7 +53,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 | 工作内容 | `bg-background` / `bg-surface`，正文 `text-foreground`。标题使用相邻的更大字号或 `font-semibold`。 |
 | 导航与状态 | `bg-sidebar`、`bg-surface-selected`、`bg-surface-hover`，选中同时提供形状、文本或图标提示。次要文字 `text-foreground-secondary`，辅助说明 `text-muted-foreground`。 |
 | 操作与反馈 | `bg-primary text-primary-foreground`、`text-link`、`success/warning/info/destructive` 语义色。焦点始终可见，反馈不能只靠颜色。 |
-| 临时浮层 | `bg-popover`、`bg-overlay`、`backdrop-blur-glass`（`20px`）与 `backdrop-blur-overlay`（`6px`），阴影 `shadow-xs/sm/md/lg` 含顶部 `1px` 玻璃高光内描边与深邃环境阴影。卡片优先使用留白与 `border-border-subtle`，避免多层嵌套阴影。 |
+| 临时浮层 | `bg-popover`、`bg-overlay`、`backdrop-blur-glass`（`24px`）与 `backdrop-blur-overlay`（`8px`），阴影 `shadow-xs/sm/md/lg` 含顶部 `1px` 玻璃高光内描边与深邃环境阴影。卡片优先使用留白与 `border-border-subtle`，避免多层嵌套阴影。 |
 
 局部层级允许 `z-0` 到 `z-10` 及 `z-auto`，外壳保留 `20/30/40`。跨区用语义层级 `sheet / sheet-content`（100 / 101）、`modal / modal-content`（110 / 111）、`menu`（300）、`popover`（400）、`tooltip`（500）、`toast`（600）。灯箱和模态层不可让背景抢焦点。非必要动画置于 `prefers-reduced-motion: no-preference` 下，保留 `motion-reduce:` 降级。
 
@@ -90,7 +91,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 | 控件与图标 | `h-control-xs/sm/md/lg/xl` 为 24 / 28 / 32 / 36 / 40，正方形用 `size-control-*`。`size-icon-xs/sm/md/lg/xl` 为 12 / 14 / 16 / 20 / 24。点击区与图标分别设置。 |
 | 按钮与输入 | `Button` 的 `xs/sm/default/lg` 为 24 / 28 / 32 / 36，`icon-sm/icon` 为 28 / 32。`Input` 和 `Select` 常规高 36。精指针独立点击区至少 24，粗指针用 `pointer-coarse:min-h-control-touch` 与对应最小宽度或 `size-control-touch`，至少 44。 |
 | 对话框 | `DialogContent` 的 `size` 取 `sm/md/lg/xl/settings/preview`，宽度上限依次为 420 / 540 / 640 / 880 / 1040 / 1280。常规两侧各留 16，高度上限取 88dvh 与 900 较小值。设置高度取 760 与可用高度减 3rem 较小值，最多 90dvh。预览最多 94vw × 92dvh。 |
-| 磨砂与层级 | `backdrop-blur-overlay`（6px）用于遮罩，`backdrop-blur-glass`（20px）用于磨砂玻璃侧栏、标题栏、浮层和输入框。 |
+| 磨砂与层级 | `backdrop-blur-overlay`（8px）用于遮罩，`backdrop-blur-glass`（24px）用于磨砂玻璃侧栏、标题栏、浮层、描边按钮和输入框。 |
 | 侧滑面板与提示 | `SheetContent` 用 `sm/md/lg`，上限 420 / 540 / 640。`w-drawer` 取 300 与窗口宽减 8rem 较小值。`w-toast` 最宽 380。菜单宽度跟随 Radix 触发器或 `max-w-menu-viewport`。 |
 
 - 布局宽高、`size`、`basis` 可用间距表中的数字，另允许 `11 28 32 36 40 44 48 52 56 60 64 72 80`。布局允许合法比例、`auto/full/fit/min/max`、视口、内置容器宽度及登记的命名尺寸。`px` 单位类只用于细分隔。优先使用语义控件尺寸。

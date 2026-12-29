@@ -316,3 +316,75 @@ async fn handlers_validate_terminal_ownership_and_sync_destination() {
         .unwrap_err();
     assert!(err.message.contains("非根目录"), "{err}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn dispatcher_backstop_times_out_future_that_ignores_cancellation() {
+    let dir = TempDirGuard::new("tools-core-budget-hang");
+    let deps = make_deps(&dir);
+    let mut dispatcher = ToolDispatcher::with_default_groups(ToolSurfacePolicy::all());
+    dispatcher.register_tool(
+        super::BusinessToolSpec {
+            name: "test_infinite_hang",
+            group: ToolGroup::Ssh,
+            description: "test hang",
+            input_schema: json!({"type": "object"}),
+        },
+        |_ctx| async move {
+            std::future::pending::<Result<super::ToolOutput, crate::agent::tool_error::ToolError>>()
+                .await
+        },
+    );
+
+    let task = tokio::spawn(async move {
+        dispatcher
+            .dispatch(deps, "test_infinite_hang", json!({}))
+            .await
+    });
+    tokio::task::yield_now().await;
+    let budget = super::budget::for_tool_call("test_infinite_hang", &json!({}));
+    let grace = std::time::Duration::from_secs(super::budget::DISPATCH_CANCEL_GRACE_SECS);
+    tokio::time::advance(budget + grace + std::time::Duration::from_secs(1)).await;
+    let err = task.await.unwrap().unwrap_err();
+    assert_eq!(err.code.as_deref(), Some("timeout"));
+    assert!(err.message.contains("超过宿主执行预算"), "{err}");
+}
+
+#[tokio::test]
+async fn dispatcher_forwards_external_cancel_and_inner_cleans_up() {
+    let dir = TempDirGuard::new("tools-core-cancel-forward");
+    let deps = make_deps(&dir);
+    let mut dispatcher = ToolDispatcher::with_default_groups(ToolSurfacePolicy::all());
+    dispatcher.register_tool(
+        super::BusinessToolSpec {
+            name: "test_cancel_aware",
+            group: ToolGroup::Ssh,
+            description: "test cancel",
+            input_schema: json!({"type": "object"}),
+        },
+        |ctx| async move {
+            let mut rx = ctx.cancel_rx.unwrap();
+            while !*rx.borrow() {
+                if rx.changed().await.is_err() {
+                    return Err(crate::agent::tool_error::ToolError::new("source dropped"));
+                }
+            }
+            Err(crate::agent::tool_error::ToolError::cancelled(
+                "内部已响应取消",
+            ))
+        },
+    );
+
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(async move {
+        dispatcher
+            .dispatch_with_cancel(deps, "test_cancel_aware", json!({}), Some(rx))
+            .await
+    });
+    tx.send_replace(true);
+    let err = tokio::time::timeout(std::time::Duration::from_secs(3), task)
+        .await
+        .expect("cancelled dispatch finishes promptly")
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(err.code.as_deref(), Some("cancelled"));
+}

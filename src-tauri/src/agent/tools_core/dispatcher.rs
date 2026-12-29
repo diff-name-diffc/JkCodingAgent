@@ -7,12 +7,15 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 
+use crate::shared::cancel::{wait_for_explicit_cancel, CancelSignal};
 use crate::shared::path::{resolve_path, string_arg};
 use serde_json::Value;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 use super::surface::ToolSurfacePolicy;
-use super::{BusinessToolDeps, BusinessToolSpec, ToolOutput};
+use super::trace::{self, ToolTraceRecord};
+use super::{budget, BusinessToolDeps, BusinessToolSpec, ToolOutput};
 use crate::agent::tool_error::ToolError;
 
 type ToolHandlerFuture =
@@ -29,6 +32,8 @@ pub struct ToolCallContext {
     pub tool_name: &'static str,
     pub deps: Arc<BusinessToolDeps>,
     pub args: Value,
+    /// 来自 MCP 客户端取消通知或宿主超时兜底的显式取消信号。
+    pub cancel_rx: Option<watch::Receiver<bool>>,
 }
 
 pub struct ToolDispatcher {
@@ -50,12 +55,16 @@ impl ToolDispatcher {
     }
 
     pub fn with_default_groups(surface: ToolSurfacePolicy) -> Self {
-        let mut dispatcher = Self {
-            tools: BTreeMap::new(),
-            surface,
-        };
+        let mut dispatcher = Self::empty(surface);
         super::groups::register_all_groups(&mut dispatcher);
         dispatcher
+    }
+
+    pub fn empty(surface: ToolSurfacePolicy) -> Self {
+        Self {
+            tools: BTreeMap::new(),
+            surface,
+        }
     }
 
     pub fn register_tool<Fut>(
@@ -88,11 +97,22 @@ impl ToolDispatcher {
             .filter(|spec| self.surface.allows(spec.name))
     }
 
+    #[cfg(test)]
     pub async fn dispatch(
         &self,
         deps: Arc<BusinessToolDeps>,
         tool_name: &str,
         args: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        self.dispatch_with_cancel(deps, tool_name, args, None).await
+    }
+
+    pub async fn dispatch_with_cancel(
+        &self,
+        deps: Arc<BusinessToolDeps>,
+        tool_name: &str,
+        args: Value,
+        cancel_rx: Option<watch::Receiver<bool>>,
     ) -> Result<ToolOutput, ToolError> {
         let Some(entry) = self.tools.get(tool_name) else {
             return Err(ToolError::new(format!("错误：未知业务工具：{tool_name}"))
@@ -101,7 +121,22 @@ impl ToolDispatcher {
 
         let start = Instant::now();
         let spec = &entry.spec;
-        let result = async {
+        let budget = budget::for_tool_call(spec.name, &args);
+        let budget_ms = budget.as_millis() as u64;
+        let trace_id = uuid::Uuid::new_v4().to_string();
+        trace::emit(ToolTraceRecord {
+            event: "start",
+            trace_id: trace_id.clone(),
+            group: spec.group.as_str().to_string(),
+            tool: spec.name.to_string(),
+            status: "running".to_string(),
+            code: None,
+            elapsed_ms: 0,
+            budget_ms,
+        });
+
+        let signal = CancelSignal::new(cancel_rx);
+        let mut fut = Box::pin(async {
             if !self.surface.allows(spec.name) {
                 return Err(ToolError::new(format!("当前回合未启用工具 {}", spec.name))
                     .with_code("tool_disabled"));
@@ -111,22 +146,111 @@ impl ToolDispatcher {
                 tool_name: spec.name,
                 deps,
                 args,
+                cancel_rx: Some(signal.receiver()),
             };
             normalize_paths(&mut ctx).await?;
             (entry.handler)(ctx).await
+        });
+
+        enum Stop {
+            Completed(Result<ToolOutput, ToolError>),
+            BudgetTimeout,
+            Cancelled,
         }
-        .await;
+        let stop = tokio::select! {
+            biased;
+            result = tokio::time::timeout(budget, &mut fut) => match result {
+                Ok(result) => Stop::Completed(result),
+                Err(_) => Stop::BudgetTimeout,
+            },
+            _ = wait_for_explicit_cancel(Some(signal.receiver())) => Stop::Cancelled,
+        };
+
+        let grace = Duration::from_secs(budget::DISPATCH_CANCEL_GRACE_SECS);
+        let (result, event) = match stop {
+            Stop::Completed(result) => (result, "end"),
+            Stop::BudgetTimeout => {
+                signal.cancel();
+                let timeout_error = |cleaned: bool| {
+                    let suffix = if cleaned {
+                        "已取消并完成通道清理"
+                    } else {
+                        "取消清理超时，已强制放弃调用"
+                    };
+                    ToolError::new(format!(
+                        "错误：工具 {} 超过宿主执行预算（{}s），{suffix}；远端或外部副作用状态可能未知，重跑前先核实",
+                        spec.name,
+                        budget.as_secs()
+                    ))
+                    .with_code("timeout")
+                };
+                let (result, event) = match tokio::time::timeout(grace, &mut fut).await {
+                    Ok(Ok(_)) => (Err(timeout_error(true)), "timeout"),
+                    Ok(Err(error)) => {
+                        let code = error.code.clone();
+                        let is_timeout = code.as_deref() == Some("timeout");
+                        (
+                            Err(error),
+                            if is_timeout {
+                                "timeout"
+                            } else {
+                                event_name(&code)
+                            },
+                        )
+                    }
+                    Err(_) => (Err(timeout_error(false)), "timeout"),
+                };
+                (result, event)
+            }
+            Stop::Cancelled => {
+                signal.cancel();
+                match tokio::time::timeout(grace, &mut fut).await {
+                    Ok(result) => (result, "cancelled"),
+                    Err(_) => (
+                        Err(ToolError::cancelled(format!(
+                            "错误：工具 {} 调用已取消，清理超时已强制放弃",
+                            spec.name
+                        ))),
+                        "cancelled",
+                    ),
+                }
+            }
+        };
+
         let status = match &result {
             Ok(_) => "ok",
             Err(error) => error.code.as_deref().unwrap_or("tool_error"),
         };
+        let code = match &result {
+            Ok(_) => None,
+            Err(error) => Some(error.code.clone().unwrap_or_else(|| "tool_error".into())),
+        };
+        let elapsed_ms = start.elapsed().as_millis() as u64;
         eprintln!(
-            "[tool-dispatch] group={} tool={} status={status} elapsed_ms={}",
+            "[tool-dispatch] group={} tool={} status={status} elapsed_ms={elapsed_ms} budget_ms={budget_ms} trace={}",
             spec.group.as_str(),
             spec.name,
-            start.elapsed().as_millis()
+            &trace_id[..8]
         );
+        trace::emit(ToolTraceRecord {
+            event,
+            trace_id,
+            group: spec.group.as_str().to_string(),
+            tool: spec.name.to_string(),
+            status: status.to_string(),
+            code,
+            elapsed_ms,
+            budget_ms,
+        });
         result
+    }
+}
+
+fn event_name(code: &Option<String>) -> &'static str {
+    match code.as_deref() {
+        Some("cancelled") => "cancelled",
+        Some("timeout") => "timeout",
+        _ => "end",
     }
 }
 

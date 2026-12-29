@@ -20,7 +20,7 @@ pub(super) fn register(dispatcher: &mut ToolDispatcher) {
             input_schema: log_schemas::log_discover_parameters(),
         },
         |ctx| async move {
-                crate::agent::tools_core::log_discover::run(&ctx.deps, &ctx.args).await
+                crate::agent::tools_core::log_discover::run(&ctx.deps, &ctx.args, ctx.cancel_rx.clone()).await
         },
     );
 

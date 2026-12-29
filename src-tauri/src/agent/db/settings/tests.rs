@@ -22,17 +22,36 @@ fn stored_json(db: &DispatcherDb) -> serde_json::Value {
     serde_json::from_str(&raw).unwrap()
 }
 
+fn library_provider(id: &str, enabled: bool) -> ModelProvider {
+    ModelProvider {
+        id: id.to_string(),
+        name: "示例服务商".to_string(),
+        url: "https://api.example.com/v1".to_string(),
+        api_key: "sk-lib".to_string(),
+        enabled,
+    }
+}
+
 fn library_entry(id: &str, enabled: bool) -> ModelLibraryEntry {
     ModelLibraryEntry {
         id: id.to_string(),
+        provider_id: "p1".to_string(),
         category: "text".to_string(),
-        url: "https://api.example.com/v1".to_string(),
-        api_key: "sk-lib".to_string(),
+        url: String::new(),
+        api_key: String::new(),
         model: "lib-model".to_string(),
         alias: "库条目".to_string(),
         enabled,
         max_tokens: None,
         context_window: None,
+    }
+}
+
+fn settings_with_entry(entry: ModelLibraryEntry, provider: ModelProvider) -> AhaSettingsV2 {
+    AhaSettingsV2 {
+        model_providers: vec![provider],
+        model_library: vec![entry],
+        ..Default::default()
     }
 }
 
@@ -42,10 +61,7 @@ fn save_returns_resolved_form_for_library_references() {
     // 读取口径（库引用回填凭据）：返回落库剥离形态会让用途页把生效绑定
     // 误判为「条目已停用或不在模型库中」（getPurposeBinding 要求 url 非空）。
     let (db, _dir) = test_db();
-    let mut settings = AhaSettingsV2 {
-        model_library: vec![library_entry("e1", true)],
-        ..Default::default()
-    };
+    let mut settings = settings_with_entry(library_entry("e1", true), library_provider("p1", true));
     settings.shared.image_model_configs = vec![DispatcherModelConfig {
         library_id: "e1".to_string(),
         active: true,
@@ -69,10 +85,7 @@ fn save_returns_resolved_form_for_library_references() {
 #[test]
 fn reference_entries_strip_credentials_on_store_and_resolve_on_load() {
     let (db, _dir) = test_db();
-    let mut settings = AhaSettingsV2 {
-        model_library: vec![library_entry("e1", true)],
-        ..Default::default()
-    };
+    let mut settings = settings_with_entry(library_entry("e1", true), library_provider("p1", true));
     settings.project.chat_model_configs = vec![DispatcherModelConfig {
         library_id: "e1".to_string(),
         active: true,
@@ -80,12 +93,14 @@ fn reference_entries_strip_credentials_on_store_and_resolve_on_load() {
     }];
     db.save_settings_v2(&settings).unwrap();
 
-    // 落库形态：引用条目不含凭据（库条目本身持有凭据，是唯一权威源）。
+    // 落库形态：引用槽位与模型条目都不含凭据（凭据只保存在服务商上）。
     let stored = stored_json(&db);
     let slot = &stored["project"]["chatModelConfigs"][0];
     assert_eq!(slot["libraryId"], "e1");
     assert_eq!(slot["apiKey"], "");
-    assert_eq!(stored["modelLibrary"][0]["apiKey"], "sk-lib");
+    assert_eq!(stored["modelLibrary"][0]["providerId"], "p1");
+    assert!(stored["modelLibrary"][0].get("apiKey").is_none());
+    assert_eq!(stored["modelProviders"][0]["apiKey"], "sk-lib");
 
     // 读取形态：凭据由库回填，运行期消费方无感知。
     let loaded = db.get_settings_v2().unwrap();
@@ -98,10 +113,8 @@ fn reference_entries_strip_credentials_on_store_and_resolve_on_load() {
 #[test]
 fn reference_to_disabled_entry_resolves_empty() {
     let (db, _dir) = test_db();
-    let mut settings = AhaSettingsV2 {
-        model_library: vec![library_entry("e1", false)],
-        ..Default::default()
-    };
+    let mut settings =
+        settings_with_entry(library_entry("e1", false), library_provider("p1", true));
     settings.chat.chat_model_configs = vec![DispatcherModelConfig {
         library_id: "e1".to_string(),
         active: true,
@@ -117,6 +130,80 @@ fn reference_to_disabled_entry_resolves_empty() {
         entry.max_tokens.is_none() && entry.context_window.is_none(),
         "停用条目的容量必须与凭据一起清空"
     );
+
+    // 服务商停用同样使挂载其下的启用模型解析为空。
+    let mut settings = db.get_settings_v2().unwrap();
+    settings.model_library[0].enabled = true;
+    settings.model_providers[0].enabled = false;
+    db.save_settings_v2(&settings).unwrap();
+    let loaded = db.get_settings_v2().unwrap();
+    let entry = &loaded.chat.chat_model_configs[0];
+    assert_eq!(entry.library_id, "e1");
+    assert!(entry.url.is_empty() && entry.api_key.is_empty() && entry.model.is_empty());
+}
+
+#[test]
+fn one_provider_serves_multiple_models_with_shared_credentials() {
+    let (db, _dir) = test_db();
+    let mut first = library_entry("e1", true);
+    first.model = "gpt-4o-mini".to_string();
+    let mut second = library_entry("e2", true);
+    second.model = "gpt-4o".to_string();
+    second.context_window = Some(128_000);
+    let mut settings = settings_with_entry(first, library_provider("p1", true));
+    settings.model_library.push(second);
+    settings.chat.chat_model_configs = vec![DispatcherModelConfig {
+        library_id: "e2".to_string(),
+        active: true,
+        ..Default::default()
+    }];
+    db.save_settings_v2(&settings).unwrap();
+
+    let loaded = db.get_settings_v2().unwrap();
+    assert_eq!(loaded.model_library.len(), 2);
+    let slot = &loaded.chat.chat_model_configs[0];
+    assert_eq!(slot.model, "gpt-4o");
+    assert_eq!(slot.library_id, "e2");
+    assert_eq!(slot.url, "https://api.example.com/v1");
+    assert_eq!(slot.api_key, "sk-lib");
+    assert_eq!(slot.context_window, Some(128_000));
+}
+
+#[test]
+fn legacy_entries_with_same_endpoint_merge_into_one_provider() {
+    let (db, _dir) = test_db();
+    let raw = serde_json::json!({
+        "chat": { "chatModelConfigs": [{ "libraryId": "m1", "active": true }] },
+        "modelLibrary": [
+            { "id": "m1", "category": "text", "model": "model-a", "url": "https://legacy.example.com/v1", "apiKey": "sk-1" },
+            { "id": "m2", "category": "text", "model": "model-b", "url": "https://legacy.example.com/v1", "apiKey": "sk-1" }
+        ]
+    });
+    db.conn()
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO dispatcher_settings (id, settings_json) VALUES ('default', ?1)",
+            [raw.to_string()],
+        )
+        .unwrap();
+
+    let loaded = db.get_settings_v2().unwrap();
+    assert_eq!(loaded.model_providers.len(), 1);
+    assert_eq!(loaded.model_providers[0].name, "legacy.example.com");
+    assert_eq!(
+        loaded.model_library[0].provider_id,
+        loaded.model_library[1].provider_id
+    );
+    let slot = &loaded.chat.chat_model_configs[0];
+    assert_eq!(slot.model, "model-a");
+    assert_eq!(slot.api_key, "sk-1");
+    assert_eq!(slot.url, "https://legacy.example.com/v1");
+
+    db.save_settings_v2(&loaded).unwrap();
+    let stored = stored_json(&db);
+    assert_eq!(stored["modelProviders"].as_array().unwrap().len(), 1);
+    assert!(stored["modelLibrary"][0].get("url").is_none());
+    assert!(stored["modelLibrary"][1].get("apiKey").is_none());
 }
 
 #[test]
@@ -125,10 +212,7 @@ fn capacity_fields_strip_on_store_and_backfill_on_load() {
     let mut entry = library_entry("e1", true);
     entry.max_tokens = Some(65_536);
     entry.context_window = Some(1_000_000);
-    let mut settings = AhaSettingsV2 {
-        model_library: vec![entry],
-        ..Default::default()
-    };
+    let mut settings = settings_with_entry(entry, library_provider("p1", true));
     settings.chat.chat_model_configs = vec![DispatcherModelConfig {
         library_id: "e1".to_string(),
         active: true,

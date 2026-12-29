@@ -42,6 +42,51 @@ export type KernelRenderEntry =
     }
   | { kind: "conclusion"; key: string; block: AgentBlock };
 
+type ProcessRenderEntry = Extract<KernelRenderEntry, { kind: "process" }>;
+
+/** 列表行级渲染项：同一回合的过程摘要与结论合并为一行，共享左侧助手头像。 */
+export type KernelListItem =
+  | { kind: "block"; key: string; block: Extract<KernelRenderEntry, { kind: "block" }>["block"] }
+  | {
+      kind: "assistant";
+      key: string;
+      process: ProcessRenderEntry | null;
+      conclusion: AgentBlock | null;
+    };
+
+export function groupKernelAssistantTurns(entries: KernelRenderEntry[]): KernelListItem[] {
+  const items: KernelListItem[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (entry.kind === "process") {
+      const next = entries[i + 1];
+      if (next?.kind === "conclusion") {
+        items.push({
+          kind: "assistant",
+          key: entry.key,
+          process: entry,
+          conclusion: next.block,
+        });
+        i += 1;
+      } else {
+        items.push({ kind: "assistant", key: entry.key, process: entry, conclusion: null });
+      }
+      continue;
+    }
+    if (entry.kind === "conclusion") {
+      items.push({
+        kind: "assistant",
+        key: entry.key,
+        process: null,
+        conclusion: entry.block,
+      });
+      continue;
+    }
+    items.push({ kind: "block", key: entry.key, block: entry.block });
+  }
+  return items;
+}
+
 /**
  * 过程段内部展示项：连续「无正文」步骤（只有 think / 工具，没有可见草稿正文或额外卡片）
  * 合并为一组相邻活动，带正文的步骤保持原顺序独立渲染。

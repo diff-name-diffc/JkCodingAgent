@@ -3,7 +3,11 @@ import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { AlertCircle, ChevronUp, Info, Loader2, RefreshCw, RotateCcw } from "lucide-react";
 import type { PythonRunnerBinding } from "../../types";
 import { createKernelChatState, type KernelBlock, type UserBlock } from "../../kernel/chat-types";
-import { projectKernelRenderEntries, type KernelRenderEntry } from "../../kernel/step-projection";
+import {
+  groupKernelAssistantTurns,
+  projectKernelRenderEntries,
+  type KernelListItem,
+} from "../../kernel/step-projection";
 import {
   RECOVERABLE_STREAM_CODES,
   continueKernelTurn,
@@ -16,8 +20,8 @@ import { ChatAvatar } from "../chat/chat-avatar";
 import { EmptyChatState, type ChatEmptyStateContent } from "../chat/empty-chat-state";
 import { MarkdownImage } from "../markdown/MarkdownImage";
 import { Button } from "../ui/button";
+import { KernelAssistantTurn } from "./KernelAssistantTurn";
 import { KernelDraftMessage } from "./KernelDraftMessage";
-import { KernelProcessGroup } from "./KernelProcessGroup";
 import { KernelUserInputCard } from "./KernelUserInputCard";
 import { KernelSubagentCard } from "./KernelSubagentCard";
 
@@ -122,14 +126,15 @@ export function KernelMessageList({
       ? { history: entries, pending: [] }
       : { history: entries.slice(0, index), pending: entries.slice(index) };
   }, [entries]);
+  const historyItems = useMemo(() => groupKernelAssistantTurns(history), [history]);
   // 从第一页起就保持同一虚拟列表。向前插入时按原消息 key 锚定阅读位置。
-  const virtual = state.hasPagedHistory || history.length > 40;
+  const virtual = state.hasPagedHistory || historyItems.length > 40;
   const getItemKey = useCallback(
-    (index: number) => `${threadId}:${history[index].key}`,
-    [history, threadId],
+    (index: number) => `${threadId}:${historyItems[index].key}`,
+    [historyItems, threadId],
   );
   const rows = useVirtualizer({
-    count: history.length,
+    count: historyItems.length,
     enabled: virtual,
     getScrollElement: () => scrollRef.current,
     getItemKey,
@@ -197,28 +202,20 @@ export function KernelMessageList({
     }
   };
 
-  const renderEntry = (entry: KernelRenderEntry) => {
-    if (entry.kind === "process") {
+  const renderListItem = (item: KernelListItem) => {
+    if (item.kind === "assistant") {
       return (
-        <KernelProcessGroup
-          key={entry.key}
-          entry={entry}
+        <KernelAssistantTurn
+          key={item.key}
+          process={item.process}
+          conclusion={item.conclusion}
           threadId={threadId ?? ""}
           renderExtra={renderNonGroupBlock}
           pythonRunner={effectivePythonRunner}
         />
       );
     }
-    if (entry.kind === "conclusion") {
-      return (
-        <KernelDraftMessage
-          key={entry.key}
-          block={entry.block}
-          pythonRunner={effectivePythonRunner}
-        />
-      );
-    }
-    return renderNonGroupBlock(entry.block);
+    return renderNonGroupBlock(item.block);
   };
 
   const isEmpty = !state.nextPageToken && entries.length === 0 && !state.error && !state.running;
@@ -294,14 +291,14 @@ export function KernelMessageList({
                   className="absolute start-0 top-0 w-full pb-6"
                   style={{ transform: `translateY(${row.start}px)` }}
                 >
-                  {renderEntry(history[row.index])}
+                  {renderListItem(historyItems[row.index])}
                 </div>
               ))}
             </div>
           ) : (
-            history.map(renderEntry)
+            historyItems.map(renderListItem)
           )}
-          {pending.map(renderEntry)}
+          {groupKernelAssistantTurns(pending).map(renderListItem)}
 
           {state.running &&
             !pending.length &&

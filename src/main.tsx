@@ -16,6 +16,10 @@ import { installClipboardWriteFallback } from "./lib/clipboard-fallback";
 // WKWebView 下异步 Clipboard API 可能被拒（详见模块注释），先于任何 UI 安装兜底。
 installClipboardWriteFallback();
 
+if ("__TAURI_INTERNALS__" in window && /Mac/.test(navigator.userAgent)) {
+  document.documentElement.dataset.vibrancy = "native";
+}
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <ErrorBoundary label="页面">

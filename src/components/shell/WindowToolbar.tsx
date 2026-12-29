@@ -17,7 +17,7 @@ export function WindowToolbar({
   const scope = project?.id ?? (space === "chat" ? "chat" : null);
   const shortcut = isMacPlatform() ? "⌘K" : "Ctrl+K";
   return (
-    <header className="relative z-40 flex h-window-toolbar shrink-0 select-none items-center gap-2 border-b border-border-subtle bg-sidebar backdrop-blur-glass pl-20 pr-3">
+    <header className="relative z-40 flex h-window-toolbar shrink-0 select-none items-center gap-2 border-b border-border-subtle bg-sidebar backdrop-blur-glass backdrop-saturate-150 pl-20 pr-3">
       <div data-tauri-drag-region className="absolute inset-0" aria-hidden="true" />
       <div className="pointer-events-none relative flex min-w-0 grow items-center gap-2 text-xs">
         <span className="shrink-0 font-semibold tracking-tight">JKCodingAgent</span>

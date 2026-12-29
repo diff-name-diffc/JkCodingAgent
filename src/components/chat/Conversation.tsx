@@ -36,7 +36,7 @@ function ConversationHeader({ session, project, categoryName, leading, mcp, onCl
   const { setActiveChatCategoryId } = useAhaSettings();
   const title = session.title.trim() || "新对话";
   return (
-    <header className="@container flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle bg-sidebar backdrop-blur-glass px-3 py-1.5 pointer-coarse:min-h-14">
+    <header className="@container flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle bg-sidebar backdrop-blur-glass backdrop-saturate-150 px-3 py-1.5 pointer-coarse:min-h-14">
       {leading}
       <div className="flex min-w-0 grow basis-28 items-center gap-2">
         {categoryName && (
@@ -137,7 +137,7 @@ export function Conversation(props: Props) {
 
   return (
     <section
-      className="flex h-full min-h-0 min-w-0 grow flex-col overflow-hidden bg-background/82"
+      className="flex h-full min-h-0 min-w-0 grow flex-col overflow-hidden"
       aria-label="当前会话"
     >
       <ConversationHeader {...props} />

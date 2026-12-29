@@ -166,7 +166,7 @@ const CategoryCard = memo(function CategoryCard({
   const Icon = resolveCategoryIcon(category.icon);
   const { setActiveChatCategoryId } = useAhaSettings();
   return (
-    <li className="group relative min-w-0 rounded-xl border border-border-subtle bg-card backdrop-blur-glass shadow-sm motion-safe:transition-colors hover:border-primary-border hover:bg-surface-elevated focus-within:border-primary">
+    <li className="group relative min-w-0 rounded-xl border border-border-subtle bg-card backdrop-blur-glass backdrop-saturate-150 shadow-sm motion-safe:transition-colors hover:border-primary-border hover:bg-surface-elevated focus-within:border-primary">
       <button
         type="button"
         disabled={disabled}

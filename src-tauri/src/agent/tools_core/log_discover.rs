@@ -9,7 +9,11 @@ use crate::agent::tools_core::{BusinessToolDeps, ToolOutput};
 use crate::shared::path::{boolish_arg, string_arg, string_array_arg, u64_arg};
 use crate::ssh_tool::SshExecResult;
 
-pub(crate) async fn run(deps: &BusinessToolDeps, args: &Value) -> Result<ToolOutput, ToolError> {
+pub(crate) async fn run(
+    deps: &BusinessToolDeps,
+    args: &Value,
+    cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Result<ToolOutput, ToolError> {
     let server_id = string_arg(args, "server_id");
     let remote_files: Vec<String> = string_array_arg(args, "remote_files").unwrap_or_default();
     let local_files: Vec<String> = string_array_arg(args, "local_files").unwrap_or_default();
@@ -31,7 +35,16 @@ pub(crate) async fn run(deps: &BusinessToolDeps, args: &Value) -> Result<ToolOut
                 .validate()
                 .map_err(|e| ToolError::new(format!("错误：{e}")))?;
             let stat_command = remote_stat_command(&source)?;
-            match execute_remote(deps, server, &stat_command, sudo, timeout).await {
+            match execute_remote(
+                deps,
+                server,
+                &stat_command,
+                sudo,
+                timeout,
+                cancel_rx.clone(),
+            )
+            .await
+            {
                 Ok(result) if result.exit_code == 0 && !result.external_state_unknown => {
                     let size = result
                         .stdout
@@ -64,7 +77,7 @@ pub(crate) async fn run(deps: &BusinessToolDeps, args: &Value) -> Result<ToolOut
     if let Some(server) = server_id.filter(|_| boolish_arg(args, "include_docker").unwrap_or(true))
     {
         let command = "docker ps -a --no-trunc --format '{{json .}}'";
-        match execute_remote(deps, &server, command, sudo, timeout).await {
+        match execute_remote(deps, &server, command, sudo, timeout, cancel_rx).await {
             Ok(result) if result.exit_code == 0 && !result.external_state_unknown => {
                 let lines: Vec<&str> = result.stdout.lines().collect();
                 containers_truncated = lines.len() > 200 || result.truncated;
@@ -159,6 +172,7 @@ async fn execute_remote(
     command: &str,
     sudo: bool,
     timeout: Option<u64>,
+    cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Result<SshExecResult, ToolError> {
     let session_id = ssh_session_id(&deps.workspace_id, "discovery");
     deps.ssh_manager
@@ -168,7 +182,7 @@ async fn execute_remote(
             command.to_string(),
             None,
             timeout,
-            None,
+            cancel_rx,
             sudo,
         )
         .await

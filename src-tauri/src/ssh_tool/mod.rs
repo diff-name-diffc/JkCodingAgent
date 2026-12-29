@@ -7,7 +7,11 @@ mod command_stream;
 pub(crate) mod commands;
 pub(crate) mod config_import;
 mod connection;
+mod exec;
 mod exec_drain;
+mod pool;
+#[cfg(test)]
+mod pool_tests;
 mod prompt_detect;
 mod prompt_rules;
 mod stream;
@@ -18,16 +22,16 @@ mod validation;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use parking_lot::Mutex;
 use russh::client::Handle;
+use tokio::sync::Mutex;
 
-use command_exec::run_command_on_connection;
 pub use command_exec::MAX_STDIN_CHARS;
 pub(crate) use command_exec::{CommandFailure, CommandFailureKind};
-use connection::{connect, SshClientHandler};
+use connection::SshClientHandler;
 pub use db::{SharedPool, SshDb};
+use pool::{GateMap, PoolMap};
 pub(crate) use types::SshStreamResult;
 pub use types::{
     SshAuthMethod, SshExecResult, SshMemoPayload, SshServerConfig, SshServerSummary, SshToolsConfig,
@@ -35,9 +39,7 @@ pub use types::{
 /// 单条命令 timeout_secs 的唯一定义（策略层夹紧、工具内夹紧、工具 schema
 /// 的 `maximum` 都引用它）。前端 `ssh-limits.ts` 镜像同一数值。
 pub(crate) use validation::MAX_TIMEOUT_SECS as MAX_COMMAND_TIMEOUT_SECS;
-use validation::{
-    validate_command, validate_config, validate_session_id, MAX_OUTPUT_BYTES, MAX_TIMEOUT_SECS,
-};
+use validation::{validate_config, MAX_OUTPUT_BYTES, MAX_TIMEOUT_SECS};
 
 /// POSIX 单引号转义：把字符串包进 `'...'`，其中单引号替换为 `'\''`。
 /// 命令执行（sudo 包装）、目录同步（rsync 参数）与 term 启动（tmux 命令
@@ -48,6 +50,10 @@ pub(crate) fn shell_single_quote(value: &str) -> String {
 
 /// 连接池中空闲连接的保留时长；正在执行命令的连接不受影响。
 const CONNECTION_IDLE_SECS: u64 = 30 * 60;
+/// 命令预算之外的前置开销余量（秒）：覆盖连接阶段 ≤80s + 首轮 setup 失败 ≤15s + 重连 ≤80s。
+pub(crate) const SSH_EXECUTE_OVERHEAD_SECS: u64 = 200;
+/// 宿主总预算超时触发取消后，留给底层 drain / close 收尾的宽限期。
+pub(crate) const SSH_EXECUTE_CANCEL_GRACE_SECS: u64 = 8;
 
 /// SSH 连接池与全局配置仓库。
 ///
@@ -55,15 +61,20 @@ const CONNECTION_IDLE_SECS: u64 = 30 * 60;
 /// 对所有项目与聊天上下文共享；本结构只额外持有跨命令复用的连接池。
 ///
 /// 并发模型（russh 多路复用）：
-/// - `sessions` 只保护 HashMap 本身：查找 / 插入瞬间完成，绝不持它做网络 I/O；
-/// - 建立连接（TCP + 握手 + 认证 + 主机密钥校验，可达数十秒）在 `sessions` 锁外进行；
-/// - 每条连接是一个 russh `Handle`（Clone、Send、内部已序列化）：同一连接上的并发
-///   命令各自打开独立 channel，输出按 channel 隔离、天然不交错，无需逐命令互斥锁；
-/// - 空闲回收只读 `last_used_ms` 原子量，不会为了 reap 去碰正在执行命令的连接。
+/// - 连接池锁一律使用 `tokio::sync::Mutex` 异步锁并包有限超时，绝不在 tokio worker
+///   上同步 `pthread_cond_wait`，也不在持锁期间做网络 I/O 或跨 `.await` 持锁；
+/// - 被淘汰 / 替换 / 清空的连接一律先移出到锁外再 drop；
+/// - 同一 `(server_id, session_id)` 的并发建连按 per-key 门闩单飞，杜绝并发握手竞争与重复丢弃；
+/// - 建立连接（TCP + 握手 + 认证 + 主机密钥校验）在 `sessions` 锁外、门闩内进行，不同 key 互不阻塞；
+/// - `epoch` 代次防止「配置已保存清空连接池后，在途旧握手又把旧凭据连接插回池中」；
+/// - 空闲回收按间隔节流 + `try_lock` 非阻塞尝试，只读 `last_used_ms` 原子量，不拖延取连接请求。
 #[derive(Clone)]
 pub struct SshSessionManager {
     db: SshDb,
-    sessions: Arc<Mutex<HashMap<SshSessionKey, Arc<SshConnection>>>>,
+    sessions: Arc<Mutex<PoolMap>>,
+    key_gates: Arc<Mutex<GateMap>>,
+    last_reap_ms: Arc<AtomicU64>,
+    epoch: Arc<AtomicU64>,
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -108,6 +119,9 @@ impl SshSessionManager {
         Self {
             db: SshDb::new(pool),
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            key_gates: Arc::new(Mutex::new(HashMap::new())),
+            last_reap_ms: Arc::new(AtomicU64::new(0)),
+            epoch: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -136,7 +150,7 @@ impl SshSessionManager {
         })
         .await
         .map_err(|error| error.to_string())??;
-        self.drop_all();
+        self.drop_all().await;
         if !removed.is_empty() {
             let _ = tokio::task::spawn_blocking(move || {
                 for server_id in &removed {
@@ -202,156 +216,5 @@ impl SshSessionManager {
         tokio::task::spawn_blocking(move || ssh_db.find_enabled_server(&server_id))
             .await
             .map_err(|error| error.to_string())?
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn execute(
-        &self,
-        server_id: String,
-        session_id: String,
-        command: String,
-        stdin: Option<String>,
-        timeout_secs: Option<u64>,
-        cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
-        elevate: bool,
-    ) -> Result<SshExecResult, CommandFailure> {
-        let ssh_db = self.db.clone();
-        let lookup_id = server_id.clone();
-        let server = tokio::task::spawn_blocking(move || ssh_db.find_enabled_server(&lookup_id))
-            .await
-            .map_err(|error| CommandFailure::other(error.to_string()))?
-            .map_err(CommandFailure::other)?;
-        let timeout_secs = timeout_secs.unwrap_or(server.default_timeout_secs);
-        let timeout_secs = timeout_secs.clamp(1, MAX_TIMEOUT_SECS);
-        let max_output_bytes = server.max_output_bytes.clamp(1, MAX_OUTPUT_BYTES);
-        validate_session_id(&session_id).map_err(CommandFailure::other)?;
-        validate_command(&command).map_err(CommandFailure::other)?;
-        if let Some(input) = stdin.as_deref() {
-            let chars = input.chars().count();
-            if chars > MAX_STDIN_CHARS {
-                return Err(CommandFailure::other(format!(
-                    "错误：stdin 长度 {chars} 字符超过上限 {MAX_STDIN_CHARS}，请改用分批写入"
-                )));
-            }
-        }
-        // 提权：复用服务器配置的登录密码作 sudo 口令。sudo 认证口令与 SSH
-        // 登录口令在多数机器上是同一份（sudo 默认校验调用者口令），故不新增
-        // 独立凭据字段。口令只在传输层的 channel stdin 内出现，绝不出现在
-        // 命令串或错误文本中。密钥登录的服务器常未配置口令：
-        // 空口令的 sudo 包装必然认证失败，且会把空行留在 stdin 流里，提权前
-        // 显式拒绝。
-        let elevation = match elevate {
-            false => None,
-            true if server.password.is_empty() => {
-                return Err(CommandFailure::other(
-                    "错误：服务器未配置登录口令（可能为密钥登录），无法通过 sudo 提权；请改用免密账号（NOPASSWD）或在服务器设置中补充口令。"
-                        .to_string(),
-                ));
-            }
-            true => Some(server.password.clone()),
-        };
-
-        let key = SshSessionKey {
-            server_id: server.id.clone(),
-            session_id: session_id.clone(),
-        };
-        let connection = self
-            .connection_for(key.clone(), &server)
-            .await
-            .map_err(CommandFailure::other)?;
-        // 计时起点必须在建连之后：建连（TCP / 握手 / 认证 / channel open）
-        // 属于前置开销，算进命令预算会把慢链路的正常命令挤成超时。
-        let started = Instant::now();
-        let result = match run_command_on_connection(
-            &connection,
-            &server_id,
-            &session_id,
-            &command,
-            stdin.as_deref(),
-            timeout_secs,
-            max_output_bytes,
-            started,
-            cancel_rx.clone(),
-            elevation.as_deref(),
-        )
-        .await
-        {
-            Ok(result) => Ok(result),
-            Err(failure) if failure.stale => {
-                // 缓存连接已断：丢弃入池记录，重连后重试一次。
-                self.drop_session(&key);
-                let connection = self
-                    .connection_for(key.clone(), &server)
-                    .await
-                    .map_err(CommandFailure::other)?;
-                // 重试用全新预算：复用上一次的起点会让重试一进 drain 就撞上
-                // 已经耗尽的 deadline，被直接判超时。
-                run_command_on_connection(
-                    &connection,
-                    &server_id,
-                    &session_id,
-                    &command,
-                    stdin.as_deref(),
-                    timeout_secs,
-                    max_output_bytes,
-                    Instant::now(),
-                    cancel_rx,
-                    elevation.as_deref(),
-                )
-                .await
-            }
-            Err(failure) => Err(failure),
-        };
-        if let Err(failure) = &result {
-            if matches!(failure.kind, CommandFailureKind::ExternalStateUnknown) {
-                // 执行请求已发出但结果未知：连接状态存疑，回收出池，
-                // 不把半坏连接留给后续命令（下次重建）。
-                self.drop_session(&key);
-            }
-        }
-        result
-    }
-
-    /// 取指定 key 的连接；不存在或已断开则在锁外新建后入池。
-    async fn connection_for(
-        &self,
-        key: SshSessionKey,
-        server: &SshServerConfig,
-    ) -> Result<Arc<SshConnection>, String> {
-        self.reap_idle_connections();
-        if let Some(cached) = self.sessions.lock().get(&key).cloned() {
-            if !cached.handle.is_closed() {
-                return Ok(cached);
-            }
-            // 缓存连接已被对端/网络断开：移除后重建（drop 即释放会话任务）。
-            self.sessions.lock().remove(&key);
-        }
-        // 在 sessions 锁外建立连接（TCP + 握手 + 认证 + 主机密钥校验），
-        // 否则一台服务器连不上会拖住所有服务器的 SSH 操作。
-        let connection = Arc::new(SshConnection::new(connect(server, &self.db).await?));
-        let mut sessions = self.sessions.lock();
-        if let Some(existing) = sessions.get(&key).cloned() {
-            // 并发下同 key 先连者获胜：复用已入池连接，丢弃本次新建（drop 即断开）。
-            return Ok(existing);
-        }
-        sessions.insert(key, connection.clone());
-        Ok(connection)
-    }
-
-    /// 回收空闲连接。只读原子时间戳，不碰任何连接的 session 锁，
-    /// 因此正在执行命令（最长 300s）的连接不会阻塞回收或其他连接的建立。
-    fn reap_idle_connections(&self) {
-        self.sessions
-            .lock()
-            .retain(|_, connection| connection.idle_secs() < CONNECTION_IDLE_SECS);
-    }
-
-    /// 配置保存后丢弃全部复用连接（凭据可能已变更）。
-    fn drop_all(&self) {
-        self.sessions.lock().clear();
-    }
-
-    fn drop_session(&self, key: &SshSessionKey) {
-        self.sessions.lock().remove(key);
     }
 }

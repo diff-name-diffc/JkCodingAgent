@@ -2531,7 +2531,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
- "parking_lot 0.13.0",
+ "parking_lot 0.12.5",
  "portable-pty",
  "prost",
  "protox",

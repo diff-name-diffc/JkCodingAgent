@@ -53,6 +53,20 @@ export function installHost(catalog) {
       },
     },
     {
+      functionCallOutput: {
+        callId: "ssh-check-8888",
+        name: "mcp__jk-tools__ssh_exec",
+        arguments:
+          '{"command":"ss -lntp | grep -w 8888 || echo no 8888 listener","server_id":"server-3"}',
+        output: "error: 工具执行超时（3600000ms）",
+        success: false,
+        status: "failure",
+        durationMs: 3600000,
+        attachments: [],
+        subagentId: null,
+      },
+    },
+    {
       agentMessage: {
         text: "超时集中在 **检索接口**。网关等待上游 30 秒后返回了 `504`。\n\n建议先核对检索服务在同一时段的慢查询记录。",
         subagentId: null,
@@ -215,15 +229,62 @@ export function installHost(catalog) {
         imageModelConfigs: [],
         imageEditModelConfigs: [],
       },
+      modelProviders: [
+        {
+          id: "demo-provider",
+          name: "本地推理网关",
+          url: "http://localhost:8000/v1",
+          apiKey: "preview-only",
+          enabled: true,
+        },
+        {
+          id: "demo-provider-alt",
+          name: "DeepSeek 官方",
+          url: "https://api.deepseek.com/v1",
+          apiKey: "preview-deepseek",
+          enabled: true,
+        },
+      ],
       modelLibrary: [
         {
           id: "demo",
+          providerId: "demo-provider",
           category: "text",
-          model: "local-chat",
-          alias: "开发环境",
+          model: "qwen2.5-coder-32b-instruct",
+          alias: "代码主力",
           enabled: true,
-          url: "http://localhost:8000/v1",
-          apiKey: "preview-only",
+          contextWindow: 131072,
+        },
+        {
+          id: "demo-fast",
+          providerId: "demo-provider",
+          category: "text",
+          model: "qwen2.5-7b-instruct",
+          enabled: true,
+          contextWindow: 32768,
+        },
+        {
+          id: "demo-vl",
+          providerId: "demo-provider",
+          category: "vision",
+          model: "qwen2.5-vl-72b",
+          enabled: true,
+        },
+        {
+          id: "demo-ds",
+          providerId: "demo-provider-alt",
+          category: "text",
+          model: "deepseek-chat",
+          enabled: true,
+          contextWindow: 65536,
+        },
+        {
+          id: "demo-ds-reasoner",
+          providerId: "demo-provider-alt",
+          category: "text",
+          model: "deepseek-reasoner",
+          enabled: true,
+          contextWindow: 65536,
         },
       ],
     },
@@ -272,6 +333,13 @@ export function installHost(catalog) {
       mcpHttpUrl: "http://127.0.0.1:40002/mcp",
       serverInfo: { protocolVersion: "v1", serverVersion: "0.2.1" },
     },
+    dispatcher_fetch_models: [
+      "qwen2.5-coder-32b-instruct",
+      "qwen2.5-7b-instruct",
+      "deepseek-r1-distill-qwen-32b",
+      "qwen2.5-coder-14b-instruct",
+      "bge-m3",
+    ],
   };
   let callback = 0;
   const resolvedInputs = new Set();
@@ -355,6 +423,7 @@ export function installHost(catalog) {
         resolvedInputs.add(args.callId);
         return true;
       }
+      if (command === "plugin:clipboard-manager|write_text") return;
       if (command === "kernel_get_thread" && args.threadId === "history")
         return {
           ...responses.kernel_get_thread,
@@ -365,6 +434,10 @@ export function installHost(catalog) {
       if (command === "kernel_get_thread")
         return { ...responses.kernel_get_thread, threadId: args.threadId };
       if (command === "read_file_content" && args.path.endsWith(".log")) return null;
+      if (command === "aha_save_settings_v2") {
+        responses.aha_get_settings_v2 = args.settings;
+        return args.settings;
+      }
       if (command === "plugin:event|listen") return ++callback;
       if (command === "plugin:event|unlisten") return;
       if (!Object.hasOwn(responses, command)) {
@@ -460,6 +533,18 @@ export const scenes = {
     after: "process",
     click: "main details[open] details summary",
     ready: "main details details[open] pre",
+  },
+  toolFailure: {
+    label: "失败工具卡片",
+    after: "process",
+    click: 'main details[open] details:has(button[aria-label="复制工具调用与响应信息"]) summary',
+    ready: 'main details[open] details[open] button[aria-label="复制工具调用与响应信息"]',
+  },
+  toolCopyFeedback: {
+    label: "复制工具信息反馈",
+    after: "toolFailure",
+    click: 'main details[open] details[open] button[aria-label="复制工具调用与响应信息"]',
+    ready: 'main details[open] details[open] button[aria-label="已复制工具调用与响应信息"]',
   },
   imagePreview: {
     label: "查看附图",
@@ -618,12 +703,32 @@ export const scenes = {
     click: 'button[aria-label="设置"]',
     ready: '[aria-label="模型用途"]',
   },
-  expanded: {
-    label: "展开模型配置",
+  providerCopyFeedback: {
+    label: "复制服务商三要素反馈",
     after: "settings",
-    click: '[role="tabpanel"] button[aria-expanded="false"]',
+    click: '[aria-label="服务商列表"] button[aria-label^="复制服务商"]',
+    ready: '[aria-label="服务商列表"] button[aria-label^="已复制服务商"]',
+  },
+  expanded: {
+    label: "展开服务商多模型",
+    after: "settings",
+    click: '[aria-label="服务商列表"] button[aria-expanded="false"]',
     ready: '[aria-label="API 地址"]',
     scroll: true,
+  },
+  fetchModels: {
+    label: "批量获取模型弹层",
+    after: "expanded",
+    click: '[role="dialog"] button::获取模型',
+    ready: '[aria-label="候选模型"] [data-fetch-model-option]',
+    escape: true,
+  },
+  purposeSelect: {
+    label: "用途模型分组下拉",
+    after: "expanded",
+    click: '[role="dialog"] [aria-label="普通聊天"]',
+    ready: '[role="listbox"] [role="option"]',
+    escape: true,
   },
   tools: {
     label: "分类工具",

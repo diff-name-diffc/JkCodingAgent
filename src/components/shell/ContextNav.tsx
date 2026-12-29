@@ -65,7 +65,7 @@ export function ContextNav({
     <aside
       aria-label="项目导航"
       style={overlay ? undefined : { width: value }}
-      className="relative flex h-full min-h-0 shrink-0 flex-col border-r border-border-subtle bg-sidebar backdrop-blur-glass"
+      className="relative flex h-full min-h-0 shrink-0 flex-col border-r border-border-subtle bg-sidebar backdrop-blur-glass backdrop-saturate-150"
     >
       <div className="flex min-h-12 shrink-0 items-center gap-1 border-b border-border-subtle px-2 py-1.5 pointer-coarse:min-h-14">
         <DropdownMenu>

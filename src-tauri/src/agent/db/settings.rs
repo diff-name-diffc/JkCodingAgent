@@ -1,5 +1,8 @@
 //! Aha 智能体设置：dispatcher_settings（共享/项目/聊天上下文配置）的读写。
 
+use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
+
 use anyhow::{Context, Result};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -9,8 +12,11 @@ use super::DispatcherDb;
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DispatcherModelConfig {
+    #[serde(default)]
     pub url: String,
+    #[serde(default)]
     pub api_key: String,
+    #[serde(default)]
     pub model: String,
     #[serde(default = "default_model_config_active")]
     pub active: bool,
@@ -51,25 +57,28 @@ impl DispatcherModelConfig {
             && self.model.trim().is_empty()
     }
 
-    /// 库引用解析：引用条目从库回填凭据与容量；引用指向的条目缺失或停用时
-    /// 一并清空，由运行入口的完整性校验显式报错。
-    fn resolve_from_library(&mut self, library: &[ModelLibraryEntry]) {
+    /// 库引用解析：引用模型条目从所属服务商回填 url/apiKey、从条目回填模型名与容量；
+    /// 条目、服务商缺失或任一停用时一并清空，由运行入口的完整性校验显式报错。
+    fn resolve_from_library(&mut self, library: &[ModelLibraryEntry], providers: &[ModelProvider]) {
         if self.library_id.trim().is_empty() {
             return;
         }
-        match library
+        let active = self.active;
+        let resolved = library
             .iter()
             .find(|entry| entry.id == self.library_id && entry.enabled)
-        {
-            Some(entry) => {
-                *self = Self {
-                    active: self.active,
-                    ..Self::from(entry)
-                };
+            .and_then(|entry| {
+                find_enabled_provider(providers, &entry.provider_id)
+                    .map(|provider| (provider, entry))
+            });
+        match resolved {
+            Some((provider, entry)) => {
+                *self = Self::from_provider_entry(provider, entry);
+                self.active = active;
             }
             None => {
                 *self = Self {
-                    active: self.active,
+                    active,
                     library_id: std::mem::take(&mut self.library_id),
                     ..Default::default()
                 };
@@ -78,18 +87,31 @@ impl DispatcherModelConfig {
     }
 }
 
-impl From<&ModelLibraryEntry> for DispatcherModelConfig {
-    fn from(entry: &ModelLibraryEntry) -> Self {
+impl DispatcherModelConfig {
+    pub(crate) fn from_provider_entry(provider: &ModelProvider, entry: &ModelLibraryEntry) -> Self {
         Self {
             library_id: entry.id.clone(),
             active: true,
-            url: entry.url.trim().to_owned(),
-            api_key: entry.api_key.trim().to_owned(),
+            url: provider.url.trim().to_owned(),
+            api_key: provider.api_key.trim().to_owned(),
             model: entry.model.trim().to_owned(),
             max_tokens: entry.max_tokens,
             context_window: entry.context_window,
         }
     }
+}
+
+pub(crate) fn find_enabled_provider<'a>(
+    providers: &'a [ModelProvider],
+    id: &str,
+) -> Option<&'a ModelProvider> {
+    let id = id.trim();
+    if id.is_empty() {
+        return None;
+    }
+    providers
+        .iter()
+        .find(|provider| provider.id == id && provider.enabled)
 }
 
 pub(crate) fn active_model(configs: &[DispatcherModelConfig]) -> Option<&DispatcherModelConfig> {
@@ -152,17 +174,34 @@ impl AhaSharedModels {
     }
 }
 
-/// 分类模型库条目：按模型调用方式（text/vision/image/...）分类，
-/// 每个条目独立持有 url/apiKey/model 与容量（maxTokens/contextWindow），
-/// 供「模型用途」页按分类引用——容量与凭据一样以库条目为唯一权威源。
+/// 模型服务商：持有共享的 url/apiKey 与启停状态，一个服务商下可挂多个模型条目。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelProvider {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default = "default_library_entry_enabled")]
+    pub enabled: bool,
+}
+
+/// 分类模型条目：通过 `providerId` 引用服务商获取凭据，自身持有模型名、分类、
+/// 启停与容量（maxTokens/contextWindow）。`url`/`api_key` 仅用于兼容旧配置读取，
+/// 迁移到服务商后即清空，不再落库。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelLibraryEntry {
     pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub provider_id: String,
     pub category: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub url: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub api_key: String,
     #[serde(default)]
     pub model: String,
@@ -200,8 +239,68 @@ pub struct AhaSettingsV2 {
     pub shared: AhaSharedModels,
     pub project: ProjectConfig,
     pub chat: ChatConfig,
+    pub model_providers: Vec<ModelProvider>,
     pub model_library: Vec<ModelLibraryEntry>,
     pub tool_timeouts: ToolTimeoutSettings,
+}
+
+fn migrate_legacy_model_entries(
+    library: &mut [ModelLibraryEntry],
+    providers: &mut Vec<ModelProvider>,
+) {
+    for entry in library.iter_mut() {
+        if !entry.provider_id.trim().is_empty() {
+            entry.url.clear();
+            entry.api_key.clear();
+            continue;
+        }
+        let url = entry.url.trim().to_owned();
+        let api_key = entry.api_key.trim().to_owned();
+        if url.is_empty() && api_key.is_empty() {
+            continue;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        url.hash(&mut hasher);
+        api_key.hash(&mut hasher);
+        let provider_id = format!("provider-{:016x}", hasher.finish());
+        if !providers.iter().any(|provider| provider.id == provider_id) {
+            providers.push(ModelProvider {
+                id: provider_id.clone(),
+                name: provider_name_from_url(&url),
+                url: url.clone(),
+                api_key: api_key.clone(),
+                enabled: true,
+            });
+        }
+        entry.provider_id = provider_id;
+        entry.url.clear();
+        entry.api_key.clear();
+    }
+}
+
+fn provider_name_from_url(url: &str) -> String {
+    let without_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = without_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host)
+        .trim();
+    if host_port.is_empty() {
+        "迁移的服务商".to_string()
+    } else {
+        host_port.to_string()
+    }
+}
+
+fn normalize_providers(providers: &mut Vec<ModelProvider>) {
+    let mut seen = HashSet::new();
+    providers.retain_mut(|provider| {
+        provider.id = provider.id.trim().to_string();
+        provider.name = provider.name.trim().to_string();
+        provider.url = provider.url.trim().to_string();
+        provider.api_key = provider.api_key.trim().to_string();
+        !provider.id.is_empty() && seen.insert(provider.id.clone())
+    });
 }
 
 /// 白名单工具的用户配置默认超时（秒）。未配置（None）= 用策略表默认；
@@ -219,10 +318,17 @@ pub struct ToolTimeoutSettings {
 }
 
 impl AhaSettingsV2 {
-    // 同时借用模型库与用途槽位，解析时不复制整份凭据。
-    fn model_slots(&mut self) -> (&[ModelLibraryEntry], [&mut Vec<DispatcherModelConfig>; 6]) {
+    // 同时借用模型库、服务商与用途槽位，解析时不复制整份凭据。
+    fn model_slots(
+        &mut self,
+    ) -> (
+        &[ModelLibraryEntry],
+        &[ModelProvider],
+        [&mut Vec<DispatcherModelConfig>; 6],
+    ) {
         (
             &self.model_library,
+            &self.model_providers,
             [
                 &mut self.shared.vision_model_configs,
                 &mut self.shared.image_model_configs,
@@ -235,9 +341,9 @@ impl AhaSettingsV2 {
     }
 
     fn resolve_library_references(&mut self) {
-        let (library, slots) = self.model_slots();
+        let (library, providers, slots) = self.model_slots();
         for config in slots.into_iter().flatten() {
-            config.resolve_from_library(library);
+            config.resolve_from_library(library, providers);
         }
     }
 
@@ -247,7 +353,9 @@ impl AhaSettingsV2 {
         use crate::agent::tools_core::surface::normalize_tool_names;
         normalize_tool_names(&mut self.project.allowed_tools);
         normalize_tool_names(&mut self.chat.allowed_tools);
-        for slot in self.model_slots().1 {
+        migrate_legacy_model_entries(&mut self.model_library, &mut self.model_providers);
+        normalize_providers(&mut self.model_providers);
+        for slot in self.model_slots().2 {
             *slot = normalize_model_configs(std::mem::take(slot));
             for config in slot {
                 if !config.library_id.is_empty() {
@@ -260,6 +368,9 @@ impl AhaSettingsV2 {
             }
         }
         for entry in &mut self.model_library {
+            entry.provider_id = entry.provider_id.trim().to_string();
+            entry.url.clear();
+            entry.api_key.clear();
             entry.max_tokens = normalize_capacity(entry.max_tokens, ENTRY_MAX_TOKENS_RANGE);
             entry.context_window =
                 normalize_capacity(entry.context_window, ENTRY_CONTEXT_WINDOW_RANGE);

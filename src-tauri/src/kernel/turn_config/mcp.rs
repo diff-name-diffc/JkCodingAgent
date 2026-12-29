@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
+use crate::agent::tools_core::budget::BUILTIN_BUSINESS_MCP_TOOL_TIMEOUT_MS;
 use crate::agent::tools_core::ToolSurfacePolicy;
 use crate::kernel::proto::v1::{
     mcp_server::Transport, McpHttpTransport, McpServer, McpStdioTransport,
@@ -9,6 +10,8 @@ use crate::mcp::registry::resolve::{resolve_server_config, tool_prefix};
 use crate::mcp::{McpRegistry, McpScope, McpServerConfig, ResolvedMcpTransport};
 
 use super::BUILTIN_BUSINESS_MCP_NAME;
+
+const EXTERNAL_MCP_TOOL_TIMEOUT_MS: u64 = 3_600_000;
 
 pub(in crate::kernel) fn assemble_turn_mcp_servers(
     mcp_registry: &McpRegistry,
@@ -38,7 +41,7 @@ pub(in crate::kernel) fn assemble_turn_mcp_servers(
                     headers: HashMap::from([("authorization".into(), token.to_string())]),
                 })),
                 startup_timeout_ms: Some(10_000),
-                tool_timeout_ms: Some(3_600_000),
+                tool_timeout_ms: Some(BUILTIN_BUSINESS_MCP_TOOL_TIMEOUT_MS),
                 enabled_tools: filter.enabled_tools,
                 disabled_tools: filter.disabled_tools,
             });
@@ -140,7 +143,8 @@ fn external_server(
         name,
         transport: Some(transport),
         startup_timeout_ms: Some(resolved.startup_timeout.as_secs().saturating_mul(1000)),
-        tool_timeout_ms: Some(3_600_000),
+        // 外部第三方 MCP 工具不受宿主业务工具预算约束，保留较长容忍窗口。
+        tool_timeout_ms: Some(EXTERNAL_MCP_TOOL_TIMEOUT_MS),
         enabled_tools,
         disabled_tools: Vec::new(),
     })

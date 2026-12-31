@@ -42,7 +42,7 @@ export function FileExplorerRenameDialog({
         if (!open && !disabled) onClose();
       }}
     >
-      <DialogContent size="sm">
+      <DialogContent size="sm" showCloseButton={!disabled} dismissible={false}>
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -50,7 +50,7 @@ export function FileExplorerRenameDialog({
               rename.mutate(buildSiblingPath(target.path, trimmed));
           }}
         >
-          <DialogHeader>
+          <DialogHeader className="pr-10">
             <DialogTitle>重命名{target.is_dir ? "目录" : "文件"}</DialogTitle>
             <DialogDescription className="break-all font-mono text-xs">
               {getRelativePathDisplay(projectPath, target.path)}

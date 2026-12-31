@@ -92,7 +92,7 @@ JKCodingAgent 是面向开发者的 Tauri 2 桌面工作台。用户长时间并
 | 按钮与输入 | `Button` 的 `xs/sm/default/lg` 为 24 / 28 / 32 / 36，`icon-sm/icon` 为 28 / 32。`Input` 和 `Select` 常规高 36。精指针独立点击区至少 24，粗指针用 `pointer-coarse:min-h-control-touch` 与对应最小宽度或 `size-control-touch`，至少 44。 |
 | 对话框 | `DialogContent` 的 `size` 取 `sm/md/lg/xl/settings/preview`，宽度上限依次为 420 / 540 / 640 / 880 / 1040 / 1280。常规两侧各留 16，高度上限取 88dvh 与 900 较小值。设置高度取 760 与可用高度减 3rem 较小值，最多 90dvh。预览最多 94vw × 92dvh。 |
 | 磨砂与层级 | `backdrop-blur-overlay`（8px）用于遮罩，`backdrop-blur-glass`（24px）用于磨砂玻璃侧栏、标题栏、浮层、描边按钮和输入框。 |
-| 侧滑面板与提示 | `SheetContent` 用 `sm/md/lg`，上限 420 / 540 / 640。`w-drawer` 取 300 与窗口宽减 8rem 较小值。`w-toast` 最宽 380。菜单宽度跟随 Radix 触发器或 `max-w-menu-viewport`。 |
+| 侧滑面板与提示 | `SheetContent` 用 `sm/md/lg`，上限 420 / 540 / 640。`w-drawer` 取 300 与窗口宽减 8rem 较小值。`w-toast` 最宽 380，统一在应用顶部居中弹出（`inset-x-4 top-14 mx-auto`，层级 `toast` 高于模态层），报错与状态通知同一位置。菜单宽度跟随 Radix 触发器或 `max-w-menu-viewport`。 |
 
 - 布局宽高、`size`、`basis` 可用间距表中的数字，另允许 `11 28 32 36 40 44 48 52 56 60 64 72 80`。布局允许合法比例、`auto/full/fit/min/max`、视口、内置容器宽度及登记的命名尺寸。`px` 单位类只用于细分隔。优先使用语义控件尺寸。
 - 设置页用 `FieldLabel` 和 `Section`。表单优先 `form`，处理输入法组合态。`Button` 默认 `type="button"`，提交请显式设置。图标按钮必须有可访问名。关键操作不能只在 hover 时出现。使用项目的 Select / Tabs / Tooltip / Dialog / Sheet，禁止原生 select、dialog 和平行组件体系。

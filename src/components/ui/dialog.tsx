@@ -26,39 +26,63 @@ interface DialogContentProps extends React.ComponentPropsWithoutRef<
 > {
   showCloseButton?: boolean;
   size?: DialogSize;
+  /** false 时禁止点击遮罩或按 Escape 关闭，须通过显式按钮关闭（用于表单弹窗防误丢草稿）。 */
+  dismissible?: boolean;
 }
 
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, showCloseButton = false, size = "md", ...props }, ref) => (
-  <DialogPortal>
-    <DialogPrimitive.Overlay className="ui-dialog-overlay fixed inset-0 z-modal bg-overlay backdrop-blur-overlay" />
-    <DialogPrimitive.Content
-      ref={ref}
-      className={cn(
-        "ui-dialog-content fixed left-1/2 top-1/2 z-modal-content flex max-h-dialog-max -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-popover backdrop-blur-glass backdrop-saturate-150 text-popover-foreground shadow-lg focus:outline-none",
-        DIALOG_SIZE_CLASSES[size],
-        className,
-      )}
-      {...props}
-    >
-      {children}
-      {showCloseButton && (
-        <DialogClose asChild>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="absolute right-3 top-3 bg-muted/80 hover:bg-surface-hover"
-            aria-label="关闭对话框"
-          >
-            <X />
-          </Button>
-        </DialogClose>
-      )}
-    </DialogPrimitive.Content>
-  </DialogPortal>
-));
+>(
+  (
+    {
+      className,
+      children,
+      showCloseButton = false,
+      size = "md",
+      dismissible = true,
+      onInteractOutside,
+      onEscapeKeyDown,
+      ...props
+    },
+    ref,
+  ) => (
+    <DialogPortal>
+      <DialogPrimitive.Overlay className="ui-dialog-overlay fixed inset-0 z-modal bg-overlay backdrop-blur-overlay" />
+      <DialogPrimitive.Content
+        ref={ref}
+        className={cn(
+          "ui-dialog-content fixed left-1/2 top-1/2 z-modal-content flex max-h-dialog-max -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-popover backdrop-blur-glass backdrop-saturate-150 text-popover-foreground shadow-lg focus:outline-none",
+          DIALOG_SIZE_CLASSES[size],
+          className,
+        )}
+        onInteractOutside={(event) => {
+          onInteractOutside?.(event);
+          if (!dismissible) event.preventDefault();
+        }}
+        onEscapeKeyDown={(event) => {
+          onEscapeKeyDown?.(event);
+          if (!dismissible) event.preventDefault();
+        }}
+        {...props}
+      >
+        {children}
+        {showCloseButton && (
+          <DialogClose asChild>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="absolute right-3 top-3 bg-muted/80 hover:bg-surface-hover"
+              aria-label="关闭对话框"
+            >
+              <X />
+            </Button>
+          </DialogClose>
+        )}
+      </DialogPrimitive.Content>
+    </DialogPortal>
+  ),
+);
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (

@@ -59,7 +59,7 @@ export function createAutoSaveQueue<T>({
         } catch (err) {
           // 已有更新版本则继续提交它，不用失效响应覆盖新编辑的状态。
           if (revision !== writing) continue;
-          const message = String(err);
+          const message = err instanceof Error ? err.message : String(err);
           publish({ error: { fieldId, message } });
           onError?.(message);
           return false;

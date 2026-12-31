@@ -2,15 +2,16 @@ import { useCallback, useId, useMemo, useState } from "react";
 import { useToolCatalog } from "../../../hooks/use-tool-catalog";
 import { useMcpStatus } from "../../../hooks/use-mcp-status";
 import { useDebouncedValue } from "../../../hooks/use-debounced-value";
-import { FileSearch, Globe, Image, Plug, RefreshCw, Server, SquareTerminal, X } from "lucide-react";
+import { FileSearch, Globe, Image, RefreshCw, Server, SquareTerminal } from "lucide-react";
 import type { AgentContext, AgentToolInfo } from "../../../types";
-import { extractMcpToolNames, missingMcpTools } from "../../../lib/mcp-category-tools";
+import { extractMcpToolNames } from "../../../lib/mcp-category-tools";
 import { SearchField } from "../../ui/search-field";
 import { Switch } from "../../ui/switch";
 import { Button } from "../../ui/button";
 import { EmptyState } from "../../ui/empty-state";
 import { Badge } from "../../ui/badge";
 import { Section } from "../Section";
+import { LoadError, McpToolServerList } from "./McpToolServerList";
 import { ToolList, ToolOptionRow } from "./ToolList";
 import { businessSelection, changeBusinessTools, groupBusinessTools } from "./tool-selection";
 
@@ -62,31 +63,7 @@ export function ToolsTab({
   );
   const hasFilters = Boolean(query) || enabledOnly;
   const selected = useMemo(() => extractMcpToolNames(allowedTools), [allowedTools]);
-  const toggleMcp = useCallback(
-    (name: string) => {
-      onChange(
-        selected.has(name) ? allowedTools.filter((n) => n !== name) : [...allowedTools, name],
-      );
-    },
-    [allowedTools, onChange, selected],
-  );
   const servers = mcp.status?.servers ?? [];
-  const unavailable = missingMcpTools(servers, selected);
-  const mcpError = mcp.error || mcp.status?.configError;
-  const matchingServers = servers
-    .filter((s) => s.enabled && s.state === "healthy")
-    .map((server) => ({
-      server,
-      visible: server.tools.filter(
-        (tool) =>
-          (!enabledOnly || selected.has(tool.exposedName)) &&
-          (!query ||
-            [server.name, tool.exposedName, tool.description].some((text) =>
-              text.toLowerCase().includes(query),
-            )),
-      ),
-    }))
-    .filter((group) => group.visible.length);
   return (
     <div className="@container space-y-5">
       <div className="flex flex-wrap items-center gap-3">
@@ -201,90 +178,21 @@ export function ToolsTab({
         <Section
           title="外部 MCP 工具"
           aside={<Badge>已选 {selected.size}</Badge>}
-          description="仅启用当前分类勾选的工具。在「MCP 服务器」中管理连接。"
+          description="仅启用当前分类勾选的工具。在「MCP 服务器」中管理连接，或在会话顶部的 MCP 面板直接勾选。"
         >
-          {mcpError ? (
-            <LoadError message={`MCP 清单加载失败：${String(mcpError)}`} retry={refresh} />
-          ) : mcp.loading ? (
-            <p role="status" className="text-xs text-muted-foreground">
-              正在检查服务器…
-            </p>
-          ) : (
-            <>
-              {servers
-                .filter((s) => s.enabled && s.state !== "healthy")
-                .map((s) => (
-                  <p key={s.name} role="alert" className="break-all text-xs text-warning">
-                    {s.name} · {s.error || s.summary}
-                  </p>
-                ))}
-              {matchingServers.length === 0 && (
-                <EmptyState
-                  headingLevel="h4"
-                  title={hasFilters ? "没有匹配的 MCP 工具" : "暂无可用的 MCP 工具"}
-                  className="rounded-lg bg-muted/50 py-5"
-                />
-              )}
-              {matchingServers.map(({ server, visible }) => (
-                <ToolList
-                  key={`${server.name}-${hasFilters}`}
-                  icon={Plug}
-                  title={server.name}
-                  hint={server.summary}
-                  openInitially={hasFilters}
-                  count={server.tools.filter((t) => selected.has(t.exposedName)).length}
-                  total={server.tools.length}
-                >
-                  {visible.map((tool) => (
-                    <ToolOptionRow
-                      key={tool.exposedName}
-                      name={tool.exposedName}
-                      description={tool.description}
-                      checked={selected.has(tool.exposedName)}
-                      onToggle={toggleMcp}
-                    />
-                  ))}
-                </ToolList>
-              ))}
-              {unavailable.length > 0 && (
-                <div className="space-y-2 rounded-lg border border-warning/30 bg-warning/5 p-3">
-                  <p className="text-xs text-foreground-secondary">
-                    以下已选工具暂不可用。请检查服务器连接或工具名称，恢复后再刷新。
-                  </p>
-                  {unavailable.map((name) => (
-                    <div key={name} className="flex items-center justify-between gap-2">
-                      <code className="min-w-0 break-all font-mono text-2xs">{name}</code>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`移除 ${name}`}
-                        onClick={() => toggleMcp(name)}
-                      >
-                        <X aria-hidden />
-                        移除
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
+          <McpToolServerList
+            servers={servers}
+            loading={mcp.loading}
+            error={mcp.error || mcp.status?.configError}
+            allowedTools={allowedTools}
+            selected={selected}
+            onChange={onChange}
+            query={query}
+            enabledOnly={enabledOnly}
+            onRetry={refresh}
+          />
         </Section>
       )}
-    </div>
-  );
-}
-
-function LoadError({ message, retry }: { message: string; retry: () => void }) {
-  return (
-    <div
-      role="alert"
-      className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/5 p-3 text-xs text-destructive"
-    >
-      <span className="min-w-0 break-all">{message}</span>
-      <Button variant="outline" size="sm" onClick={retry}>
-        重试
-      </Button>
     </div>
   );
 }

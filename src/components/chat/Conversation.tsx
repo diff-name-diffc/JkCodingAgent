@@ -61,7 +61,13 @@ function ConversationHeader({ session, project, categoryName, leading, mcp, onCl
             variant="ghost"
             size="sm"
             className="gap-1 px-1.5"
-            title={mcp.error ? String(mcp.error) : "查看 MCP 连接"}
+            title={
+              mcp.error
+                ? String(mcp.error)
+                : project
+                  ? "查看 MCP 连接"
+                  : "配置当前分类的 MCP 工具与连接"
+            }
             onClick={mcp.onOpen}
           >
             MCP

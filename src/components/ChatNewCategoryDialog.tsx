@@ -66,6 +66,7 @@ function CategoryForm({
       <DialogContent
         size={showAgentConfig ? "lg" : "sm"}
         showCloseButton
+        dismissible={false}
         aria-describedby={undefined}
         onOpenAutoFocus={(event) => {
           event.preventDefault();

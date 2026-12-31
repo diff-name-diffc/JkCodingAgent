@@ -27,6 +27,7 @@ export function CanvasNameDialog({
     >
       <DialogContent
         showCloseButton
+        dismissible={false}
         size="sm"
         onOpenAutoFocus={(event) => {
           event.preventDefault();

@@ -65,20 +65,7 @@ export function AppSettingsDialog({ page, onClose }: { page: SettingsPage; onClo
         if (!open) void close();
       }}
     >
-      <DialogContent
-        size="settings"
-        aria-describedby={undefined}
-        onEscapeKeyDown={(event) => {
-          if (event.isComposing) return event.preventDefault();
-          // 数字与 SSH 字段在失焦时提交，关闭前先将草稿交给自动保存队列。
-          if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
-        }}
-        onInteractOutside={(event) => {
-          const target = event.detail.originalEvent.target;
-          if (confirming || (target instanceof Element && target.closest("[data-toast-viewport]")))
-            event.preventDefault();
-        }}
-      >
+      <DialogContent size="settings" aria-describedby={undefined} dismissible={false}>
         <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-4 md:px-6">
           <DialogTitle className="me-auto text-lg font-semibold">设置</DialogTitle>
           {store.settings && <SaveStatusIndicator />}

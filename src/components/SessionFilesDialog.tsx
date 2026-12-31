@@ -45,7 +45,12 @@ export default function SessionFilesDialog({
         if (!open) close();
       }}
     >
-      <DialogContent size="preview" className="h-lightbox" aria-describedby={undefined}>
+      <DialogContent
+        size="preview"
+        className="h-lightbox"
+        aria-describedby={undefined}
+        dismissible={false}
+      >
         <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-border-subtle bg-sidebar backdrop-blur-glass px-4 py-1.5 pointer-coarse:min-h-14">
           <FolderOpen aria-hidden className="size-icon-lg shrink-0 text-primary" />
           <DialogTitle className="shrink-0">会话文件</DialogTitle>

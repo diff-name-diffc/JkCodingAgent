@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { MCP_STATUS_KEY } from "../../../hooks/use-mcp-status";
 import type { KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Plug, Plus, RefreshCw } from "lucide-react";
+import { FileJson, Plug, Plus, RefreshCw } from "lucide-react";
 import type { McpConfig } from "../../../types";
 import { toast } from "../../Toast";
 import { cn } from "../../../lib/cn";
@@ -12,9 +12,11 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { EmptyState } from "../../ui/empty-state";
 import { Section } from "../Section";
 import { useAutoSaveSource } from "../use-auto-save-source";
+import { McpImportDialog } from "./McpImportDialog";
 import { McpServerCard } from "./McpServerCard";
 import {
   EMPTY_SERVER,
+  mergeImportedEntries,
   nextServerName,
   parseConfigText,
   serializeConfig,
@@ -45,6 +47,7 @@ export function McpServersPage() {
   const [mode, setMode] = useState<EditorMode>("form");
   const [jsonText, setJsonText] = useState("");
   const [jsonError, setJsonError] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   const requestId = useRef(0);
   const {
@@ -114,6 +117,30 @@ export function McpServersPage() {
     ]);
     setExpanded((prev) => new Set(prev).add(newIndex));
     scheduleSave();
+  }
+
+  function addImportedServers(imported: McpEntry[], overwrite: boolean) {
+    const prev = latest.current;
+    const expandedNames = new Set(
+      prev.filter((_, i) => expanded.has(i)).map((entry) => entry.name.trim()),
+    );
+    for (const item of imported) expandedNames.add(item.name.trim());
+    const merged = mergeImportedEntries(prev, imported, overwrite);
+    setEntries(merged.entries);
+    setExpanded(
+      new Set(
+        merged.entries
+          .map((entry, index) => (expandedNames.has(entry.name.trim()) ? index : -1))
+          .filter((index) => index >= 0),
+      ),
+    );
+    setImportOpen(false);
+    scheduleSave();
+    toast.success(
+      imported.length === 1
+        ? `已添加 MCP 服务器「${imported[0].name}」`
+        : `已导入 ${imported.length} 个 MCP 服务器`,
+    );
   }
 
   function removeServer(index: number) {
@@ -225,15 +252,27 @@ export function McpServersPage() {
                 {jsonError || saveError ? "放弃草稿并刷新" : "刷新"}
               </Button>
               {mode === "form" && (
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={loading || !!loadError}
-                  onClick={addServer}
-                >
-                  <Plus aria-hidden="true" />
-                  添加服务器
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loading || !!loadError}
+                    onClick={() => setImportOpen(true)}
+                  >
+                    <FileJson aria-hidden="true" />
+                    导入 JSON
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={loading || !!loadError}
+                    onClick={addServer}
+                  >
+                    <Plus aria-hidden="true" />
+                    添加服务器
+                  </Button>
+                </>
               )}
             </div>
           </div>
@@ -304,14 +343,25 @@ export function McpServersPage() {
               title="还没有全局 MCP 服务器"
               headingLevel="h4"
               action={
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={loading || !!loadError}
-                  onClick={addServer}
-                >
-                  添加服务器
-                </Button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loading || !!loadError}
+                    onClick={() => setImportOpen(true)}
+                  >
+                    <FileJson aria-hidden="true" />从 JSON 导入
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={loading || !!loadError}
+                    onClick={addServer}
+                  >
+                    添加服务器
+                  </Button>
+                </div>
               }
             />
           ) : (
@@ -333,6 +383,14 @@ export function McpServersPage() {
           )}
         </div>
       </Section>
+
+      {importOpen && (
+        <McpImportDialog
+          existingEntries={entries}
+          onClose={() => setImportOpen(false)}
+          onImport={addImportedServers}
+        />
+      )}
 
       <ConfirmDialog
         open={pendingDeleteIndex !== null}

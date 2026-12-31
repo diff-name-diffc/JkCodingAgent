@@ -423,7 +423,23 @@ export function installHost(catalog) {
         resolvedInputs.add(args.callId);
         return true;
       }
+      if (command === "aha_save_chat_category_agent_configs") {
+        const rows = responses.aha_get_chat_category_agent_configs;
+        for (const update of args.configs ?? []) {
+          const index = rows.findIndex((row) => row.categoryId === update.categoryId);
+          if (index >= 0) rows[index] = { ...rows[index], ...update };
+        }
+        return structuredClone(rows);
+      }
       if (command === "plugin:clipboard-manager|write_text") return;
+      if (command === "mcp_global_config_save") {
+        if (window.__failNextMcpSave) {
+          window.__failNextMcpSave = false;
+          throw new Error("示例保存错误：HTTP 地址或请求头未通过校验");
+        }
+        responses.mcp_global_config_get = structuredClone(args.config);
+        return structuredClone(args.config);
+      }
       if (command === "kernel_get_thread" && args.threadId === "history")
         return {
           ...responses.kernel_get_thread,
@@ -484,10 +500,23 @@ export const scenes = {
     ready: "main textarea[data-prompt-input]",
   },
   categoryConnections: {
-    label: "分类 MCP 异常",
+    label: "会话 MCP 分类工具配置",
     after: "conversation",
-    click: ['button[title="查看 MCP 连接"]', '[role="dialog"] button[aria-label="docs"]'],
-    ready: '[role="dialog"] details summary',
+    click: 'button[title="配置当前分类的 MCP 工具与连接"]',
+    ready: '[role="dialog"] [aria-label="mcp__docs__search"]',
+    close: '[role="dialog"] button[aria-label="关闭对话框"]',
+  },
+  categoryMcpSearch: {
+    label: "会话 MCP 工具筛选与勾选",
+    after: "categoryConnections",
+    click: 'button[title="配置当前分类的 MCP 工具与连接"]',
+    fill: [
+      {
+        selector: '[aria-label="搜索 MCP 工具"]',
+        value: "docs",
+      },
+    ],
+    ready: '[role="dialog"] [aria-label="mcp__docs__read_document_with_sections_and_metadata"]',
     close: '[role="dialog"] button[aria-label="关闭对话框"]',
   },
   modelMenu: {
@@ -780,6 +809,92 @@ export const scenes = {
     click: '[role="dialog"] button[aria-label="docs"]',
     ready: '[aria-label="服务器名称"]',
   },
+  mcpImport: {
+    label: "MCP JSON 导入弹窗",
+    after: "mcpDetail",
+    click: '[role="dialog"] button::导入 JSON',
+    ready: '[aria-label="MCP 导入 JSON"]',
+    close: '[role="dialog"] button::取消',
+  },
+  mcpImportPreview: {
+    label: "MCP 导入解析与请求头预览",
+    after: "mcpImport",
+    click: '[role="dialog"] button::导入 JSON',
+    fill: [
+      {
+        selector: '[aria-label="MCP 导入 JSON"]',
+        value: JSON.stringify(
+          {
+            mcpServers: {
+              surge: {
+                headers: { "X-Key": "surge-local-key" },
+                type: "http",
+                url: "http://127.0.0.1:8365/v1/mcp",
+              },
+            },
+          },
+          null,
+          2,
+        ),
+      },
+    ],
+    ready: "[data-mcp-import-preview]",
+    scroll: true,
+    close: '[role="dialog"] button::取消',
+  },
+  mcpImportError: {
+    label: "MCP 导入重名校验",
+    after: "mcpImportPreview",
+    click: '[role="dialog"] button::导入 JSON',
+    fill: [
+      {
+        selector: '[aria-label="MCP 导入 JSON"]',
+        value: JSON.stringify({
+          mcpServers: { docs: { type: "http", url: "http://127.0.0.1:8365/v1/mcp" } },
+        }),
+      },
+    ],
+    ready: '[role="dialog"] [role="alert"]',
+    close: '[role="dialog"] button::取消',
+  },
+  mcpImportAdded: {
+    label: "MCP 导入后列表与请求头",
+    after: "mcpImportError",
+    click: '[role="dialog"] button::导入 JSON',
+    fill: [
+      {
+        selector: '[aria-label="MCP 导入 JSON"]',
+        value: JSON.stringify({
+          mcpServers: {
+            surge: {
+              headers: { "X-Key": "surge-local-key" },
+              type: "http",
+              url: "http://127.0.0.1:8365/v1/mcp",
+            },
+          },
+        }),
+      },
+    ],
+    submit: '[role="dialog"] button::添加到列表',
+    ready: '[aria-label="自定义请求头"]',
+    scroll: true,
+  },
+  mcpSaveErrorToast: {
+    label: "表单保存报错顶部居中提示",
+    after: "mcpDetail",
+    windowFlags: { __failNextMcpSave: true },
+    fill: [
+      {
+        selector: '[aria-label="服务器名称"]',
+        value: "docs-rename-draft",
+      },
+    ],
+    ready: '[data-toast-viewport] [role="alert"]',
+    close: [
+      '[data-toast-viewport] button[aria-label="关闭通知"]',
+      '[role="dialog"] button::放弃草稿并刷新',
+    ],
+  },
   mcpJson: {
     label: "MCP JSON 配置",
     after: "mcp",
@@ -810,6 +925,9 @@ export async function showScene({
   scroll,
   closeOnly,
   keyboardOpen,
+  fill,
+  submit,
+  windowFlags,
 }) {
   function find(selector) {
     const [css, text] = selector.split("::");
@@ -831,6 +949,7 @@ export async function showScene({
     } while (performance.now() < deadline);
     throw new Error("未渲染 " + selector + "，页面内容：" + document.body.innerText.slice(0, 250));
   }
+  for (const [key, value] of Object.entries(windowFlags ?? {})) window[key] = value;
   if (keyboardOpen) {
     const button = await visible(keyboardOpen);
     button.focus();
@@ -842,6 +961,17 @@ export async function showScene({
     find(`button[aria-label="${openNav}"]`)?.click();
   if (optional) find(optional)?.click();
   for (const selector of [click].flat().filter(Boolean)) {
+    const button = await visible(selector);
+    button.focus();
+    button.click();
+  }
+  for (const item of fill ?? []) {
+    const el = await visible(item.selector);
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+    Object.getOwnPropertyDescriptor(proto.prototype, "value").set.call(el, item.value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  for (const selector of [submit].flat().filter(Boolean)) {
     const button = await visible(selector);
     button.focus();
     button.click();

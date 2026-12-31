@@ -75,16 +75,7 @@ export function SshMemoDialog({
         if (!next && !saving) onClose();
       }}
     >
-      <DialogContent
-        showCloseButton={!saving}
-        size="lg"
-        onEscapeKeyDown={(event) => {
-          if (saving) event.preventDefault();
-        }}
-        onInteractOutside={(event) => {
-          if (saving) event.preventDefault();
-        }}
-      >
+      <DialogContent showCloseButton={!saving} dismissible={false} size="lg">
         <DialogHeader>
           <DialogTitle>运维备忘录 · {serverLabel || serverId}</DialogTitle>
           <DialogDescription>

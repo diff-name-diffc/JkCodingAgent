@@ -103,7 +103,7 @@ export function SshImportDialog({
         if (!next) onCancel();
       }}
     >
-      <DialogContent showCloseButton size="lg">
+      <DialogContent showCloseButton dismissible={false} size="lg">
         <DialogHeader>
           <DialogTitle>导入本机 SSH 配置</DialogTitle>
           <DialogDescription>

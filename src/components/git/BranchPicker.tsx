@@ -151,7 +151,7 @@ function BranchDialog({
         if (!next && !change.isPending) close();
       }}
     >
-      <DialogContent showCloseButton size="sm">
+      <DialogContent showCloseButton dismissible={!base} size="sm">
         <DialogHeader>
           <DialogTitle>{base ? "新建分支" : title}</DialogTitle>
           <DialogDescription>

@@ -194,10 +194,14 @@ export function McpServerCard({
           )}
 
           {transport !== "stdio" && (
-            <Field label="请求头" tip="每行一条 Header: Value，常用于鉴权。">
+            <Field
+              label="自定义请求头（Headers）"
+              tip="每行一条 Header: Value，值直接填写无需加引号（成对首尾引号会自动去除）。支持 X-Key、Authorization 等自定义请求头，随 HTTP 请求发送。"
+            >
               <Textarea
+                aria-label="自定义请求头"
                 className="font-mono"
-                rows={2}
+                rows={3}
                 spellCheck={false}
                 value={
                   drafts?.headers ??
@@ -205,7 +209,7 @@ export function McpServerCard({
                     .map(([k, v]) => `${k}: ${v}`)
                     .join("\n")
                 }
-                placeholder={"Authorization: Bearer xxx"}
+                placeholder={"X-Key: your-key\nAuthorization: Bearer xxx"}
                 onChange={(event) => changeLines("headers", event.target.value)}
               />
             </Field>

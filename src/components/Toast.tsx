@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { AlertCircle, AlertTriangle, CheckCircle2, X, type LucideIcon } from "lucide-react";
 import type React from "react";
 import { cn } from "../lib/cn";
@@ -105,11 +106,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <>
       {children}
-      {items.length > 0 && (
+      {createPortal(
         <section
           aria-label="通知"
           data-toast-viewport=""
-          className="pointer-events-none fixed bottom-4 right-4 z-toast flex w-toast flex-col gap-2"
+          data-radix-aria-hidden-exclude=""
+          className={cn(
+            "pointer-events-none fixed inset-x-4 top-14 z-toast mx-auto flex w-toast flex-col gap-2",
+            items.length === 0 && "hidden",
+          )}
         >
           {items.map((item) => {
             const meta = KIND_META[item.kind];
@@ -132,14 +137,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                   type="button"
                   onClick={() => toast.dismiss(item.id)}
                   aria-label="关闭通知"
-                  className="-mr-1 -mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                  className="-mr-1 -mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-control-touch pointer-coarse:min-w-control-touch"
                 >
                   <X className="size-3.5" aria-hidden="true" />
                 </button>
               </div>
             );
           })}
-        </section>
+        </section>,
+        document.body,
       )}
     </>
   );

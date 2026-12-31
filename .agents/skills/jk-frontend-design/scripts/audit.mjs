@@ -168,6 +168,7 @@ export function inspectLayout({ scene, width, height }) {
     }
     if (outsideScroll) continue;
     const hit = document.elementFromPoint(x, y);
+    if (hit?.closest("[data-toast-viewport]")) continue;
     const blocking = hit?.closest(
       'button,a[href],input,textarea,[role="button"],[role="treeitem"],[role="tab"]',
     );

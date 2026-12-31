@@ -49,12 +49,11 @@ export function HomeChatPage() {
   const controller = useSessions(undefined, navigate);
   const { active, creating, start } = controller;
   const activeSessionId = active?.id ?? null;
-  const { settings, chatCategoryConfigs } = useAhaSettings();
+  const { settings, chatCategoryConfigs, updateChatCategoryConfigs } = useAhaSettings();
   const category = chatCategoryConfigs.find((item) => item.categoryId === active?.category);
   const allowed = category?.allowedTools ?? settings?.chat.allowedTools;
   const names = useMemo(() => extractMcpToolNames(allowed ?? []), [allowed]);
-  const configured = !!active && names.size > 0;
-  const mcp = useMcpStatus(configured);
+  const mcp = useMcpStatus(!!active);
   const status = useMemo(() => trimMcpStatusToTools(mcp.status, names), [mcp.status, names]);
   const expand = sidebar.hidden && (
     <Button
@@ -100,9 +99,7 @@ export function HomeChatPage() {
                 leading={expand}
                 session={active}
                 categoryName={category?.categoryName}
-                mcp={
-                  configured ? { ...mcp, status, onOpen: () => setShowMcpStatus(true) } : undefined
-                }
+                mcp={{ ...mcp, status, onOpen: () => setShowMcpStatus(true) }}
               />
             </MarkdownLinkProvider>
           ) : (
@@ -150,11 +147,25 @@ export function HomeChatPage() {
           />
         </Suspense>
       )}
-      {showMcpStatus && configured && (
+      {showMcpStatus && active && (
         <Suspense fallback={null}>
           <McpStatusDialog
-            connection={{ ...mcp, status }}
+            connection={mcp}
             categoryName={category?.categoryName}
+            categoryId={category?.categoryId}
+            categoryAllowedTools={allowed ?? []}
+            onCategoryAllowedToolsChange={
+              category
+                ? (next) => {
+                    const targetId = category.categoryId;
+                    updateChatCategoryConfigs((rows) =>
+                      rows.map((row) =>
+                        row.categoryId === targetId ? { ...row, allowedTools: next } : row,
+                      ),
+                    );
+                  }
+                : undefined
+            }
             onClose={() => setShowMcpStatus(false)}
           />
         </Suspense>
